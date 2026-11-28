@@ -123,12 +123,16 @@ _fi_af_pstart() {
 # rc 0 when the start time read now matches <recorded>: unknown on either
 # side counts as a match (the pid alone decides), and two epochs may differ
 # by 2 s (procps that derives boot time from uptime jitters by a second).
+# 3.13.0: one side an epoch and the other ps's own text (date failed on one
+# read, as it can under load) is unknown too, never "another process".
 _fi_af_pstart_same() {
   local now="$1" rec="$2" d
   [[ -n "$now" && -n "$rec" ]] || return 0
   if [[ "$now" =~ ^[0-9]+$ && "$rec" =~ ^[0-9]+$ ]]; then
     d=$(( now - rec )); (( d < 0 )) && d=$(( -d ))
     (( d <= 2 ))
+  elif [[ "$now" =~ ^[0-9]+$ || "$rec" =~ ^[0-9]+$ ]]; then
+    return 0
   else
     [[ "$now" == "$rec" ]]
   fi

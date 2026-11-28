@@ -109,7 +109,7 @@ dead_pid() { sh -c 'echo $$'; }
 }
 
 @test "slot: a dead holder's slot is taken over" {
-  fake_slot "$(dead_pid)"
+  fake_slot "$(dead_pid)" 1
   fi_af_run_tests "$REPO" "cp '$SLOT/owner' '$TMP/seen'" "$TMP/a.log" 2>"$TMP/err"
   grep -qx "pid=$$" "$TMP/seen"
   ! grep -q 'without it' "$TMP/err" || false
@@ -136,6 +136,43 @@ dead_pid() { sh -c 'echo $$'; }
   [ "$status" -eq 0 ]
 }
 
+@test "slot: a dead pid with no recorded start time needs a silent heartbeat too" {
+  fake_slot "$(dead_pid)"
+  _fi_af_slot_read "$SLOT"
+  run _fi_af_slot_stale "$SLOT"
+  [ "$status" -eq 1 ]
+  run _fi_af_slot_stale "$SLOT" 0
+  [ "$status" -eq 1 ]
+  touch -t 202001010000 "$SLOT"
+  run _fi_af_slot_stale "$SLOT"
+  [ "$status" -eq 0 ]
+}
+
+@test "slot: an epoch and ps's own text for a start time are not a reused pid" {
+  _fi_af_pstart_same 1700000000 "Sat Nov 28 17:00:00 2026"
+  _fi_af_pstart_same "Sat Nov 28 17:00:00 2026" 1700000000
+  run _fi_af_pstart_same "Sat Nov 28 17:00:00 2026" "Sat Nov 28 17:00:09 2026"
+  [ "$status" -eq 1 ]
+}
+
+@test "slot: inside a harness tool call the wait limit is one budget for the whole call" {
+  unset FI_AF_PID
+  fake_slot $$
+  export CLAUDECODE=1 FOUND_ISSUES_AUTOFIX_SLOT_WAIT_SECS=2
+  fi_af_run_tests "$REPO" 'true' "$TMP/a.log" 2>"$TMP/err1"
+  grep -q 'waiting for the test slot' "$TMP/err1"
+  grep -q 'running without it' "$TMP/err1"
+  # The budget is spent: the next run of this process does not wait again.
+  fi_af_run_tests "$REPO" 'true' "$TMP/b.log" 2>"$TMP/err2"
+  grep -q 'running without it' "$TMP/err2"
+  ! grep -q 'waiting for the test slot' "$TMP/err2" || false
+  # A background run gets the full limit each time.
+  unset CLAUDECODE
+  while IFS= read -r v; do unset "$v"; done < <(compgen -v CODEX_ || true)
+  fi_af_run_tests "$REPO" 'true' "$TMP/c.log" 2>"$TMP/err3"
+  grep -q 'waiting for the test slot' "$TMP/err3"
+}
+
 @test "slot: a slot with no owner yet is left alone, an old one is broken" {
   mkdir -p "$SLOT"
   _fi_af_slot_read "$SLOT"
@@ -147,7 +184,7 @@ dead_pid() { sh -c 'echo $$'; }
 }
 
 @test "slot: a breaker looks again and leaves a slot someone else retook" {
-  fake_slot "$(dead_pid)" "" old.1
+  fake_slot "$(dead_pid)" 1 old.1
   _fi_af_slot_read "$SLOT"
   rm -rf "$SLOT"; fake_slot $$ "" new.2
   FI_AF_SL_TOKEN=old.1
@@ -253,7 +290,7 @@ running_item() {
 @test "slot: status says nothing about a free or an abandoned slot" {
   run "$FI_BIN" autofix status
   [[ "$output" != *"Test slot"* ]]
-  fake_slot "$(dead_pid)"
+  fake_slot "$(dead_pid)" 1
   run "$FI_BIN" autofix status
   [[ "$output" != *"Test slot"* ]]
 }
@@ -300,9 +337,19 @@ running_item() {
 
 @test "slot: cancel drops the slot of a run that was killed holding it" {
   running_item
-  fake_slot "$(dead_pid)" "" dead.1 "$ID"
+  fake_slot "$(dead_pid)" 1 dead.1 "$ID"
   "$FI_BIN" autofix cancel "$ID"
   [ ! -d "$SLOT" ]
+}
+
+@test "slot: cancel still finishes the item when another waiter is breaking the slot" {
+  running_item
+  fake_slot "$(dead_pid)" 1 dead.1 "$ID"
+  mkdir "$SLOT.break"
+  run "$FI_BIN" autofix cancel "$ID"
+  [ "$status" -eq 0 ]
+  [ -f "$FI_AF_ST/done/$ID" ]
+  [ ! -f "$FI_AF_ST/running/$ID" ]
 }
 
 # A stand-in nice that records its arguments, then runs the rest.

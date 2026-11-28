@@ -30,11 +30,19 @@
 FI_AF_SLOT_HELD="" FI_AF_SLOT_TOKEN="" FI_AF_SLOT_DETACHED="" FI_AF_SLOT_ABORTED=""
 FI_AF_SL_TOKEN="" FI_AF_SL_PID="" FI_AF_SL_PSTART="" FI_AF_SL_SINCE="" FI_AF_SL_ITEM="" FI_AF_SL_LABEL=""
 FI_AF_NICE=() FI_AF_NICED_TO=0
+# Seconds this process has already waited for the slot. Inside a harness tool
+# call the wait limit is one budget for the whole call: a red run and its
+# re-run (fi_af_tests_pass) must not each wait the full limit.
+FI_AF_SLOT_WAITED=0
 
 # Where ps prints no start time (Git Bash) a reused pid cannot be told from
 # the holder: there a slot nobody has touched for this long is abandoned. The
 # holder touches it every 30 s while its tests run (fi_af_child).
 FI_AF_SLOT_HEARTBEAT_STALE=600
+# A holder that recorded no start time is on such a system (Git Bash), where
+# kill -0 may not see a live process of another Windows session: its dead pid
+# counts only once the heartbeat has also been silent this long.
+FI_AF_SLOT_DEAD_SILENT=120
 # A slot with no owner yet is between mkdir and the write, not abandoned.
 FI_AF_SLOT_EMPTY_STALE=60
 # A call made inside a harness tool call (an in-session fixer, `fix test`) is
@@ -58,11 +66,15 @@ _fi_af_slot_on() {
 _fi_af_slot_limit() {
   local v="${FOUND_ISSUES_AUTOFIX_SLOT_WAIT_SECS:-}"
   if [[ "$v" =~ ^[0-9]+$ ]]; then printf '%s' "$((10#$v))"; return 0; fi
-  if [[ -z "${FI_AF_PID:-}" && -z "$FI_AF_SLOT_DETACHED" ]] \
-     && [[ -n "${CLAUDECODE:-}" || -n "$(compgen -v CODEX_ 2>/dev/null || true)" ]]; then
-    printf '%s' "$FI_AF_SLOT_CALL_WAIT"; return 0
-  fi
+  if _fi_af_slot_in_call; then printf '%s' "$FI_AF_SLOT_CALL_WAIT"; return 0; fi
   printf '%s' $(( ${FI_AF_TIMEOUT_CAP_MIN:-120} * 60 ))
+}
+
+# rc 0 for a call made inside a harness tool call, which that tool kills
+# after 10 min: not a background run, not a detached watcher.
+_fi_af_slot_in_call() {
+  [[ -z "${FI_AF_PID:-}" && -z "$FI_AF_SLOT_DETACHED" ]] \
+    && [[ -n "${CLAUDECODE:-}" || -n "$(compgen -v CODEX_ 2>/dev/null || true)" ]]
 }
 
 # Reads <slot>/owner into FI_AF_SL_*; every field "" when there is none.
@@ -83,13 +95,17 @@ _fi_af_slot_read() {
   return 0
 }
 
-# rc 0 when the slot just read (FI_AF_SL_*) is abandoned: its pid is dead, or
-# alive with another start time (reused), or, where no start time can be read,
-# alive but the heartbeat stopped. <full>=0 skips the two checks that fork.
+# rc 0 when the slot just read (FI_AF_SL_*) is abandoned: its pid is dead (and,
+# when the holder recorded no start time, its heartbeat silent too), or alive
+# with another start time (reused), or, where no start time can be read,
+# alive but the heartbeat stopped. <full>=0 skips the checks that fork.
 _fi_af_slot_stale() {
   local slot="$1" full="${2:-1}" mt age
-  if [[ "$FI_AF_SL_PID" =~ ^[1-9][0-9]*$ ]]; then
-    kill -0 "$FI_AF_SL_PID" 2>/dev/null || return 0
+  if [[ "$FI_AF_SL_PID" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$FI_AF_SL_PID" 2>/dev/null; then
+    [[ -z "$FI_AF_SL_PSTART" ]] || return 0
+    (( full )) || return 1
+    age="$FI_AF_SLOT_DEAD_SILENT"
+  elif [[ "$FI_AF_SL_PID" =~ ^[1-9][0-9]*$ ]]; then
     (( full )) || return 1
     _fi_af_pstart "$FI_AF_SL_PID"
     if [[ -n "$FI_AF_PSTART" && -n "$FI_AF_SL_PSTART" ]]; then
@@ -182,6 +198,9 @@ fi_af_slot_acquire() {
   if [[ -n "${AFI_id:-}" ]]; then label="${label:+$label }item $AFI_id"
   else label="${label:+$label }test run in ${wt##*/}"; fi
   limit="$(_fi_af_slot_limit)"
+  if _fi_af_slot_in_call; then
+    limit=$(( limit > FI_AF_SLOT_WAITED ? limit - FI_AF_SLOT_WAITED : 0 ))
+  fi
   poll="${FOUND_ISSUES_AUTOFIX_SLOT_POLL_SECS:-5}"
   [[ "$poll" =~ ^[1-9][0-9]*$ ]] || poll=5
   start=$SECONDS
@@ -226,6 +245,7 @@ fi_af_slot_acquire() {
     fi
     sleep "$poll"
   done
+  FI_AF_SLOT_WAITED=$(( FI_AF_SLOT_WAITED + SECONDS - start ))
   if (( told )); then
     _fi_af_slot_mark ""
     [[ -z "${AFI_id:-}" ]] || fi_af_touch_lock "$AFI_id"
@@ -257,7 +277,9 @@ fi_af_slot_drop_item() {
   slot="$(_fi_af_slot_path)"
   _fi_af_slot_read "$slot"
   [[ -n "$1" && "$FI_AF_SL_ITEM" == "$1" ]] || return 0
-  _fi_af_slot_stale "$slot" && _fi_af_slot_break "$slot"
+  # `|| true`: the CLI runs under set -e, and a break another waiter is
+  # doing at this moment returns 1. Cancel must still finish the item.
+  _fi_af_slot_stale "$slot" && _fi_af_slot_break "$slot" || true
   return 0
 }
 
