@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.13.0] - 2026-11-28
+
+Auto-fix no longer piles its test runs up on one machine: one at a time across all repos, at lower CPU priority.
+
+### Added
+- **A machine-wide test slot** (`autofix.testSlot`, on by default). The repo lock was per repo, so auto-fix runs in different repos ran their whole suites side by side. On one Mac (2026-11-28) a vitest suite, a 3,176-test bats sweep and a self-hosted CI job overlapped: load average 45 on 14 cores, the CI job hit its 30-minute limit three times with no failing test, and four entries elsewhere were tagged `autofix-failed: tests fail after 2 attempts`. Every test run found-issues starts (base tests, fix loop, `autofix test`, `verify`, `ship`, `fix test`, `fix ship`, the `merge-when-green` rebuild) now takes one slot per user. The wait does not count against the run limit or the measured base time, keeps the repo lock fresh, and shows in the item log and `autofix status`. It is bounded and fails open: 7200 s for a background run, 300 s inside a harness tool call (which is killed at 10 minutes), `FOUND_ISSUES_AUTOFIX_SLOT_WAIT_SECS` to change it. A slot whose holder died is taken over, and `autofix cancel` frees it or stops a waiting run before its tests start.
+- **Lower CPU priority** (`autofix.niceness`, default 10, `0` = off). Test commands and the headless fixer, verifier and classifier run under `nice` where it exists, so CI jobs and your own sessions win. This also covers the tests a headless fixer runs itself, which do not take the slot.
+
 ## [3.12.1] - 2026-11-27
 
 The rule for the `--decide` tag no longer sends an entry to the operator just because it has more than one valid fix.

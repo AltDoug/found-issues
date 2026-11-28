@@ -42,7 +42,8 @@ Usage: found-issues autofix <command>
 Settings: git config found-issues.autofix true|false (local overrides --global),
 found-issues.autofix.{engine,testCommand,worktreeFiles,dailyFixes,runBudget,runTimeoutMin,
 dailySweeps,sweepThreshold,sweepBatch,sweepBudget,codexModel,codexVerifierModel,
-codexRunTokens,codexSweepTokens}.
+codexRunTokens,codexSweepTokens,testSlot,niceness}.
+One test run at a time per machine (testSlot) and lower CPU priority (niceness).
 EOF
 }
 
@@ -274,6 +275,7 @@ _fi_af_next_queued() {
 # it; the item stays in running/ for the next claim to reap and requeue.
 _fi_af_on_signal() {
   [[ -n "$FI_AF_CHILD_PGID" ]] && fi_af_kill_child "$FI_AF_CHILD_PGID"
+  fi_af_slot_release
   exit 143
 }
 
@@ -423,6 +425,9 @@ cmd_autofix() {
       if [[ "${1:-}" == "--guard" ]]; then mguard=1; shift; fi
       [[ $# -eq 0 && "$mpr" =~ ^[0-9]+$ ]] || { fi_err "Usage: found-issues autofix merge-when-green <PR-number> [--repo owner/name] [--guard]"; return 2; }
       fi_af_no_prompts
+      # A watcher nothing waits on: it may wait long for the test slot.
+      # shellcheck disable=SC2034  # read by lib/autofix-slot.sh
+      FI_AF_SLOT_DETACHED=1
       if (( mguard )); then
         local mrc=0
         _fi_af_guard_lock "$mpr" "$mrepo" || return 0

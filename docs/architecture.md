@@ -268,6 +268,7 @@ header lists its functions.
 | `autofix-ready.sh` | per-repo readiness: measured base suite, sized watchdog, queue gate |
 | `autofix-hook.sh` | hook-side launcher choice (A headless or B in-session) and the Stop fallback |
 | `autofix-engine.sh` | launcher A's headless fixer and verifier children (`claude -p` / `codex exec`) under a watchdog |
+| `autofix-slot.sh` | the machine-wide test slot (one auto-fix test run at a time, dead holders taken over, bounded wait) and the `nice` prefix |
 | `autofix-b.sh` | the launcher-B CLI steps the in-session fixer agent calls |
 | `autofix-sweep.sh` | auto-sweep: candidates, claim, per-entry commits, batches, one PR |
 | `autofix-ship.sh` | tests, commit, push, PR, annotation, auto-merge, and `merge-when-green` (ledger-conflict resolution, squash-retarget rebuild, one re-run of failed checks) |

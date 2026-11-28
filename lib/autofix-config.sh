@@ -284,7 +284,9 @@ autofix.runBudget|usd|
 autofix.sweepBudget|usd|
 autofix.codexRunTokens|int|
 autofix.codexSweepTokens|int|
-autofix.runTimeoutMin|int|20'
+autofix.runTimeoutMin|int|20
+autofix.testSlot|bool|true
+autofix.niceness|niceness|10'
 
 FI_CFG_KEY="" FI_CFG_KIND="" FI_CFG_DEF="" FI_CFG_VAL="" FI_CFG_SRC=""
 
@@ -319,6 +321,9 @@ _fi_cfg_valid() {
       if [[ ! "$FI_CFG_VAL" =~ ^[0-9]+$ ]] || (( 10#$FI_CFG_VAL < 1 )); then
         fi_err "config: found-issues.$FI_CFG_KEY takes a whole number of 1 or more"; return 1
       fi ;;
+    niceness)
+      [[ "$FI_CFG_VAL" =~ ^([0-9]|1[0-9])$ ]] \
+        || { fi_err "config: found-issues.$FI_CFG_KEY takes 0 (off) to 19"; return 1; } ;;
     usd)
       if [[ ! "$FI_CFG_VAL" =~ ^[0-9]+(\.[0-9]+)?$ || "$FI_CFG_VAL" =~ ^0+(\.0+)?$ ]]; then
         fi_err "config: found-issues.$FI_CFG_KEY takes a USD amount above 0, e.g. 3 or 2.5"; return 1

@@ -74,6 +74,7 @@ fi_af_cancel() {
       kill -TERM -- "-$AFI_cpgid" 2>/dev/null || true
     fi
   fi
+  fi_af_slot_drop_item "$id"
   # The run may have finished the item while it was stopping.
   if [[ ! -f "$r" ]]; then fi_err "autofix: $id already finished"; return 1; fi
   fi_af_item_read "$r" || true
@@ -155,6 +156,7 @@ fi_af_status() {
   printf 'Today: %s/%s spot fixes\n' "$(_fi_af_count_lines "$FI_AF_ST/day/$today.spot")" "$(fi_af_int dailyFixes 5)"
   printf 'Today: %s/%s sweeps\n' "$(_fi_af_count_lines "$FI_AF_ST/day/$today.sweep")" "$(fi_af_int dailySweeps 1)"
   [[ -e "$FI_AF_ST/day/$today.capped" ]] && printf 'Capped for today: queued items wait for tomorrow.\n'
+  fi_af_slot_status
   for dir in running queue; do
     count=0
     for f in "$FI_AF_ST/$dir"/*; do [[ -f "$f" ]] && count=$((count + 1)); done
@@ -167,6 +169,7 @@ fi_af_status() {
         printf '  %s  %s  %s (launcher %s)\n' "$AFI_id" "${AFI_kind:-spot}" "$(_fi_af_loc_label)" "${AFI_launcher:-?}"
         if [[ -n "$AFI_base" ]]; then printf '      into %s (%s)\n' "$AFI_base" "${AFI_base_why:-?}"; fi
         _fi_af_tokens_row
+        if [[ -n "$AFI_slot_wait" ]]; then fi_af_slot_item_status "$AFI_slot_wait"; fi
       else
         printf '  %s  %s  %s\n' "$AFI_id" "${AFI_kind:-spot}" "$(_fi_af_loc_label)"
         if [[ -n "$AFI_waiting" ]]; then printf '      waiting: %s\n' "$AFI_waiting"; fi

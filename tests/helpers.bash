@@ -46,6 +46,9 @@ unset XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME
 # A suite run from a Claude Code hook inherits CLAUDE_PROJECT_DIR, which the
 # CLI prefers over the test's cwd, so list/status read the real ledger.
 unset FOUND_ISSUES_AUTOFIX_CHILD FI_AF_PID CLAUDE_PROJECT_DIR
+# 3.13.0: a suite run by auto-fix inherits the held test slot and the applied
+# niceness; tests of either start from neither.
+unset FOUND_ISSUES_TEST_SLOT FOUND_ISSUES_NICED FOUND_ISSUES_AUTOFIX_SLOT_WAIT_SECS FOUND_ISSUES_AUTOFIX_SLOT_POLL_SECS
 
 # Ensure the CLI is executable (bats clones into a tempdir, may lose +x)
 chmod +x "$FI_BIN" 2>/dev/null || true
