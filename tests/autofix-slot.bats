@@ -148,10 +148,15 @@ dead_pid() { sh -c 'echo $$'; }
   [ "$status" -eq 0 ]
 }
 
-@test "slot: an epoch and ps's own text for a start time are not a reused pid" {
-  _fi_af_pstart_same 1700000000 "Sat Nov 28 17:00:00 2026"
-  _fi_af_pstart_same "Sat Nov 28 17:00:00 2026" 1700000000
-  run _fi_af_pstart_same "Sat Nov 28 17:00:00 2026" "Sat Nov 28 17:00:09 2026"
+@test "slot: an epoch against ps's own text for the same start time is the same process" {
+  # 1700000000 is Tue Nov 14 22:13:20 2023 UTC.
+  _fi_af_pstart_same 1700000000 "Tue Nov 14 22:13:20 2023"
+  _fi_af_pstart_same "Tue Nov 14 22:13:20 2023" 1700000000
+  # Text date cannot read is unknown: the pid alone decides.
+  _fi_af_pstart_same 1700000000 "no such date"
+  run _fi_af_pstart_same 1700000000 "Mon Jan 1 00:00:00 1990"
+  [ "$status" -eq 1 ]
+  run _fi_af_pstart_same "Mon Jan 1 00:00:00 1990" 1700000000
   [ "$status" -eq 1 ]
 }
 

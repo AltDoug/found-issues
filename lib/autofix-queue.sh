@@ -115,24 +115,36 @@ _fi_af_pstart() {
   s="$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)"
   s="${s//$'\n'/ }"
   [[ -n "$s" ]] || return 0
-  e="$(LC_ALL=C TZ=UTC0 date -j -f '%a %b %d %T %Y' "$s" +%s 2>/dev/null \
-       || LC_ALL=C TZ=UTC0 date -d "$s" +%s 2>/dev/null || true)"
+  e="$(_fi_af_pstart_epoch "$s")"
   if [[ "$e" =~ ^[0-9]+$ ]]; then FI_AF_PSTART="$e"; else FI_AF_PSTART="$s"; fi
+}
+
+# ps's own start-time text as epoch seconds; prints nothing when date cannot
+# read it.
+_fi_af_pstart_epoch() {
+  LC_ALL=C TZ=UTC0 date -j -f '%a %b %d %T %Y' "$1" +%s 2>/dev/null \
+    || LC_ALL=C TZ=UTC0 date -d "$1" +%s 2>/dev/null || true
 }
 
 # rc 0 when the start time read now matches <recorded>: unknown on either
 # side counts as a match (the pid alone decides), and two epochs may differ
 # by 2 s (procps that derives boot time from uptime jitters by a second).
 # 3.13.0: one side an epoch and the other ps's own text (date failed on one
-# read, as it can under load) is unknown too, never "another process".
+# read, as it can under load): the text is converted again and compared as an
+# epoch; text date still cannot read is unknown, never "another process".
 _fi_af_pstart_same() {
   local now="$1" rec="$2" d
   [[ -n "$now" && -n "$rec" ]] || return 0
+  if [[ "$now" =~ ^[0-9]+$ && ! "$rec" =~ ^[0-9]+$ ]]; then
+    rec="$(_fi_af_pstart_epoch "$rec")"
+    [[ "$rec" =~ ^[0-9]+$ ]] || return 0
+  elif [[ "$rec" =~ ^[0-9]+$ && ! "$now" =~ ^[0-9]+$ ]]; then
+    now="$(_fi_af_pstart_epoch "$now")"
+    [[ "$now" =~ ^[0-9]+$ ]] || return 0
+  fi
   if [[ "$now" =~ ^[0-9]+$ && "$rec" =~ ^[0-9]+$ ]]; then
     d=$(( now - rec )); (( d < 0 )) && d=$(( -d ))
     (( d <= 2 ))
-  elif [[ "$now" =~ ^[0-9]+$ || "$rec" =~ ^[0-9]+$ ]]; then
-    return 0
   else
     [[ "$now" == "$rec" ]]
   fi

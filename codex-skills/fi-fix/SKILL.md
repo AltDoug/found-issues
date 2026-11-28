@@ -80,7 +80,9 @@ number. With `--auto`: print the report and proceed with bucket 2 only.
 - Per entry/group: write a failing regression test first when the repo
   has a test harness; apply the minimal fix; run the repo's tests with
   `found-issues fix test <worktree>` (it detects the stack's test
-  command); commit with `git -C <worktree> commit` — one commit per
+  command; give the call a 10-minute timeout, 600000 ms: it can wait up
+  to 5 minutes for the machine's one test slot before the suite
+  starts); commit with `git -C <worktree> commit` — one commit per
   entry, or one per file-group when entries share files, with the
   message naming every entry it closes
   (`fix: <symptom fragment> (found-issues <location>)`).
@@ -92,7 +94,8 @@ number. With `--auto`: print the report and proceed with bucket 2 only.
 
 ## Phase 4 — Ship + close
 
-1. Full test suite + build (`found-issues fix test <worktree>`); quote
+1. Full test suite + build (`found-issues fix test <worktree>`, again
+   with the 10-minute timeout); quote
    the summary lines in the PR body.
 2. One PR for the run; body lists per-entry outcomes
    (FIXED / CLOSED-ALREADY-FIXED / SKIPPED / DEFER-SUGGESTED). Write it to
