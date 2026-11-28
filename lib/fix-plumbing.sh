@@ -120,7 +120,12 @@ _fi_fix_ship() {
   fi
   # The gate's verdict line is printed and appended to (a copy of) the PR
   # body, so the PR records what ran (ledger lib/fix-plumbing.sh:113).
-  local verdict="${treport##*$'\n'}" bodyc
+  local verdict="${treport##*$'\n'}" bodyc sline
+  # 3.13.0: a wait for the machine's test slot, or a run without it, still
+  # shows on a green gate.
+  while IFS= read -r sline; do
+    if [[ "$sline" == "found-issues: "*"test slot"* ]]; then printf '%s\n' "$sline" >&2; fi
+  done <<<"$treport"
   printf '%s\n' "$verdict"
   bodyc="$(mktemp "${TMPDIR:-/tmp}/fi-fix-body.XXXXXX")" || { fi_err "fix ship: mktemp failed"; return 1; }
   { cat "$bodyf"; printf '\nTest gate (`fix ship`): %s\n' "$verdict"; } >"$bodyc"

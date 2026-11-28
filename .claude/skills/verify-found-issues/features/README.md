@@ -20,6 +20,7 @@ Every user-facing feature, one file each. Find it by the command or the message 
 | [Health check](doctor.md) | /found-issues:doctor |
 | [Auto-fix settings and status](autofix-settings.md) | config, autofix ready |
 | [Auto-fix runs and the fix batch](autofix-runs.md) | auto-fix, sweep, /found-issues:fix |
+| [One test run at a time, at low priority](test-slot.md) | testSlot, niceness, waiting for the test slot |
 | [Codex hook wiring](codex-install.md) | install-codex-hooks |
 | [Setup, the /fi shortcut and uninstall](install-and-uninstall.md) | /found-issues:setup, /fi, /found-issues:uninstall |
 

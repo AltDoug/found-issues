@@ -40,7 +40,7 @@ AFI_engine="" AFI_engine_q="" AFI_queued="" AFI_crashes="0" AFI_pid="" AFI_wt=""
 AFI_base="" AFI_result="" AFI_pr="" AFI_cost="" AFI_tokens="" AFI_base_sha="" FI_AF_ID=""
 AFI_launcher="" AFI_launched="" AFI_attempts="0" AFI_verdict="" AFI_verdict_reason="" AFI_verdict_tree=""
 AFI_head="" AFI_cur="0" AFI_fixed="0" AFI_cpgid="" AFI_finished=""
-AFI_base_why="" AFI_waiting="" AFI_wait_since="" AFI_wait_next="" AFI_ship_tries="0" AFI_cont="" AFI_skip_files="" AFI_held_files="" AFI_more="" AFI_chain_cost="" AFI_chain_tokens="" AFI_outages="0" AFI_pstart="" AFI_wt_retries="0" AFI_rescued="" AFI_base_flaky=""
+AFI_base_why="" AFI_waiting="" AFI_wait_since="" AFI_wait_next="" AFI_ship_tries="0" AFI_cont="" AFI_skip_files="" AFI_held_files="" AFI_more="" AFI_chain_cost="" AFI_chain_tokens="" AFI_outages="0" AFI_pstart="" AFI_wt_retries="0" AFI_rescued="" AFI_base_flaky="" AFI_slot_wait=""
 
 fi_af_item_write() {
   local path="$1" tmp
@@ -55,14 +55,14 @@ fi_af_item_read() {
   AFI_base="" AFI_result="" AFI_pr="" AFI_cost="" AFI_tokens="" AFI_base_sha=""
   AFI_launcher="" AFI_launched="" AFI_attempts="0" AFI_verdict="" AFI_verdict_reason="" AFI_verdict_tree=""
   AFI_head="" AFI_cur="0" AFI_fixed="0" AFI_cpgid="" AFI_finished=""
-  AFI_base_why="" AFI_waiting="" AFI_wait_since="" AFI_wait_next="" AFI_ship_tries="0" AFI_cont="" AFI_skip_files="" AFI_held_files="" AFI_more="" AFI_chain_cost="" AFI_chain_tokens="" AFI_outages="0" AFI_pstart="" AFI_wt_retries="0" AFI_rescued="" AFI_base_flaky=""
+  AFI_base_why="" AFI_waiting="" AFI_wait_since="" AFI_wait_next="" AFI_ship_tries="0" AFI_cont="" AFI_skip_files="" AFI_held_files="" AFI_more="" AFI_chain_cost="" AFI_chain_tokens="" AFI_outages="0" AFI_pstart="" AFI_wt_retries="0" AFI_rescued="" AFI_base_flaky="" AFI_slot_wait=""
   [[ -f "$1" ]] || return 1
   local line k
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" == *=* ]] || continue
     k="${line%%=*}"
     case "$k" in
-      id|kind|root|slug|loc|key|entry|engine|engine_q|queued|crashes|pid|wt|branch|base|result|pr|cost|tokens|base_sha|launcher|launched|attempts|verdict|verdict_reason|verdict_tree|head|cur|fixed|cpgid|finished|base_why|waiting|wait_since|wait_next|ship_tries|cont|skip_files|held_files|more|chain_cost|chain_tokens|outages|pstart|wt_retries|rescued|base_flaky)
+      id|kind|root|slug|loc|key|entry|engine|engine_q|queued|crashes|pid|wt|branch|base|result|pr|cost|tokens|base_sha|launcher|launched|attempts|verdict|verdict_reason|verdict_tree|head|cur|fixed|cpgid|finished|base_why|waiting|wait_since|wait_next|ship_tries|cont|skip_files|held_files|more|chain_cost|chain_tokens|outages|pstart|wt_retries|rescued|base_flaky|slot_wait)
         printf -v "AFI_$k" '%s' "${line#*=}" ;;
     esac
   done <"$1"
@@ -115,17 +115,33 @@ _fi_af_pstart() {
   s="$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)"
   s="${s//$'\n'/ }"
   [[ -n "$s" ]] || return 0
-  e="$(LC_ALL=C TZ=UTC0 date -j -f '%a %b %d %T %Y' "$s" +%s 2>/dev/null \
-       || LC_ALL=C TZ=UTC0 date -d "$s" +%s 2>/dev/null || true)"
+  e="$(_fi_af_pstart_epoch "$s")"
   if [[ "$e" =~ ^[0-9]+$ ]]; then FI_AF_PSTART="$e"; else FI_AF_PSTART="$s"; fi
+}
+
+# ps's own start-time text as epoch seconds; prints nothing when date cannot
+# read it.
+_fi_af_pstart_epoch() {
+  LC_ALL=C TZ=UTC0 date -j -f '%a %b %d %T %Y' "$1" +%s 2>/dev/null \
+    || LC_ALL=C TZ=UTC0 date -d "$1" +%s 2>/dev/null || true
 }
 
 # rc 0 when the start time read now matches <recorded>: unknown on either
 # side counts as a match (the pid alone decides), and two epochs may differ
 # by 2 s (procps that derives boot time from uptime jitters by a second).
+# 3.13.0: one side an epoch and the other ps's own text (date failed on one
+# read, as it can under load): the text is converted again and compared as an
+# epoch; text date still cannot read is unknown, never "another process".
 _fi_af_pstart_same() {
   local now="$1" rec="$2" d
   [[ -n "$now" && -n "$rec" ]] || return 0
+  if [[ "$now" =~ ^[0-9]+$ && ! "$rec" =~ ^[0-9]+$ ]]; then
+    rec="$(_fi_af_pstart_epoch "$rec")"
+    [[ "$rec" =~ ^[0-9]+$ ]] || return 0
+  elif [[ "$rec" =~ ^[0-9]+$ && ! "$now" =~ ^[0-9]+$ ]]; then
+    now="$(_fi_af_pstart_epoch "$now")"
+    [[ "$now" =~ ^[0-9]+$ ]] || return 0
+  fi
   if [[ "$now" =~ ^[0-9]+$ && "$rec" =~ ^[0-9]+$ ]]; then
     d=$(( now - rec )); (( d < 0 )) && d=$(( -d ))
     (( d <= 2 ))
@@ -710,6 +726,12 @@ fi_af_base_tests() {
   local took
   FI_AF_LAST_RUN_START="$(date +%s)"
   fi_af_tests_pass "$AFI_wt" "$t" "$log" || rc=$?
+  # 3.13.0: cancelled while waiting for the test slot. Nothing ran, so no
+  # readiness record and no red-base memo.
+  if [[ -n "${FI_AF_SLOT_ABORTED:-}" ]]; then
+    FI_AF_BASE_WHY="finished while waiting for the test slot"
+    return 1
+  fi
   # 3.9.0: the repo's readiness record (lib/autofix-ready.sh), timed on the
   # last run only (a flake re-run). A red run can stop early (a fail-fast
   # chain), so it never lowers the measured time a record already holds.

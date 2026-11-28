@@ -14,7 +14,7 @@
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-orange.svg)](https://docs.claude.com/en/docs/claude-code/plugins)
 [![Codex plugin](https://img.shields.io/badge/Codex-plugin-black.svg)](AGENTS.md#installing-for-codex)
 
-**7 lifecycle hooks · 14 slash commands · 2071 tests on Linux/macOS · zero manual bookkeeping**
+**7 lifecycle hooks · 14 slash commands · 2105 tests on Linux/macOS · zero manual bookkeeping**
 
 ![demo](hero.gif)
 
@@ -194,6 +194,9 @@ in your checkout waits until you push it.
   its run limit from the measured suite. A repo that cannot run it gets one
   "Auto-fix is waiting in this repo" line at session start; `found-issues
   autofix ready` shows why.
+- It stays out of the way: one auto-fix test run at a time per machine,
+  across every repo, and at lower CPU priority (`autofix.testSlot`,
+  `autofix.niceness`).
 - Stop it: `found-issues autofix off` (every repo), `found-issues autofix
   cancel <id>` (one run), `FOUND_ISSUES_AUTOFIX=off` (one shell).
 
@@ -247,7 +250,7 @@ and a Windows regression report is welcome.
 
 ## Status
 
-**v3.12.1** — opt-in auto-fix and auto-sweep on top of the ledger;
+**v3.13.0** — opt-in auto-fix and auto-sweep on top of the ledger;
 actively developed and dogfooded (this repo's own ledger is maintained by
 the plugin). End-to-end runtime probes exercise the generated statusline
 shims against synthetic Claude Code stdin on every CI run, and stand-in

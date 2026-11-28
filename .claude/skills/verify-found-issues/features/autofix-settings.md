@@ -5,8 +5,9 @@ sources:
   - lib/autofix-config.sh
   - lib/autofix-status.sh
   - lib/autofix-ready.sh
-proven: 2026-11-27
+proven: 2026-11-28
 proven-hash: 198b5059965c
+proven-sources: db8005763fb1
 ---
 
 ## What it is

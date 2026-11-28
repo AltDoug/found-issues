@@ -6,6 +6,7 @@ sources:
   - lib/autofix-queue.sh
   - lib/autofix-engine.sh
   - lib/autofix-ship.sh
+  - lib/autofix-slot.sh
   - lib/autofix-sweep.sh
   - lib/autofix-b.sh
   - lib/autofix-classify.sh

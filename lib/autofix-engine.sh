@@ -61,7 +61,10 @@ FI_AF_CHILD_PGID="" FI_AF_ENGINE_ERR="" FI_AF_CHILD_TOKENS=0 FI_AF_VERDICT_OK=0 
 # The child gets its own process group (perl setpgrp — bash 3.2 has no
 # setsid), so the kill reaches its children too: a hung test runner's node
 # or a codex helper used to outlive both the watchdog and a killed run.
-# While it runs, the repo lock is refreshed so a long run never looks stale.
+# While it runs, the repo lock is refreshed so a long run never looks stale,
+# and so is the machine's test slot when this run holds it (3.13.0).
+# 3.13.0: every child (engine or test command) runs at lower CPU priority
+# (fi_af_nice_prefix), so CI jobs and the user's own sessions win.
 # The child never sees FI_AF_PID: inherited, a test that claims and cancels
 # an item in its own state recorded the real run's pid and TERMed it (3.0.3).
 # Nor CLAUDE_PROJECT_DIR (3.9.2): a hook-launched run inherits the session's,
@@ -77,10 +80,11 @@ fi_af_child() {
   FI_AF_CHILD_TIMEDOUT=""
   # 3.9.0: runTimeoutMin is a floor; a measured base suite may raise it.
   secs="$(fi_af_timeout_secs "${AFI_root:-}" "$cwd")"
+  fi_af_nice_prefix "$cwd"
   # PATH changes only inside the child's subshell, on purpose.
   # shellcheck disable=SC2030,SC2031
   if command -v perl >/dev/null 2>&1; then
-    ( cd "$cwd" && unset FI_AF_PID CLAUDE_PROJECT_DIR && export FI_AF_CALLER_PATH="${FI_AF_CALLER_PATH:-$PATH}" && PATH="${FI_BIN_DIR:+$FI_BIN_DIR:}$PATH" && FOUND_ISSUES_AUTOFIX_CHILD=1 exec perl -e 'setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127' "$@" ) </dev/null >"$out" 2>"$err" &
+    ( cd "$cwd" && unset FI_AF_PID CLAUDE_PROJECT_DIR && export FI_AF_CALLER_PATH="${FI_AF_CALLER_PATH:-$PATH}" && PATH="${FI_BIN_DIR:+$FI_BIN_DIR:}$PATH" && FOUND_ISSUES_AUTOFIX_CHILD=1 FOUND_ISSUES_NICED="$FI_AF_NICED_TO" exec ${FI_AF_NICE[@]+"${FI_AF_NICE[@]}"} perl -e 'setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127' "$@" ) </dev/null >"$out" 2>"$err" &
     cpid=$!
     FI_AF_CHILD_PGID="$cpid"
     # autofix cancel (another process) needs the group to kill.
@@ -88,7 +92,7 @@ fi_af_child() {
       fi_af_item_set "$FI_AF_ST/running/$AFI_id" cpgid "$cpid" 2>/dev/null || true
     fi
   else
-    ( cd "$cwd" && unset FI_AF_PID CLAUDE_PROJECT_DIR && export FI_AF_CALLER_PATH="${FI_AF_CALLER_PATH:-$PATH}" && PATH="${FI_BIN_DIR:+$FI_BIN_DIR:}$PATH" && FOUND_ISSUES_AUTOFIX_CHILD=1 exec "$@" ) </dev/null >"$out" 2>"$err" &
+    ( cd "$cwd" && unset FI_AF_PID CLAUDE_PROJECT_DIR && export FI_AF_CALLER_PATH="${FI_AF_CALLER_PATH:-$PATH}" && PATH="${FI_BIN_DIR:+$FI_BIN_DIR:}$PATH" && FOUND_ISSUES_AUTOFIX_CHILD=1 FOUND_ISSUES_NICED="$FI_AF_NICED_TO" exec ${FI_AF_NICE[@]+"${FI_AF_NICE[@]}"} "$@" ) </dev/null >"$out" 2>"$err" &
     cpid=$!
   fi
   while kill -0 "$cpid" 2>/dev/null; do
@@ -103,6 +107,9 @@ fi_af_child() {
     waited=$((waited + 1))
     if (( waited % 30 == 0 )) && [[ -n "${FI_AF_ST:-}" && -d "$FI_AF_ST/lock" ]]; then
       touch "$FI_AF_ST/lock" 2>/dev/null || true
+    fi
+    if (( waited % 30 == 0 )) && [[ -n "${FI_AF_SLOT_HELD:-}" && -d "$FI_AF_SLOT_HELD" ]]; then
+      touch "$FI_AF_SLOT_HELD" 2>/dev/null || true
     fi
   done
   wait "$cpid" || rc=$?

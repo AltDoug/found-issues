@@ -130,8 +130,17 @@ fi_af_diff() {
 # called us from inside a child). fi_af_child puts the plugin bin first for
 # the engine; in an auto-fix of found-issues itself that made any test finding
 # found-issues via PATH run the installed CLI, not the worktree's.
+# 3.13.0: one test run at a time per machine. The slot is taken before
+# fi_af_child starts the watchdog's clock, so a wait never counts against it.
 fi_af_run_tests() {
-  fi_af_child "$3" "$3.err" "$1" bash -c "unset FOUND_ISSUES_AUTOFIX_CHILD FOUND_ISSUES_AUTOFIX_TIMEOUT_SECS FI_AF_CALLER_PATH; PATH=$(printf '%q' "${FI_AF_CALLER_PATH:-$PATH}"); $2" || return $?
+  local rc=0
+  FI_AF_CHILD_TIMEDOUT=""
+  fi_af_slot_acquire "$1" "$3" || return 75
+  # The measured base time (fi_af_base_tests) leaves the wait out too.
+  FI_AF_LAST_RUN_START="$(date +%s)"
+  fi_af_child "$3" "$3.err" "$1" bash -c "unset FOUND_ISSUES_AUTOFIX_CHILD FOUND_ISSUES_AUTOFIX_TIMEOUT_SECS FI_AF_CALLER_PATH; PATH=$(printf '%q' "${FI_AF_CALLER_PATH:-$PATH}"); $2" || rc=$?
+  fi_af_slot_release
+  return "$rc"
 }
 
 # 3.4.3: a red suite after a change is re-run once before it counts. A flaky
@@ -140,15 +149,14 @@ fi_af_run_tests() {
 # kill is not re-run; the first log is kept as <log>.first.log.
 fi_af_tests_pass() {
   local wt="$1" cmd="$2" log="$3" first rc=0
-  # 3.9.0: when the last run started, so a re-run is timed on its own.
-  FI_AF_LAST_RUN_START="$(date +%s)"
+  # 3.9.0: when the last run started (fi_af_run_tests sets it), so a re-run
+  # is timed on its own.
   fi_af_run_tests "$wt" "$cmd" "$log" || rc=$?
   (( rc == 0 )) && return 0
-  [[ -z "${FI_AF_CHILD_TIMEDOUT:-}" ]] || return "$rc"
+  [[ -z "${FI_AF_CHILD_TIMEDOUT:-}" && -z "${FI_AF_SLOT_ABORTED:-}" ]] || return "$rc"
   first="$(fi_af_test_failures "$log" | head -n 1)"
   mv -f "$log" "${log%.log}.first.log" 2>/dev/null || true
   fi_af_log "$AFI_id" "tests failed (${first:-exit $rc}); re-running once"
-  FI_AF_LAST_RUN_START="$(date +%s)"
   fi_af_run_tests "$wt" "$cmd" "$log" || return $?
   fi_af_log "$AFI_id" "tests passed on the re-run: the first failure was flaky"
 }
