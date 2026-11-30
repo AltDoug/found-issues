@@ -16,6 +16,11 @@
 #   GH_MOCK_TRACE         path to write each invocation (for assertions)
 #   GH_MOCK_PR_CREATE_URL URL printed by `gh pr create` (default https://github.com/foo/bar/pull/7)
 #   GH_MOCK_PR_BODY_COPY  path `gh pr create` copies its --body-file to (for assertions)
+#   GH_MOCK_REQUIRED_CHECKS "yes" (default) or "none" — whether the base branch
+#                         requires status checks (branch protection; "none" = HTTP 404)
+#   GH_MOCK_WORKFLOWS     newline-separated workflow file names answered for
+#                         `contents/.github/workflows` (unset = HTTP 404, no CI)
+#   GH_MOCK_CHECK_SUITES  total_count answered for `commits/<sha>/check-suites` (unset = HTTP 404)
 #   GH_MOCK_PR_MERGE      "ok" (default) or "fail" — exit of `gh pr merge`
 #
 # Behavior: print matching JSON to stdout and exit 0; exit 1 if no match.
@@ -63,6 +68,23 @@ case "$cmd $sub" in
     for ((i = 1; i < ${#filtered_args[@]}; i++)); do
       case "${filtered_args[$i]}" in --*) ;; *) endpoint="${filtered_args[$i]}" ;; esac
     done
+    if [[ "$endpoint" =~ /branches/[^/]+/protection/required_status_checks$ ]]; then
+      [[ "${GH_MOCK_REQUIRED_CHECKS:-yes}" == "yes" ]] || { printf 'gh: Branch not protected (HTTP 404)\n' >&2; exit 1; }
+      out='{"contexts":["ci"],"checks":[{"context":"ci"}]}'
+      if [[ -n "$jq_filter" ]]; then printf '%s' "$out" | jq -r "$jq_filter"; else printf '%s\n' "$out"; fi
+      exit 0
+    fi
+    if [[ "$endpoint" =~ /rules/branches/ ]]; then printf '[]\n'; exit 0; fi
+    if [[ "$endpoint" =~ /contents/\.github/workflows ]] && [[ -n "${GH_MOCK_WORKFLOWS:-}" ]]; then
+      out="$(printf '%s\n' "$GH_MOCK_WORKFLOWS" | jq -R '{name: .}' | jq -s .)"
+      if [[ -n "$jq_filter" ]]; then printf '%s' "$out" | jq -r "$jq_filter"; else printf '%s\n' "$out"; fi
+      exit 0
+    fi
+    if [[ "$endpoint" =~ /commits/[0-9a-fA-F]+/check-suites$ ]] && [[ -n "${GH_MOCK_CHECK_SUITES:-}" ]]; then
+      out="{\"total_count\":$GH_MOCK_CHECK_SUITES}"
+      if [[ -n "$jq_filter" ]]; then printf '%s' "$out" | jq -r "$jq_filter"; else printf '%s\n' "$out"; fi
+      exit 0
+    fi
     if [[ "$endpoint" =~ /pulls/([0-9]+)/files ]] && [[ -n "${GH_MOCK_PR_FILES:-}" ]]; then
       api_pr="${BASH_REMATCH[1]}"
       while IFS=$'\t' read -r mock_num mock_files; do

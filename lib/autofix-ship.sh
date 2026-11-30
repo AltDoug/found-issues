@@ -440,7 +440,11 @@ _fi_af_publish() {
   done <"$rows"
   AFI_key="$keep_key" AFI_loc="$keep_loc"
 
-  if ( cd "$wt" && gh pr merge "$FI_AF_PR" --auto --squash --repo "$AFI_slug" ) >>"$runlog" 2>&1; then
+  # --auto waits only when the base branch REQUIRES status checks: with none
+  # required GitHub merges at once, before the PR's own CI has even started
+  # (dougtv #317/#318, 2026-11-27). An unreadable answer counts as "none".
+  if _fi_af_base_requires_checks "$AFI_slug" "$base" \
+    && ( cd "$wt" && gh pr merge "$FI_AF_PR" --auto --squash --repo "$AFI_slug" ) >>"$runlog" 2>&1; then
     FI_AF_MERGE="auto"
     # Batch 4 (ledger lib/autofix-ship.sh:329): GitHub never fires an armed
     # auto-merge on a CONFLICTING PR, so two fix PRs cut from one base leave
@@ -453,6 +457,42 @@ _fi_af_publish() {
     FI_AF_MERGE="merge-when-green"
   fi
   fi_af_log "$AFI_id" "merge: $FI_AF_MERGE"
+}
+
+# rc 0 only when <base> of <slug> requires status checks: a branch-protection
+# rule with contexts/checks, or a ruleset rule of type required_status_checks.
+# Anything else (no protection = HTTP 404, no scope, a gh error) is rc 1, so
+# --auto is never armed on a guess.
+_fi_af_base_requires_checks() {
+  local slug="$1" base="$2" n
+  [[ -n "$slug" && -n "$base" ]] || return 1
+  n="$(gh api "repos/$slug/branches/$base/protection/required_status_checks" --jq '((.contexts // []) | length) + ((.checks // []) | length)' 2>/dev/null)" || n=""
+  [[ "$n" =~ ^[0-9]+$ ]] && (( 10#$n > 0 )) && return 0
+  n="$(gh api "repos/$slug/rules/branches/$base" --jq '[.[] | select(.type == "required_status_checks")] | length' 2>/dev/null)" || n=""
+  [[ "$n" =~ ^[0-9]+$ ]] && (( 10#$n > 0 )) && return 0
+  return 1
+}
+
+# rc 1 only when the repo has NO CI that would report on <ref>: no workflow
+# files there and no check suite for it, each answered explicitly (an empty
+# list or HTTP 404). Any other answer (rate limit, network, no scope) is rc 0:
+# when unsure, assume CI and keep waiting.
+_fi_af_repo_has_ci() {
+  local slug="$1" ref="$2" out err n
+  [[ -n "$ref" ]] || return 0
+  err="$(mktemp 2>/dev/null)" || return 0
+  if out="$(gh api "repos/$slug/contents/.github/workflows?ref=$ref" --jq '[.[]? | select(.name | test("\\.ya?ml$"))] | length' 2>"$err")"; then
+    [[ "$out" == 0 ]] || { rm -f "$err"; return 0; }
+  else
+    grep -q 'HTTP 404' "$err" || { rm -f "$err"; return 0; }
+  fi
+  if out="$(gh api "repos/$slug/commits/$ref/check-suites" --jq '.total_count' 2>"$err")"; then
+    [[ "$out" == 0 ]] || { rm -f "$err"; return 0; }
+  else
+    grep -q 'HTTP 404' "$err" || { rm -f "$err"; return 0; }
+  fi
+  rm -f "$err"
+  return 1
 }
 
 # gh runs with --repo <origin slug>: without it gh prefers an `upstream`
@@ -501,7 +541,7 @@ fi_af_merge_when_green() {
   [[ -n "$slug" ]] || slug="$(fi_repo_id 2>/dev/null || true)"
   [[ -n "$slug" ]] || { fi_err "autofix: merge-when-green needs a GitHub repo (--repo owner/name)"; return 1; }
   FI_AF_MWG_FIXES=0 FI_AF_MWG_DEFAULT=""
-  local lrc landed=0
+  local lrc landed=0 ci_wait=0
   for (( i = 0; i < polls; i++ )); do
     v="$(gh pr view "$n" --repo "$slug" --json state,statusCheckRollup,mergeable,baseRefName,headRefName,headRefOid --jq "$jqf" 2>/dev/null || true)"
     IFS='|' read -r st ck mg ho br hr <<<"$v" || true
@@ -537,7 +577,12 @@ fi_af_merge_when_green() {
       MERGED*|CLOSED*) printf 'PR #%s is already %s\n' "$n" "$st"; return 0 ;;
       "OPEN none")
         nones=$((nones + 1))
-        if (( nones >= 2 && ! guard )); then
+        # An empty list is green only for a repo with no CI that would report
+        # on this head: right after a push the runs may simply not exist yet
+        # (3.13.1, dougtv #317). With CI, keep waiting for the checks.
+        if (( nones >= 2 && ! guard )) && _fi_af_repo_has_ci "$slug" "${ho:-$hr}"; then
+          ci_wait=1
+        elif (( nones >= 2 && ! guard )); then
           _fi_af_mwg_merge "$n" "$slug" && return 0
           _fi_af_mwg_refused "$n" "$slug" "$br" "$hr" || return 1
           nones=0
@@ -571,10 +616,11 @@ fi_af_merge_when_green() {
         (( guard )) && { sleep "$pause"; continue; }
         [[ -n "$ho" && "$ho" == "$rr_sha" ]] && { fi_err "autofix: PR #$n checks failed again after a re-run — not merging"; return 1; }
         fi_err "autofix: PR #$n checks failed — not merging"; return 1 ;;
-      *) nones=0 ;;
+      *) nones=0 ci_wait=0 ;;
     esac
     sleep "$pause"
   done
+  (( ci_wait )) && { fi_err "autofix: PR #$n has CI but no checks reported after $polls looks — not merging"; return 1; }
   fi_err "autofix: PR #$n still pending after $polls checks — not merging"
   return 1
 }

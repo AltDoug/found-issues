@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+An auto-fix PR no longer merges before its CI checks have started or finished.
+
+### Fixed
+- **`--auto` is armed only where it waits, and an empty check list is not green when the repo has CI.** dougtv PR #317 merged 4 s before its two checks started, and #318 merged with both pending (2026-11-27): the repo runs CI on pull requests but requires no status checks on `main`, and `gh pr merge --auto` in a base with no required checks merges at once. `ship` now arms `--auto` only when the base branch has required status checks (branch protection `required_status_checks`, or a ruleset rule of that type); when it cannot tell (no protection, no scope, a gh error) it does not arm and `merge-when-green` takes over. In `merge-when-green`, an empty check list used to count as "no CI" on two looks; right after a push the runs can simply not exist yet. It now merges on an empty list only when the head has no workflow files under `.github/workflows` and no check suite, each answered explicitly (an empty list or HTTP 404); any other answer counts as "has CI". With CI it keeps waiting for checks to appear and all conclude success, and after the poll limit gives up without merging ("has CI but no checks reported"). A repo with truly no CI merges as before. Note: a repo whose workflows never run on pull requests now also gives up instead of merging.
+
 ## [3.13.0] - 2026-11-28
 
 Auto-fix no longer piles its test runs up on one machine: one at a time across all repos, at lower CPU priority.
