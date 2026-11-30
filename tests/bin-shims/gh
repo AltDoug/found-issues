@@ -16,12 +16,13 @@
 #   GH_MOCK_TRACE         path to write each invocation (for assertions)
 #   GH_MOCK_PR_CREATE_URL URL printed by `gh pr create` (default https://github.com/foo/bar/pull/7)
 #   GH_MOCK_PR_BODY_COPY  path `gh pr create` copies its --body-file to (for assertions)
-#   GH_MOCK_REQUIRED_CHECKS "yes" (default) or "none" — whether the base branch
-#                         requires status checks (branch protection; "none" = HTTP 404)
+#   GH_MOCK_DISARM        "fail" = `gh pr merge --disable-auto` exits 1
 #   GH_MOCK_WORKFLOWS     newline-separated workflow file names answered for
 #                         `contents/.github/workflows` (unset = HTTP 404, no CI)
-#   GH_MOCK_CHECK_SUITES  total_count answered for `commits/<sha>/check-suites` (unset = HTTP 404);
-#                         "error" = a lookup failure that is not a 404 (HTTP 500)
+#   GH_MOCK_CHECK_SUITES  number of check suites WITH check runs answered for `commits/<sha>/check-suites`
+#                         (unset = HTTP 404); "error" = a lookup failure that is not a 404 (HTTP 500)
+#   GH_MOCK_PLACEHOLDER_SUITES  number of extra suites with 0 check runs (queued, no conclusion), like
+#                         the one an installed Cloudflare app leaves on every commit
 #   GH_MOCK_RUNS          JSON array of {databaseId,workflowName,status,conclusion} answered
 #                         for `gh run list` (unset = no runs)
 #   GH_MOCK_PR_MERGE      "ok" (default) or "fail" — exit of `gh pr merge`
@@ -71,13 +72,6 @@ case "$cmd $sub" in
     for ((i = 1; i < ${#filtered_args[@]}; i++)); do
       case "${filtered_args[$i]}" in --*) ;; *) endpoint="${filtered_args[$i]}" ;; esac
     done
-    if [[ "$endpoint" =~ /branches/[^/]+/protection/required_status_checks$ ]]; then
-      [[ "${GH_MOCK_REQUIRED_CHECKS:-yes}" == "yes" ]] || { printf 'gh: Branch not protected (HTTP 404)\n' >&2; exit 1; }
-      out='{"contexts":["ci"],"checks":[{"context":"ci"}]}'
-      if [[ -n "$jq_filter" ]]; then printf '%s' "$out" | jq -r "$jq_filter"; else printf '%s\n' "$out"; fi
-      exit 0
-    fi
-    if [[ "$endpoint" =~ /rules/branches/ ]]; then printf '[]\n'; exit 0; fi
     if [[ "$endpoint" =~ /contents/\.github/workflows ]] && [[ -n "${GH_MOCK_WORKFLOWS:-}" ]]; then
       out="$(printf '%s\n' "$GH_MOCK_WORKFLOWS" | jq -R '{name: .}' | jq -s .)"
       if [[ -n "$jq_filter" ]]; then printf '%s' "$out" | jq -r "$jq_filter"; else printf '%s\n' "$out"; fi
@@ -86,8 +80,9 @@ case "$cmd $sub" in
     if [[ "$endpoint" =~ /commits/[0-9a-fA-F]+/check-suites$ ]] && [[ "${GH_MOCK_CHECK_SUITES:-}" == error ]]; then
       printf 'gh: Internal Server Error (HTTP 500)\n' >&2; exit 1
     fi
-    if [[ "$endpoint" =~ /commits/[0-9a-fA-F]+/check-suites$ ]] && [[ -n "${GH_MOCK_CHECK_SUITES:-}" ]]; then
-      out="{\"total_count\":$GH_MOCK_CHECK_SUITES}"
+    if [[ "$endpoint" =~ /commits/[0-9a-fA-F]+/check-suites$ ]] && [[ -n "${GH_MOCK_CHECK_SUITES:-}${GH_MOCK_PLACEHOLDER_SUITES:-}" ]]; then
+      out="$(jq -nc --argjson r "${GH_MOCK_CHECK_SUITES:-0}" --argjson p "${GH_MOCK_PLACEHOLDER_SUITES:-0}" \
+        '{total_count: ($r + $p), check_suites: ([range($r) | {app: {slug: "github-actions"}, status: "completed", conclusion: "success", latest_check_runs_count: 1}] + [range($p) | {app: {slug: "cloudflare-workers-and-pages"}, status: "queued", conclusion: null, latest_check_runs_count: 0}])}')"
       if [[ -n "$jq_filter" ]]; then printf '%s' "$out" | jq -r "$jq_filter"; else printf '%s\n' "$out"; fi
       exit 0
     fi
@@ -192,6 +187,7 @@ case "$cmd $sub" in
     exit 0
     ;;
   "pr merge")
+    [[ " $* " == *" --disable-auto "* && "${GH_MOCK_DISARM:-ok}" == fail ]] && exit 1
     [[ "${GH_MOCK_PR_MERGE:-ok}" == "ok" ]] && exit 0
     printf 'auto-merge is not allowed for this repository\n' >&2
     exit 1

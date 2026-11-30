@@ -153,9 +153,9 @@ retire_one() {
   [[ "$output" == *"🔧stuck"* ]]
 }
 
-# ===== the guard watches through a failed check ============================
+# ===== the guard no longer waits through a failed check (3.13.1) ===========
 
-@test "b4 review c guard: a failed check does not end the guard; it still exits on MERGED" {
+@test "b4 review c guard: a --guard watcher turns auto-merge off and stops at a failed check (3.13.1)" {
   fi_af_fixture
   export GH_MOCK_TRACE="$TMP/gh.trace"; : >"$GH_MOCK_TRACE"
   mkdir -p "$TMP/seqbin"
@@ -167,18 +167,19 @@ if [[ "$1 $2" == "pr view" ]]; then
   c=$((c + 1)); printf '%s' "$c" >"$SEQ_COUNT"
   jq_filter=""; prev=""
   for a in "$@"; do [[ "$prev" == --jq ]] && jq_filter="$a"; prev="$a"; done
-  if (( c > 2 )); then st=MERGED; else st=OPEN; fi
+  if (( c > 1 )); then st=MERGED; else st=OPEN; fi
   printf '{"state":"%s","mergeable":"MERGEABLE","baseRefName":"main","headRefName":"x","statusCheckRollup":[{"conclusion":"FAILURE","status":"COMPLETED"}]}' "$st" | jq -r "$jq_filter"
   exit 0
 fi
 exit 0
 SH
   chmod +x "$TMP/seqbin/gh"
-  export SEQ_COUNT="$TMP/seq.count" PATH="$TMP/seqbin:$PATH" FOUND_ISSUES_AUTOFIX_GUARD_POLLS=5
+  export SEQ_COUNT="$TMP/seq.count" PATH="$TMP/seqbin:$PATH"
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"PR #7 is already MERGED"* ]]
-  [ "$(cat "$SEQ_COUNT")" -eq 3 ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"auto-merge turned off"* ]]
+  [[ "$output" == *"checks failed"* ]]
+  [ "$(cat "$SEQ_COUNT")" -eq 1 ]
 }
 
 @test "b4 review c guard: a plain merge-when-green still stops at a failed check" {

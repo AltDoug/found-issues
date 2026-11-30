@@ -25,7 +25,7 @@ base="$(cat "$LB_BASE_FILE")"
 if [[ -n "${LB_MERGEABLE:-}" ]] || git -C "$LB_REMOTE" merge-base --is-ancestor "$base" "$LB_HEAD" 2>/dev/null; then m=MERGEABLE; else m=CONFLICTING; fi
 case "$1 $2" in
   "pr view")
-    printf '{"state":"OPEN","mergeable":"%s","baseRefName":"%s","headRefName":"%s","statusCheckRollup":[]}' "$m" "$base" "$LB_HEAD" | jq -r "$jq_filter" ;;
+    printf '{"state":"OPEN","mergeable":"%s","baseRefName":"%s","headRefName":"%s","headRefOid":"abc123","statusCheckRollup":[]}' "$m" "$base" "$LB_HEAD" | jq -r "$jq_filter" ;;
   "pr merge")
     [[ " $* " == *" --disable-auto "* && -n "${LB_DISARM_FAIL:-}" ]] && exit 1
     [[ " $* " == *" --auto "* || " $* " == *" --disable-auto "* ]] && exit 0
@@ -64,7 +64,7 @@ EOF
 
 setup() {
   fi_setup_tmp; fi_af_fixture
-  export GH_MOCK_TRACE="$TMP/gh.trace" FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=8 FOUND_ISSUES_AUTOFIX_GUARD_SLEEP=0
+  export GH_MOCK_TRACE="$TMP/gh.trace" FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=8
   : >"$GH_MOCK_TRACE"
   lb_gh
   git config found-issues.autofix.testCommand 'true'
@@ -99,7 +99,7 @@ teardown() { fi_teardown_tmp; }
   [ "$(git -C "$TMP/remote.git" rev-parse "$LB_HEAD~1")" = "$(git -C "$TMP/remote.git" rev-parse main)" ]
   [ "$(git -C "$TMP/remote.git" diff --name-only main "$LB_HEAD" | sort | tr '\n' ' ')" = "docs/found-issues.md src/a.sh " ]
   git -C "$TMP/remote.git" show "$LB_HEAD:$L" | grep -qx -- '- \[open\] 2026-10-02 src/a.sh:1 — a breaks (fix: small) (PR: foo/bar#7)'
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
   # the landing branch itself is untouched
   [ "$(git -C "$TMP/remote.git" rev-parse phase)" = "$LB_OLD_TIP" ]
   [ "$(git worktree list | wc -l | tr -d ' ')" -eq 1 ]
@@ -111,7 +111,7 @@ teardown() { fi_teardown_tmp; }
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
   [ "$status" -eq 0 ]
   ! grep -q '^pr edit' "$GH_MOCK_TRACE" || false
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
   [ "$(cat "$LB_BASE_FILE")" = phase ]
 }
 
@@ -120,7 +120,7 @@ teardown() { fi_teardown_tmp; }
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
   [ "$status" -eq 0 ]
   ! grep -q '^pr edit' "$GH_MOCK_TRACE" || false
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
 }
 
 @test "landed base: the default branch is looked up once per watch" {
@@ -135,22 +135,21 @@ teardown() { fi_teardown_tmp; }
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
   [ "$status" -eq 1 ]
   [[ "$output" == *"retargeting it to main failed"* ]]
-  ! grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE" || false
+  ! grep -q '^pr merge 7 --squash' "$GH_MOCK_TRACE" || false
 }
 
-@test "landed base: the guard retargets, turns the old auto-merge off, never re-arms it and carries on as the plain watcher" {
-  export FOUND_ISSUES_AUTOFIX_GUARD_POLLS=3
+@test "landed base: the guard turns the old auto-merge off, retargets, never re-arms it and carries on as the plain watcher" {
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
   [ "$status" -eq 0 ]
   grep -q '^pr edit 7 --repo foo/bar --base main$' "$GH_MOCK_TRACE"
   grep -q '^pr merge 7 --disable-auto --repo foo/bar$' "$GH_MOCK_TRACE"
   ! grep -q -- '^pr merge 7 --auto' "$GH_MOCK_TRACE" || false
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
   [ "$(git -C "$TMP/remote.git" rev-parse "$LB_HEAD~1")" = "$(git -C "$TMP/remote.git" rev-parse main)" ]
 }
 
-@test "landed base: a guard that cannot turn the old auto-merge off after the retarget stops without merging" {
-  export FOUND_ISSUES_AUTOFIX_GUARD_POLLS=3 LB_DISARM_FAIL=1
+@test "landed base: a guard that cannot turn the old auto-merge off stops at once, without merging" {
+  export LB_DISARM_FAIL=1
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
   [ "$status" -eq 1 ]
   [[ "$output" == *"turning auto-merge off failed"* ]]
@@ -158,7 +157,7 @@ teardown() { fi_teardown_tmp; }
 }
 
 @test "landed base: the guard turns auto-merge off when the retarget is refused" {
-  export LB_EDIT_FAIL=1 FOUND_ISSUES_AUTOFIX_GUARD_POLLS=3
+  export LB_EDIT_FAIL=1
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
   [ "$status" -eq 1 ]
   [[ "$output" == *"retargeting it to main failed"* ]]
@@ -174,7 +173,7 @@ teardown() { fi_teardown_tmp; }
   [[ "$output" == *"squash-merged"* ]]
   [ "$(git -C "$TMP/remote.git" rev-parse "$LB_HEAD~1")" = "$(git -C "$TMP/remote.git" rev-parse main)" ]
   [ "$(git -C "$TMP/remote.git" diff --name-only main "$LB_HEAD" | sort | tr '\n' ' ')" = "docs/found-issues.md src/a.sh " ]
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
 }
 
 @test "landed base: a protected landing branch stays the base" {
@@ -191,7 +190,7 @@ teardown() { fi_teardown_tmp; }
   [ "$status" -eq 0 ]
   [[ "$output" == *"(PR #5) with nothing since; retargeted to main"* ]]
   [[ "$output" == *"squash-merged into main (PR #5)"* ]]
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
 }
 
 @test "landed base: a failed default-branch lookup is tried again on the next poll" {

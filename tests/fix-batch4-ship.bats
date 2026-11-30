@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # Ledger lib/autofix-ship.sh:329 (batch 4): a fix PR whose auto-merge was
-# armed also gets a merge-when-green --guard watcher, so a ledger-only
-# conflict (GitHub never fires an armed auto-merge on a CONFLICTING PR) is
-# resolved. The guard never merges itself and exits once the PR merges.
+# armed also got a merge-when-green --guard watcher. Since 3.13.1 nothing arms
+# --auto; a --guard left by an older version turns the armed auto-merge off
+# first and then watches like the plain watcher (it merges a settled green).
 
 load 'helpers'
 load 'autofix-helpers'
@@ -11,7 +11,7 @@ setup() {
   fi_setup_tmp; fi_af_fixture; fi_use_standins
   # The CLI under test, never a plugin-cache copy that may be on PATH.
   export PATH="$TEST_REPO_ROOT/bin:$PATH"
-  export GH_MOCK_TRACE="$TMP/gh.trace" FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=3 FOUND_ISSUES_AUTOFIX_GUARD_POLLS=3
+  export GH_MOCK_TRACE="$TMP/gh.trace" FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=3
   export GH_MOCK_PR_VIEW=$'7\t{"number":7,"state":"OPEN","statusCheckRollup":[]}'
 }
 teardown() { fi_teardown_tmp; }
@@ -58,28 +58,29 @@ SH
   grep -q 'merge: merge-when-green' "$FI_AF_RUNS/$ID.log"
 }
 
-@test "guard: --guard on a green PR waits and never calls gh pr merge" {
+@test "guard: --guard turns auto-merge off, and a green PR with no head sha is not merged" {
   export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","statusCheckRollup":[{"conclusion":"SUCCESS"}]}'
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
   [ "$status" -eq 1 ]
   [[ "$output" == *"still pending after 3 checks"* ]]
-  ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
+  grep -q '^pr merge 7 --disable-auto --repo foo/bar$' "$GH_MOCK_TRACE"
+  ! grep -q -- '--squash' "$GH_MOCK_TRACE" || false
 }
 
-@test "guard: --guard on a check-less PR never merges it either" {
+@test "guard: --guard on a check-less PR with no head sha never merges it either" {
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
   [ "$status" -eq 1 ]
-  ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
+  ! grep -q -- '--squash' "$GH_MOCK_TRACE" || false
 }
 
 @test "guard: --guard exits 0 as soon as the PR merges underneath it" {
   seq_gh 2
-  export FOUND_ISSUES_AUTOFIX_GUARD_POLLS=10
+  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=10
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
   [ "$status" -eq 0 ]
   [[ "$output" == *"PR #7 is already MERGED"* ]]
   [ "$(cat "$SEQ_COUNT")" -eq 3 ]
-  ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
+  ! grep -q -- '--squash' "$GH_MOCK_TRACE" || false
 }
 
 @test "guard: --guard exits 0 on a closed PR" {
@@ -89,12 +90,11 @@ SH
   [[ "$output" == *"already CLOSED"* ]]
 }
 
-@test "guard: --guard watches through failed checks until its horizon (review c)" {
+@test "guard: --guard no longer waits through a failed check: it stops like the plain watcher" {
   export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","statusCheckRollup":[{"conclusion":"FAILURE"}]}'
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
   [ "$status" -eq 1 ]
-  [[ "$output" != *"checks failed"* ]] || false
-  [[ "$output" == *"still pending after 3 checks"* ]]
+  [[ "$output" == *"checks failed"* ]]
 }
 
 @test "guard: a bad flag after --repo is a usage error" {
@@ -103,7 +103,7 @@ SH
   [[ "$output" == *"Usage"* ]]
 }
 
-@test "guard: --guard resolves a ledger-only conflict without merging the PR" {
+@test "guard: --guard resolves a ledger-only conflict and keeps waiting on pending checks" {
   printf -- '- [open] 2026-10-02 src/a.sh:1 — a breaks (fix: small)\n- [open] 2026-10-03 src/b.sh:1 — b breaks (fix: small)\n' >>docs/found-issues.md
   git commit -qam "two more entries" && git push -q origin main
   HEADB="fi/autofix/x"
@@ -133,10 +133,10 @@ SH
   export DYN_SHIM="$TEST_REPO_ROOT/tests/bin-shims/gh" DYN_REMOTE="$TMP/remote.git" DYN_HEAD="$HEADB"
   export PATH="$TMP/dynbin:$PATH"
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
-  [ "$status" -eq 1 ]   # still pending at the end of the polls, never merged by the guard
+  [ "$status" -eq 1 ]   # still pending at the end of the polls, never merged
   [[ "$output" == *"merged main into $HEADB"* ]]
   git -C "$TMP/remote.git" merge-base --is-ancestor main "$HEADB"
   git -C "$TMP/remote.git" show "$HEADB:docs/found-issues.md" | grep -q 'a breaks (fix: small) (PR: foo/bar#7)$'
   git -C "$TMP/remote.git" show "$HEADB:docs/found-issues.md" | grep -q 'b breaks (fix: small) (PR: foo/bar#6)$'
-  ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
+  ! grep -q -- '--squash' "$GH_MOCK_TRACE" || false
 }

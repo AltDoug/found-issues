@@ -206,6 +206,7 @@ fi_af_status() {
       if [[ -n "$AFI_rescued" ]]; then printf '      commits kept on local branch %s\n' "$AFI_rescued"; fi
       _fi_af_tokens_row
       _fi_af_pr_num
+      if [[ -n "$AFI_merge_stop" ]]; then printf '      merge watcher stopped: %s\n' "$AFI_merge_stop"; fi
       if [[ -n "$FI_AF_PRNUM" ]]; then
         printf '      https://github.com/%s/pull/%s' "${AFI_slug:-$FI_AF_SLUG}" "$FI_AF_PRNUM"
         [[ -n "$AFI_cost" && "$AFI_cost" != 0 ]] && printf '  ($%s)' "$AFI_cost"

@@ -37,8 +37,8 @@ Usage: found-issues autofix <command>
                               Give a claimed item back with an outcome
   merge-when-green <N> [--repo owner/name] [--guard]
                               Wait for PR <N>'s checks to settle green, then squash-merge it
-                              (--guard, for a PR an older version armed with --auto: only resolve ledger conflicts, never merge; one per PR, up to
-                              FOUND_ISSUES_AUTOFIX_GUARD_POLLS checks, default 288, 300 s apart)
+                              (--guard, for a PR an older version armed with --auto: turns that off first; one watcher per PR)
+  disarm-auto [--apply]       List this repo's open auto-fix PRs that still have auto-merge on (--apply turns it off)
 Settings: git config found-issues.autofix true|false (local overrides --global),
 found-issues.autofix.{engine,testCommand,worktreeFiles,dailyFixes,runBudget,runTimeoutMin,
 dailySweeps,sweepThreshold,sweepBatch,sweepBudget,codexModel,codexVerifierModel,
@@ -428,14 +428,16 @@ cmd_autofix() {
       # A watcher nothing waits on: it may wait long for the test slot.
       # shellcheck disable=SC2034  # read by lib/autofix-slot.sh
       FI_AF_SLOT_DETACHED=1
-      if (( mguard )); then
-        local mrc=0
-        _fi_af_guard_lock "$mpr" "$mrepo" || return 0
-        fi_af_merge_when_green "$mpr" "$mrepo" 1 || mrc=$?
-        _fi_af_guard_unlock
-        return "$mrc"
-      fi
-      fi_af_merge_when_green "$mpr" "$mrepo" 0 ;;
+      local mrc=0
+      # One watcher per PR, plain or --guard: a ship retry must not start a second.
+      _fi_af_guard_lock "$mpr" "$mrepo" || return 0
+      fi_af_merge_when_green "$mpr" "$mrepo" "$mguard" || mrc=$?
+      _fi_af_guard_unlock
+      (( mrc == 0 )) || _fi_af_mwg_note "$mpr" "$mrepo" "${FI_AF_MWG_WHY:-stopped without merging; see the spawn log}"
+      return "$mrc" ;;
+    disarm-auto)
+      [[ $# -eq 0 || ( $# -eq 1 && "$1" == --apply ) ]] || { fi_err "Usage: found-issues autofix disarm-auto [--apply]"; return 2; }
+      fi_af_disarm_auto "${1:-}" ;;
     next)
       [[ $# -eq 1 ]] || { fi_err "Usage: found-issues autofix next <id>"; return 2; }
       fi_af_context || return 1

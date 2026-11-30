@@ -154,11 +154,11 @@ fix_it() { sed -i.bak 's/ - / + /' "$WT/src/calc.sh"; rm -f "$WT/src/calc.sh.bak
   run "$FI_BIN" autofix merge-when-green 7
   [ "$status" -eq 1 ]
   [[ "$output" == *"checks failed"* ]]
-  export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","statusCheckRollup":[{"conclusion":"SUCCESS"},{"state":"SUCCESS"}]}'
+  export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","headRefOid":"abc123","statusCheckRollup":[{"conclusion":"SUCCESS"},{"state":"SUCCESS"}]}'
   export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=3
   run "$FI_BIN" autofix merge-when-green 7
   [ "$status" -eq 0 ]
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
   export GH_MOCK_PR_VIEW=$'7\t{"state":"MERGED","statusCheckRollup":[]}'
   run "$FI_BIN" autofix merge-when-green 7
   [ "$status" -eq 0 ]
@@ -312,9 +312,30 @@ fix_it() { sed -i.bak 's/ - / + /' "$WT/src/calc.sh"; rm -f "$WT/src/calc.sh.bak
   ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
 }
 
-@test "autofix merge-when-green: an empty list with a check suite for the head never merges" {
+@test "autofix merge-when-green: an empty list with a check suite that has runs never merges" {
   export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=4
   export GH_MOCK_CHECK_SUITES=1
+  export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","headRefOid":"abc123","statusCheckRollup":[]}'
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
+}
+
+# Live shape (AltDoug/notebook, 2026-11-29): total_count 1, app
+# cloudflare-workers-and-pages, status queued, conclusion null,
+# latest_check_runs_count 0, and no .github/workflows (404).
+@test "autofix merge-when-green: only placeholder suites with no runs and no workflows is a repo with no CI, and merges" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=4
+  export GH_MOCK_PLACEHOLDER_SUITES=1
+  export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","headRefOid":"abc123","statusCheckRollup":[]}'
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 0 ]
+  grep -qx 'pr merge 7 --squash --repo foo/bar --match-head-commit abc123' "$GH_MOCK_TRACE"
+}
+
+@test "autofix merge-when-green: a placeholder suite beside workflow files is still CI and never merges" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=4
+  export GH_MOCK_PLACEHOLDER_SUITES=1 GH_MOCK_WORKFLOWS="test.yml"
   export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","headRefOid":"abc123","statusCheckRollup":[]}'
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
   [ "$status" -eq 1 ]
@@ -369,9 +390,8 @@ SH
 
 merges() { grep -c '^pr merge' "$GH_MOCK_TRACE" || true; }
 
-@test "autofix ship: never arms --auto, also when the base requires checks" {
+@test "autofix ship: never arms --auto" {
   fix_it
-  export GH_MOCK_REQUIRED_CHECKS=yes
   run "$FI_BIN" autofix ship "$ID"
   [ "$status" -eq 0 ]
   [[ "$output" == *"merge-when-green"* ]]
@@ -473,4 +493,162 @@ merges() { grep -c '^pr merge' "$GH_MOCK_TRACE" || true; }
   [ "$status" -eq 0 ]
   [ "$(merges)" -eq 1 ]
   [ "$(cat "$LOOK_N")" -eq 6 ]
+}
+
+# 3.13.1 second review round.
+
+# A gh in front of looks_gh: `pr merge --squash` is refused with $WRAP_MERGE_ERR
+# for the first $WRAP_MERGE_FAILS calls (a counter file, no timing), and
+# `run list` fails when WRAP_RUNS_FAIL is set. Everything else goes to looks_gh.
+wrap_gh() {
+  mkdir -p "$TMP/wrapbin"
+  : >"$TMP/wrap.n"
+  cat >"$TMP/wrapbin/gh" <<'SH'
+#!/usr/bin/env bash
+if [[ "$1 $2" == "pr merge" && " $* " == *" --squash "* ]]; then
+  printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
+  n=$(( $(cat "$WRAP_N") + 1 )); printf '%s' "$n" >"$WRAP_N"
+  if (( n <= ${WRAP_MERGE_FAILS:-0} )); then printf '%s\n' "$WRAP_MERGE_ERR" >&2; exit 1; fi
+  exit 0
+fi
+if [[ "$1 $2" == "run list" && -n "${WRAP_RUNS_FAIL:-}" ]]; then
+  printf '%s\n' "$*" >>"$GH_MOCK_TRACE"; echo "gh: HTTP 502" >&2; exit 1
+fi
+exec "$WRAP_INNER" "$@"
+SH
+  chmod +x "$TMP/wrapbin/gh"
+  export WRAP_N="$TMP/wrap.n" WRAP_INNER="$TMP/lookbin/gh"
+  export PATH="$TMP/wrapbin:$PATH"
+}
+
+@test "autofix merge-when-green: a merge refused because the head moved starts over and merges the new head" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=10
+  looks_gh "aaa111 SUCCESS" "aaa111 SUCCESS" "bbb222 SUCCESS" "bbb222 SUCCESS"
+  wrap_gh
+  export WRAP_MERGE_FAILS=1 WRAP_MERGE_ERR="Head branch was modified. Review and try the merge again."
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 0 ]
+  [ "$(merges)" -eq 2 ]
+  grep -qx 'pr merge 7 --squash --repo foo/bar --match-head-commit aaa111' "$GH_MOCK_TRACE"
+  grep -qx 'pr merge 7 --squash --repo foo/bar --match-head-commit bbb222' "$GH_MOCK_TRACE"
+}
+
+@test "autofix merge-when-green: any other refused merge still ends the watch, with the reason kept" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=10
+  looks_gh "aaa111 SUCCESS"
+  wrap_gh
+  export WRAP_MERGE_FAILS=9 WRAP_MERGE_ERR="Pull request is not mergeable: review required"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  [ "$(merges)" -eq 1 ]
+}
+
+@test "autofix merge-when-green: why a watch gave up is on the item and shown by autofix status" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=2
+  cp "$ST/running/$ID" "$ST/done/$ID"
+  printf 'pr=7\nresult=PR #7 opened\nfinished=%s\n' "$(date +%s)" >>"$ST/done/$ID"
+  export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","headRefOid":"abc123","statusCheckRollup":[{"conclusion":"","status":"QUEUED"}]}'
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  grep -q '^merge_stop=checks still pending after 2 looks$' "$ST/done/$ID"
+  run "$FI_BIN" autofix status
+  [[ "$output" == *"merge watcher stopped: checks still pending after 2 looks"* ]]
+}
+
+@test "autofix merge-when-green: a refused merge's reason is on the item" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=10
+  cp "$ST/running/$ID" "$ST/done/$ID"
+  printf 'pr=7\nresult=PR #7 opened\n' >>"$ST/done/$ID"
+  looks_gh "aaa111 SUCCESS"
+  wrap_gh
+  export WRAP_MERGE_FAILS=9 WRAP_MERGE_ERR="Pull request is not mergeable: review required"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  grep -q '^merge_stop=gh refused the merge: Pull request is not mergeable: review required$' "$ST/done/$ID"
+}
+
+@test "autofix merge-when-green: a run lookup that fails is busy, never settled" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=6
+  looks_gh "aaa111 SUCCESS"
+  wrap_gh
+  export WRAP_RUNS_FAIL=1
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  [ "$(merges)" -eq 0 ]
+  grep -q '^run list' "$GH_MOCK_TRACE"
+  unset WRAP_RUNS_FAIL
+  : >"$LOOK_N"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 0 ]
+  [ "$(merges)" -eq 1 ]
+}
+
+@test "autofix merge-when-green: a green read with no head sha never merges" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=5
+  export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","statusCheckRollup":[{"conclusion":"SUCCESS"}]}'
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
+}
+
+@test "autofix merge-when-green: an empty list in a repo with no CI but no head sha never merges" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=5
+  export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","statusCheckRollup":[]}'
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
+}
+
+@test "autofix merge-when-green: a second plain watcher for the same PR exits 0 at once while the first is alive" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=60 FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=1
+  export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","headRefOid":"abc123","statusCheckRollup":[{"conclusion":"","status":"QUEUED"}]}'
+  "$FI_BIN" autofix merge-when-green 7 --repo foo/bar >"$TMP/w1.out" 2>&1 3>&- &
+  W1="$!"
+  for _ in $(seq 1 40); do grep -q '^pr view' "$GH_MOCK_TRACE" 2>/dev/null && break; sleep 0.25; done
+  grep -q '^pr view' "$GH_MOCK_TRACE"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  kill -0 "$W1" || { kill -9 "$W1" 2>/dev/null; false; }
+  kill -9 "$W1" 2>/dev/null || true
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already guarded"* ]]
+}
+
+# An older version armed these PRs with --auto and spawned a --guard watcher.
+
+@test "autofix merge-when-green --guard: turns auto-merge off before its first look, then merges only a settled green" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=4
+  looks_gh "aaa111 SUCCESS"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
+  [ "$status" -eq 0 ]
+  [ "$(grep -n '^pr merge 7 --disable-auto --repo foo/bar$' "$GH_MOCK_TRACE" | head -1 | cut -d: -f1)" -lt "$(grep -n '^pr view 7 ' "$GH_MOCK_TRACE" | head -1 | cut -d: -f1)" ]
+  ! grep -q -- 'pr merge 7 --auto' "$GH_MOCK_TRACE" || false
+  grep -qx 'pr merge 7 --squash --repo foo/bar --match-head-commit aaa111' "$GH_MOCK_TRACE"
+}
+
+@test "autofix merge-when-green --guard: when auto-merge cannot be turned off it stops without merging" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=4 GH_MOCK_DISARM=fail
+  looks_gh "aaa111 SUCCESS"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"turning auto-merge off failed"* ]]
+  ! grep -q -- '--squash' "$GH_MOCK_TRACE" || false
+  ! grep -q '^pr view' "$GH_MOCK_TRACE" || false
+}
+
+@test "autofix disarm-auto: lists open auto-fix PRs that still have auto-merge on and changes nothing" {
+  export GH_MOCK_PR_LIST='[{"number":7,"headRefName":"fi/autofix/a","autoMergeRequest":{"mergeMethod":"SQUASH"}},{"number":8,"headRefName":"fi/autofix/b","autoMergeRequest":null},{"number":9,"headRefName":"feat/x","autoMergeRequest":{"mergeMethod":"SQUASH"}},{"number":10,"headRefName":"fi/autofix/c","autoMergeRequest":{"mergeMethod":"SQUASH"}}]'
+  run "$FI_BIN" autofix disarm-auto
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"PR #7: auto-merge is on"* ]]
+  [[ "$output" == *"PR #10: auto-merge is on"* ]]
+  [[ "$output" != *"PR #8"* && "$output" != *"PR #9"* ]]
+  ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
+}
+
+@test "autofix disarm-auto --apply: turns auto-merge off on each of them, and only them" {
+  export GH_MOCK_PR_LIST='[{"number":7,"headRefName":"fi/autofix/a","autoMergeRequest":{"mergeMethod":"SQUASH"}},{"number":8,"headRefName":"fi/autofix/b","autoMergeRequest":null},{"number":9,"headRefName":"feat/x","autoMergeRequest":{"mergeMethod":"SQUASH"}}]'
+  run "$FI_BIN" autofix disarm-auto --apply
+  [ "$status" -eq 0 ]
+  grep -qx 'pr merge 7 --disable-auto --repo foo/bar' "$GH_MOCK_TRACE"
+  [ "$(grep -c '^pr merge' "$GH_MOCK_TRACE")" -eq 1 ]
 }
