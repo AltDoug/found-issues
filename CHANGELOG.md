@@ -18,10 +18,17 @@ An auto-fix PR no longer merges before its CI checks have started or finished.
 - **A refused merge no longer strands a good PR.** "Head branch was modified" resets the green count and keeps watching. When a watcher gives up for good, the reason is on the item (`merge_stop=`) and `found-issues autofix status` prints it ("merge watcher stopped"), besides the spawn log.
 - A failed `gh run list` counts as busy, not idle; a read with no head sha never merges; one watcher per PR (the lock the guard had covers the plain watcher too).
 
+### Fixed (review round 3)
+- **`disarm-auto --apply` no longer strands the PRs it disarms.** After turning auto-merge off it starts a `merge-when-green` watcher for each PR, so each is merged once settled green. The per-PR lock now records a version token (`v2:<pid>`): a lock without it, left by an older version whose `--guard` watcher could sit on it for 24 h without ever merging, is taken over, and that old process is stopped only when its command line is a `merge-when-green` for this PR and repo. A pid counts as this PR's watcher only when its command line names `merge-when-green` and this PR number (and this repo), so a reused pid or another PR's watcher no longer blocks.
+- **Refusals that clear on their own keep the watch going.** Besides "Head branch was modified": "Base branch was modified", "the base branch policy prohibits the merge", "Protected branch rules not configured" and "required status check" (matched case-insensitively) reset the green count and keep waiting, bounded by the poll limit; if the limit runs out, the stop reason says gh kept refusing and quotes it. Any other refusal still ends the watch.
+- **The stop reason (`merge_stop=`) no longer races other item writers.** Item files are written through a dot-named temp file in the same folder, which no `done/*` / `running/*` glob (status, sweep, cost totals) can match; this was the cause of the flaky `tests/autofix-sweep.bats` 202/203 (a temp file vanished mid-read and was counted). The note looks in `done/` first, never recreates a `running/<id>` that moved away, stores the reason on one line, and is cleared when a later watcher merges the PR or sees it merged.
+- `--guard` reads `autoMergeRequest` first and calls `--disable-auto` only when auto-merge is on; a PR without it no longer makes the watcher exit.
+
 ### Upgrade note
 Open fix PRs armed by an older version: run `found-issues autofix disarm-auto --apply` in the repo (or `gh pr merge <N> --disable-auto --repo <owner/repo>` per PR). The `FOUND_ISSUES_AUTOFIX_GUARD_POLLS` and `_GUARD_SLEEP` settings no longer do anything.
 
 ### Known limits
+- A repo whose workflows do not trigger on a given PR (for example workflows that run only on PRs into `main`, while the auto-fix PR targets another branch) reads as "has CI" with no checks: the watcher waits the full limit and stops with a visible reason (`merge_stop=CI but no checks reported after N looks`) instead of merging.
 - A repo whose workflows never run on pull requests is no longer merged by the auto-fixer: the empty check list reads as "has CI", so it gives up instead of merging.
 - CI that reports only commit statuses, with no check suite and no workflow files, is not recognised as CI: the head reads as "no CI" and can merge before such a status appears. This is a known gap.
 - A repo with truly no CI (no workflow files, no check suite with runs) merges as before, after two empty looks.

@@ -433,7 +433,8 @@ cmd_autofix() {
       _fi_af_guard_lock "$mpr" "$mrepo" || return 0
       fi_af_merge_when_green "$mpr" "$mrepo" "$mguard" || mrc=$?
       _fi_af_guard_unlock
-      (( mrc == 0 )) || _fi_af_mwg_note "$mpr" "$mrepo" "${FI_AF_MWG_WHY:-stopped without merging; see the spawn log}"
+      if (( mrc == 0 )); then _fi_af_mwg_note "$mpr" "$mrepo" ""
+      else _fi_af_mwg_note "$mpr" "$mrepo" "${FI_AF_MWG_WHY:-stopped without merging; see the spawn log}"; fi
       return "$mrc" ;;
     disarm-auto)
       [[ $# -eq 0 || ( $# -eq 1 && "$1" == --apply ) ]] || { fi_err "Usage: found-issues autofix disarm-auto [--apply]"; return 2; }

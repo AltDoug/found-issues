@@ -25,6 +25,7 @@
 #                         the one an installed Cloudflare app leaves on every commit
 #   GH_MOCK_RUNS          JSON array of {databaseId,workflowName,status,conclusion} answered
 #                         for `gh run list` (unset = no runs)
+#   GH_MOCK_AUTO_MERGE    "true" (default) or "false": the answer to `pr view --json autoMergeRequest`
 #   GH_MOCK_PR_MERGE      "ok" (default) or "fail" — exit of `gh pr merge`
 #
 # Behavior: print matching JSON to stdout and exit 0; exit 1 if no match.
@@ -116,6 +117,9 @@ case "$cmd $sub" in
     exit 1
     ;;
   "pr view")
+    # `--json autoMergeRequest` (the guard's "is auto-merge on?" look): on by
+    # default, GH_MOCK_AUTO_MERGE=false for a PR without it.
+    if [[ " $* " == *" autoMergeRequest "* ]]; then printf '%s\n' "${GH_MOCK_AUTO_MERGE:-true}"; exit 0; fi
     pr_num="${filtered_args[2]:-}"
     if [[ -n "${GH_MOCK_PR_VIEW:-}" ]]; then
       while IFS=$'\t' read -r mock_num mock_json; do

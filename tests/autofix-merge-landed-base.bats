@@ -25,6 +25,7 @@ base="$(cat "$LB_BASE_FILE")"
 if [[ -n "${LB_MERGEABLE:-}" ]] || git -C "$LB_REMOTE" merge-base --is-ancestor "$base" "$LB_HEAD" 2>/dev/null; then m=MERGEABLE; else m=CONFLICTING; fi
 case "$1 $2" in
   "pr view")
+    [[ " $* " == *" autoMergeRequest "* ]] && { echo true; exit 0; }
     printf '{"state":"OPEN","mergeable":"%s","baseRefName":"%s","headRefName":"%s","headRefOid":"abc123","statusCheckRollup":[]}' "$m" "$base" "$LB_HEAD" | jq -r "$jq_filter" ;;
   "pr merge")
     [[ " $* " == *" --disable-auto "* && -n "${LB_DISARM_FAIL:-}" ]] && exit 1

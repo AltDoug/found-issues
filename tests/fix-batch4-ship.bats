@@ -23,7 +23,7 @@ seq_gh() {
   cat >"$TMP/seqbin/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
-if [[ "$1 $2" == "pr view" ]]; then
+if [[ "$1 $2" == "pr view" && " $* " != *" autoMergeRequest "* ]]; then
   c=0; [[ -f "$SEQ_COUNT" ]] && c="$(cat "$SEQ_COUNT")"
   c=$((c + 1)); printf '%s' "$c" >"$SEQ_COUNT"
   jq_filter=""; prev=""
@@ -120,7 +120,7 @@ SH
   cat >"$TMP/dynbin/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
-if [[ "$1 $2" == "pr view" ]]; then
+if [[ "$1 $2" == "pr view" && " $* " != *" autoMergeRequest "* ]]; then
   if git -C "$DYN_REMOTE" merge-base --is-ancestor main "$DYN_HEAD" 2>/dev/null; then m=MERGEABLE; else m=CONFLICTING; fi
   jq_filter=""; prev=""
   for a in "$@"; do [[ "$prev" == --jq ]] && jq_filter="$a"; prev="$a"; done

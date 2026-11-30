@@ -372,6 +372,10 @@ looks_gh() {
   : >"$TMP/look.n"
   cat >"$TMP/lookbin/gh" <<'SH'
 #!/usr/bin/env bash
+if [[ "$1 $2" == "pr view" && " $* " == *" autoMergeRequest "* ]]; then
+  printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
+  printf '%s\n' "${LOOK_AUTO:-true}"; exit 0
+fi
 if [[ "$1 $2" == "pr view" ]]; then
   printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
   n=$(( $(cat "$LOOK_N" 2>/dev/null || echo 0) + 1 )); printf '%s' "$n" >"$LOOK_N"
@@ -620,7 +624,7 @@ SH
   looks_gh "aaa111 SUCCESS"
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
   [ "$status" -eq 0 ]
-  [ "$(grep -n '^pr merge 7 --disable-auto --repo foo/bar$' "$GH_MOCK_TRACE" | head -1 | cut -d: -f1)" -lt "$(grep -n '^pr view 7 ' "$GH_MOCK_TRACE" | head -1 | cut -d: -f1)" ]
+  [ "$(grep -n '^pr merge 7 --disable-auto --repo foo/bar$' "$GH_MOCK_TRACE" | head -1 | cut -d: -f1)" -lt "$(grep -n '^pr view 7 .*--json state' "$GH_MOCK_TRACE" | head -1 | cut -d: -f1)" ]
   ! grep -q -- 'pr merge 7 --auto' "$GH_MOCK_TRACE" || false
   grep -qx 'pr merge 7 --squash --repo foo/bar --match-head-commit aaa111' "$GH_MOCK_TRACE"
 }
@@ -632,7 +636,7 @@ SH
   [ "$status" -eq 1 ]
   [[ "$output" == *"turning auto-merge off failed"* ]]
   ! grep -q -- '--squash' "$GH_MOCK_TRACE" || false
-  ! grep -q '^pr view' "$GH_MOCK_TRACE" || false
+  ! grep -q '^pr view 7 .*--json state' "$GH_MOCK_TRACE" || false
 }
 
 @test "autofix disarm-auto: lists open auto-fix PRs that still have auto-merge on and changes nothing" {
@@ -650,5 +654,188 @@ SH
   run "$FI_BIN" autofix disarm-auto --apply
   [ "$status" -eq 0 ]
   grep -qx 'pr merge 7 --disable-auto --repo foo/bar' "$GH_MOCK_TRACE"
-  [ "$(grep -c '^pr merge' "$GH_MOCK_TRACE")" -eq 1 ]
+  [ "$(grep -c -e '--disable-auto' "$GH_MOCK_TRACE")" -eq 1 ]
+  ! grep -Eq '^pr merge (8|9) ' "$GH_MOCK_TRACE" || false
+}
+
+# 3.13.1 third review round.
+
+# A live process whose command line names a merge-when-green for PR $1 of foo/bar.
+fake_watcher() { bash -c 'sleep 60; :' merge-when-green "$1" --repo foo/bar & FAKE="$!"; }
+lock_path() { printf '%s' "$FOUND_ISSUES_STATE_DIR/autofix/guards/foo__bar#7.lock"; }
+reap_fake() { kill -9 "$FAKE" 2>/dev/null || true; wait "$FAKE" 2>/dev/null || true; }
+
+@test "merge lock: an old-format lock held by a live watcher of this PR is taken over, and that old watcher is stopped" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=4
+  looks_gh "aaa111 SUCCESS"
+  fake_watcher 7
+  mkdir -p "$(dirname "$(lock_path)")"; ln -s "$FAKE" "$(lock_path)"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  rc=0; wait "$FAKE" 2>/dev/null || rc=$?
+  [ "$status" -eq 0 ]
+  [ "$(merges)" -eq 1 ]
+  [ "$rc" -eq 143 ]
+}
+
+@test "merge lock: a current-format lock held by a live matching watcher still blocks a second one" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=4
+  looks_gh "aaa111 SUCCESS"
+  fake_watcher 7
+  mkdir -p "$(dirname "$(lock_path)")"; ln -s "v2:$FAKE" "$(lock_path)"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  kill -0 "$FAKE"
+  reap_fake
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already guarded"* ]]
+  [ "$(merges)" -eq 0 ]
+}
+
+@test "merge lock: a live pid whose command is a watcher for another PR does not block, and is left alone" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=4
+  looks_gh "aaa111 SUCCESS"
+  fake_watcher 8
+  mkdir -p "$(dirname "$(lock_path)")"; ln -s "v2:$FAKE" "$(lock_path)"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 0 ]
+  [ "$(merges)" -eq 1 ]
+  rm -f "$(lock_path)"; ln -s "$FAKE" "$(lock_path)"
+  : >"$GH_MOCK_TRACE"; : >"$LOOK_N"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  kill -0 "$FAKE" || { reap_fake; false; }
+  reap_fake
+  [ "$status" -eq 0 ]
+  [ "$(merges)" -eq 1 ]
+}
+
+@test "autofix disarm-auto --apply: turns auto-merge off on each listed PR and starts one watcher for each" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=20
+  export GH_MOCK_PR_LIST='[{"number":7,"headRefName":"fi/autofix/a","autoMergeRequest":{"mergeMethod":"SQUASH"}},{"number":10,"headRefName":"fi/autofix/c","autoMergeRequest":{"mergeMethod":"SQUASH"}},{"number":8,"headRefName":"fi/autofix/b","autoMergeRequest":null}]'
+  looks_gh "aaa111 SUCCESS"
+  run "$FI_BIN" autofix disarm-auto --apply
+  [ "$status" -eq 0 ]
+  grep -qx 'pr merge 7 --disable-auto --repo foo/bar' "$GH_MOCK_TRACE"
+  grep -qx 'pr merge 10 --disable-auto --repo foo/bar' "$GH_MOCK_TRACE"
+  for _ in $(seq 1 300); do
+    [ "$(grep -c -e '--squash' "$GH_MOCK_TRACE")" -ge 2 ] && break
+    sleep 0.1
+  done
+  grep -q '^pr merge 7 --squash --repo foo/bar' "$GH_MOCK_TRACE"
+  grep -q '^pr merge 10 --squash --repo foo/bar' "$GH_MOCK_TRACE"
+  ! grep -q '^pr merge 8 ' "$GH_MOCK_TRACE" || false
+  [ "$(grep -c -e '--squash' "$GH_MOCK_TRACE")" -eq 2 ]
+}
+
+@test "autofix merge-when-green --guard: a PR without auto-merge is not disabled and the watcher carries on" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=4 LOOK_AUTO=false
+  looks_gh "aaa111 SUCCESS"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
+  [ "$status" -eq 0 ]
+  ! grep -q -- '--disable-auto' "$GH_MOCK_TRACE" || false
+  grep -qx 'pr merge 7 --squash --repo foo/bar --match-head-commit aaa111' "$GH_MOCK_TRACE"
+}
+
+# One refusal text: watch goes on (a second merge happens) or ends (one merge).
+refusal_keeps_waiting() {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=10
+  looks_gh "aaa111 SUCCESS"
+  wrap_gh
+  export WRAP_MERGE_FAILS=1 WRAP_MERGE_ERR="$1"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+}
+
+@test "autofix merge-when-green: GitHub's 'Base branch was modified' refusal keeps waiting" {
+  refusal_keeps_waiting "Base branch was modified. Review and try the merge again."
+  [ "$status" -eq 0 ]
+  [ "$(merges)" -eq 2 ]
+}
+
+@test "autofix merge-when-green: gh's base branch policy refusal keeps waiting, in any case" {
+  refusal_keeps_waiting "X Pull request #7 is not mergeable: the base branch policy prohibits the merge."
+  [ "$status" -eq 0 ]
+  [ "$(merges)" -eq 2 ]
+}
+
+@test "autofix merge-when-green: the GraphQL protected-branch and required-status-check refusals keep waiting" {
+  refusal_keeps_waiting "GraphQL: Protected branch rules not configured for this branch (mergePullRequest)"
+  [ "$status" -eq 0 ]
+  [ "$(merges)" -eq 2 ]
+  : >"$GH_MOCK_TRACE"; : >"$LOOK_N"; : >"$WRAP_N"
+  refusal_keeps_waiting "GraphQL: 3 of 3 required status checks are expected. (mergePullRequest)"
+  [ "$status" -eq 0 ]
+  [ "$(merges)" -eq 2 ]
+}
+
+@test "autofix merge-when-green: a refusal that never clears ends at the poll limit and says what gh said" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=8
+  cp "$ST/running/$ID" "$ST/done/$ID"; printf 'pr=7\nresult=PR #7 opened\n' >>"$ST/done/$ID"
+  looks_gh "aaa111 SUCCESS"
+  wrap_gh
+  export WRAP_MERGE_FAILS=99 WRAP_MERGE_ERR="the base branch policy prohibits the merge"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  grep -q '^merge_stop=gh kept refusing the merge.*base branch policy prohibits the merge' "$ST/done/$ID"
+}
+
+@test "autofix merge-when-green: an unknown refusal text still ends the watch" {
+  refusal_keeps_waiting "something nobody has seen before"
+  [ "$status" -eq 1 ]
+  [ "$(merges)" -eq 1 ]
+}
+
+@test "merge note: the stored reason is one line" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=10
+  mv "$ST/running/$ID" "$ST/done/$ID"; printf 'pr=7\nresult=PR #7 opened\n' >>"$ST/done/$ID"
+  looks_gh "aaa111 SUCCESS"
+  wrap_gh
+  export WRAP_MERGE_FAILS=9 WRAP_MERGE_ERR=$'first line\nsecond line'
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^merge_stop=' "$ST/done/$ID")" -eq 1 ]
+  grep -q '^merge_stop=gh refused the merge: first line second line$' "$ST/done/$ID"
+  ! grep -q '^second line' "$ST/done/$ID" || false
+}
+
+@test "merge note: an item that already finished is not recreated under running/" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=2
+  mv "$ST/running/$ID" "$ST/done/$ID"; printf 'pr=7\nresult=PR #7 opened\n' >>"$ST/done/$ID"
+  export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","headRefOid":"abc123","statusCheckRollup":[{"conclusion":"","status":"QUEUED"}]}'
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  [ ! -e "$ST/running/$ID" ]
+  grep -q '^merge_stop=checks still pending' "$ST/done/$ID"
+  # an item that is nowhere: nothing is created
+  rm -f "$ST/done/$ID"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ ! -e "$ST/running/$ID" ] && [ ! -e "$ST/done/$ID" ]
+}
+
+@test "item writers: the temp file is dot-named, so no done/* or running/* glob can see it" {
+  mv "$ST/running/$ID" "$ST/done/$ID"
+  seen="$TMP/during"; : >"$seen"
+  mv() { ls -A "$ST/done" >>"$seen"; command mv "$@"; }
+  fi_af_item_set "$ST/done/$ID" merge_stop "x"
+  fi_af_item_write "$ST/done/w" "a=1"
+  unset -f mv
+  grep -q 'tmp' "$seen"
+  for f in "$ST"/done/*; do [[ "$f" != *.tmp.* ]]; done
+  ! grep -E '^[^.].*tmp' "$seen" || false
+}
+
+@test "merge note: a stop reason is cleared once a later watcher merges the PR or sees it merged" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=6
+  mv "$ST/running/$ID" "$ST/done/$ID"; printf 'pr=7\nresult=PR #7 opened\nmerge_stop=checks failed\n' >>"$ST/done/$ID"
+  looks_gh "aaa111 SUCCESS"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 0 ]
+  ! grep -q '^merge_stop=.' "$ST/done/$ID" || false
+  run "$FI_BIN" autofix status
+  [[ "$output" != *"merge watcher stopped"* ]]
+}
+
+@test "merge note: a stop reason is cleared when a later watcher sees the PR already merged" {
+  mv "$ST/running/$ID" "$ST/done/$ID"; printf 'pr=7\nresult=PR #7 opened\nmerge_stop=checks failed\n' >>"$ST/done/$ID"
+  export GH_MOCK_PR_VIEW=$'7\t{"state":"MERGED","headRefOid":"abc123","statusCheckRollup":[]}'
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 0 ]
+  ! grep -q '^merge_stop=.' "$ST/done/$ID" || false
 }

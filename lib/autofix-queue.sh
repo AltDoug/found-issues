@@ -45,7 +45,7 @@ AFI_base_why="" AFI_waiting="" AFI_wait_since="" AFI_wait_next="" AFI_ship_tries
 fi_af_item_write() {
   local path="$1" tmp
   shift
-  tmp="$path.tmp.$$"
+  tmp="${path%/*}/.${path##*/}.tmp.$$"
   printf '%s\n' "$@" >"$tmp" && mv "$tmp" "$path"
 }
 
@@ -79,7 +79,7 @@ fi_af_item_set() {
   # The hooks stamp items without the repo lock: a claimer may move the
   # file away at any moment. Give up rather than recreate a stub.
   [[ -f "$path" ]] || return 1
-  tmp="$path.tmp.$$"
+  tmp="${path%/*}/.${path##*/}.tmp.$$"
   : >"$tmp" || return 1
   while IFS= read -r line || [[ -n "$line" ]]; do
     if [[ "${line%%=*}" == "$key" ]]; then

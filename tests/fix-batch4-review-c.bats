@@ -162,7 +162,7 @@ retire_one() {
   cat >"$TMP/seqbin/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
-if [[ "$1 $2" == "pr view" ]]; then
+if [[ "$1 $2" == "pr view" && " $* " != *" autoMergeRequest "* ]]; then
   c=0; [[ -f "$SEQ_COUNT" ]] && c="$(cat "$SEQ_COUNT")"
   c=$((c + 1)); printf '%s' "$c" >"$SEQ_COUNT"
   jq_filter=""; prev=""

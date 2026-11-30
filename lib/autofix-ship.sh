@@ -507,7 +507,7 @@ _fi_af_repo_has_ci() {
 # seconds (120) after the re-run a red read can still be the old result.
 fi_af_merge_when_green() {
   local n="$1" slug="${2:-}" guard="${3:-0}" i v st ck mg br hr nones=0 polls="${FOUND_ISSUES_AUTOFIX_MERGE_POLLS:-180}" pause="${FOUND_ISSUES_AUTOFIX_MERGE_SLEEP:-60}"
-  FI_AF_MWG_WHY=""
+  FI_AF_MWG_WHY="" FI_AF_MWG_LASTREF=""
   local jqf='[.state, ([.statusCheckRollup[]? | (.conclusion // .state // "")] | if length == 0 then "none" elif any(. == "FAILURE" or . == "ERROR" or . == "CANCELLED" or . == "TIMED_OUT" or . == "ACTION_REQUIRED" or . == "STARTUP_FAILURE") then "fail" elif all(. == "SUCCESS" or . == "SKIPPED" or . == "NEUTRAL") then "green" else "pending" end), (.mergeable // ""), (.headRefOid // ""), (.baseRefName // ""), (.headRefName // "")] | join("|")'
   local ho rr_sha="" rr_at=0 red_sha="" done_sha="" settle="${FOUND_ISSUES_AUTOFIX_RERUN_SETTLE:-120}"
   [[ "$settle" =~ ^[0-9]+$ ]] || settle=120
@@ -517,7 +517,9 @@ fi_af_merge_when_green() {
   # An older version armed this PR with --auto: turn that off before anything
   # else, so it cannot merge ahead of the checks while this watcher waits.
   if (( guard )); then
-    _fi_af_mwg_disarm "$n" "$slug" || { FI_AF_MWG_WHY="could not turn the old auto-merge off"; return 1; }
+    if _fi_af_mwg_armed "$n" "$slug"; then
+      _fi_af_mwg_disarm "$n" "$slug" || { FI_AF_MWG_WHY="could not turn the old auto-merge off"; return 1; }
+    fi
   fi
   local lrc landed=0 ci_wait=0 greens=0 green_sha="" settled
   for (( i = 0; i < polls; i++ )); do
@@ -611,21 +613,39 @@ fi_af_merge_when_green() {
     sleep "$pause"
   done
   (( ci_wait )) && { FI_AF_MWG_WHY="CI but no checks reported after $polls looks"; fi_err "autofix: PR #$n has CI but no checks reported after $polls looks — not merging"; return 1; }
+  [[ -z "$FI_AF_MWG_LASTREF" ]] || { FI_AF_MWG_WHY="gh kept refusing the merge until the $polls looks ran out: $FI_AF_MWG_LASTREF"; fi_err "autofix: PR #$n: $FI_AF_MWG_WHY — not merging"; return 1; }
   FI_AF_MWG_WHY="checks still pending after $polls looks"
   fi_err "autofix: PR #$n still pending after $polls checks — not merging"
   return 1
 }
 
-FI_AF_MWG_FIXES=0 FI_AF_MWG_ERR="" FI_AF_MWG_WHY="" FI_AF_GUARD_LOCK=""
+FI_AF_MWG_FIXES=0 FI_AF_MWG_ERR="" FI_AF_MWG_WHY="" FI_AF_GUARD_LOCK="" FI_AF_MWG_LASTREF=""
 
 # One watcher per repo+PR (plain or --guard). A ship retry spawns another, and
 # two watchers racing _fi_af_mwg_unconflict make one push fail. The
-# lock is a symlink whose target is the guard's pid (ln -s is atomic, so no
-# window with a lock and no pid). A lock whose pid is dead, or alive but not a
-# merge-when-green process (pid reuse), is stale and replaced.
-# rc 0 = this process holds the lock; rc 1 = a live guard already holds it.
+# lock is a symlink whose target is "v2:<pid>" (ln -s is atomic, so no window
+# with a lock and no pid). It is held only by a live process whose command line
+# is a merge-when-green for THIS PR and repo: a dead pid, a reused pid or
+# another PR's watcher is stale and replaced. A lock without the v2 token (a
+# bare pid) was made by an older version, whose --guard watcher may sit on it
+# for 24 h and never merge: it is taken over, and that old process is stopped
+# when (and only when) its command line is a merge-when-green for this PR.
+# rc 0 = this process holds the lock; rc 1 = a live watcher already holds it.
+_fi_af_is_watcher() {
+  local pid="$1" n="$2" slug="${3:-}" cmd
+  [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 1
+  cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  cmd="$(printf '%s ' "$cmd" | tr '[:upper:]' '[:lower:]')"
+  [[ "$cmd" =~ merge-when-green[[:space:]]+$n[[:space:]] ]] || return 1
+  slug="$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')"
+  if [[ "$cmd" == *"--repo "* && -n "$slug" ]]; then
+    [[ "$cmd" == *"--repo $slug "* ]] || return 1
+  fi
+  return 0
+}
+
 _fi_af_guard_lock() {
-  local n="$1" slug="${2:-}" dir pid cmd try
+  local n="$1" slug="${2:-}" dir tgt pid try
   [[ -n "$slug" ]] || slug="$(fi_repo_id 2>/dev/null || true)"
   FI_AF_GUARD_LOCK=""
   [[ -n "$slug" ]] || return 0   # merge-when-green names the missing repo
@@ -635,15 +655,17 @@ _fi_af_guard_lock() {
   slug="$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')"
   FI_AF_GUARD_LOCK="$dir/${slug//\//__}#$n.lock"
   for try in 1 2; do
-    ln -s "$$" "$FI_AF_GUARD_LOCK" 2>/dev/null && return 0
-    pid="$(readlink "$FI_AF_GUARD_LOCK" 2>/dev/null || true)"
-    if [[ "$pid" =~ ^[0-9]+$ && "$pid" != "$$" ]] && kill -0 "$pid" 2>/dev/null; then
-      cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
-      if [[ "$cmd" == *merge-when-green* ]]; then
+    ln -s "v2:$$" "$FI_AF_GUARD_LOCK" 2>/dev/null && return 0
+    tgt="$(readlink "$FI_AF_GUARD_LOCK" 2>/dev/null || true)"
+    if [[ "$tgt" == v2:* ]]; then
+      pid="${tgt#v2:}"
+      if [[ "$pid" != "$$" ]] && _fi_af_is_watcher "$pid" "$n" "$slug"; then
         FI_AF_GUARD_LOCK=""
         printf 'PR #%s is already guarded by pid %s\n' "$n" "$pid"
         return 1
       fi
+    elif _fi_af_is_watcher "$tgt" "$n" "$slug"; then
+      kill "$tgt" 2>/dev/null || true
     fi
     rm -f "$FI_AF_GUARD_LOCK"
   done
@@ -652,7 +674,7 @@ _fi_af_guard_lock() {
 }
 
 _fi_af_guard_unlock() {
-  [[ -n "$FI_AF_GUARD_LOCK" && "$(readlink "$FI_AF_GUARD_LOCK" 2>/dev/null || true)" == "$$" ]] && rm -f "$FI_AF_GUARD_LOCK"
+  [[ -n "$FI_AF_GUARD_LOCK" && "$(readlink "$FI_AF_GUARD_LOCK" 2>/dev/null || true)" == "v2:$$" ]] && rm -f "$FI_AF_GUARD_LOCK"
   FI_AF_GUARD_LOCK=""
   return 0
 }
@@ -693,6 +715,15 @@ _fi_af_mwg_landed() {
     fi_err "autofix: PR #$n: its landing branch $base was merged into $def (PR #$m), and retargeting it to $def failed — not merging"; return 2
   fi
   printf 'PR #%s: its landing branch %s was merged into %s (PR #%s) with nothing since; retargeted to %s\n' "$n" "$base" "$def" "$m" "$def"
+  return 0
+}
+
+# Is auto-merge on for <N>? A lookup that fails counts as on: turning it off
+# is the safe side, and a PR without it must not end the watcher.
+_fi_af_mwg_armed() {
+  local on
+  on="$(gh pr view "$1" --repo "$2" --json autoMergeRequest --jq '.autoMergeRequest != null' 2>/dev/null)" || return 0
+  [[ "$on" == false ]] && return 1
   return 0
 }
 
@@ -773,6 +804,19 @@ _fi_af_mwg_refused() {
   if [[ "$FI_AF_MWG_ERR" == *[Hh]ead*[Bb]ranch*[Ww]as*[Mm]odified* ]]; then
     return 0
   fi
+  # Refusals that clear on their own: the base branch moved ("Base branch was
+  # modified"), or the base branch's policy/required checks are not met YET
+  # (gh: "the base branch policy prohibits the merge"; GraphQL: "Protected
+  # branch rules not configured for this branch" / "required status check").
+  # The watch keeps going, bounded by the poll limit; the last such text is
+  # the reason if the limit runs out.
+  local low
+  low="$(printf '%s' "$FI_AF_MWG_ERR" | tr '[:upper:]' '[:lower:]')"
+  case "$low" in
+    *"base branch was modified"*|*"base branch policy prohibits the merge"*|*"protected branch rules not configured"*|*"required status check"*)
+      FI_AF_MWG_LASTREF="$(printf '%s' "$FI_AF_MWG_ERR" | tr '\n' ' ')"
+      return 0 ;;
+  esac
   FI_AF_MWG_WHY="gh refused the merge: ${FI_AF_MWG_ERR:-no reason given}"
   fi_err "autofix: merging PR #$n failed"
   return 1
@@ -991,27 +1035,45 @@ _fi_af_mwg_ledger() {
 }
 
 # Record on the item whose PR is <N> why its merge watcher stopped, so
-# `autofix status` shows it beyond spawn.log (merge_stop=<text>). No item
-# found (a PR from before items, or another repo's) = nothing recorded.
+# `autofix status` shows it beyond spawn.log (merge_stop=<text>); an empty
+# <why> clears a stop reason an earlier watcher left (the PR got merged).
+# No item found (a PR from before items, or another repo's) = nothing
+# recorded. Item writers other than the run lock holder write lock-free (the
+# hooks do too), so this relies on fi_af_item_set's own guards: it never
+# recreates a file that moved away, and its temp file is dot-named in the same
+# folder, so no done/* or running/* glob can see it. done/ is looked at first
+# (a finished item no longer moves); a running/ file that a finish moved to
+# done/ meanwhile is not left behind as a second copy.
 _fi_af_mwg_note() {
-  local n="$1" slug="${2:-}" why="$3" f pr res
+  local n="$1" slug="${2:-}" why="$3" f pr res id d
   [[ -n "$slug" ]] || slug="$(fi_repo_id 2>/dev/null || true)"
   [[ -n "$slug" ]] || return 0
   fi_af_dirs "$slug" 2>/dev/null || return 0
-  for f in "$FI_AF_ST"/done/* "$FI_AF_ST"/running/*; do
-    [[ -f "$f" ]] || continue
-    pr="$(_fi_af_field "$f" pr)" || pr=""
-    res="$(_fi_af_field "$f" result)" || res=""
-    if [[ "$pr" == "$n" || "$res" == *"PR #$n" || "$res" == *"PR #$n "* ]]; then
-      fi_af_item_set "$f" merge_stop "$why" || true
-    fi
+  why="${why//$'\n'/ }"; why="${why//$'\r'/ }"
+  for d in done running; do
+    for f in "$FI_AF_ST/$d"/*; do
+      [[ -f "$f" ]] || continue
+      pr="$(_fi_af_field "$f" pr)" || pr=""
+      res="$(_fi_af_field "$f" result)" || res=""
+      if [[ "$pr" == "$n" || "$res" == *"PR #$n" || "$res" == *"PR #$n "* ]]; then
+        if [[ -z "$why" ]]; then
+          [[ -n "$(_fi_af_field "$f" merge_stop)" ]] || continue
+        fi
+        fi_af_item_set "$f" merge_stop "$why" || true
+        id="${f##*/}"
+        if [[ "$d" == running && -f "$FI_AF_ST/done/$id" ]]; then
+          rm -f "$f"
+          fi_af_item_set "$FI_AF_ST/done/$id" merge_stop "$why" || true
+        fi
+      fi
+    done
   done
   return 0
 }
 
 # `autofix disarm-auto [--apply]`: this repo's open auto-fix PRs that still
 # have GitHub auto-merge on (armed by a version before 3.13.1). Lists them;
-# with --apply turns it off, which leaves each to its merge-when-green watcher.
+# with --apply turns it off and starts a merge-when-green watcher for each.
 fi_af_disarm_auto() {
   local apply="${1:-}" slug rows n any=0 bad=0
   fi_af_context || return 1
@@ -1023,7 +1085,12 @@ fi_af_disarm_auto() {
     [[ "$n" =~ ^[0-9]+$ ]] || continue
     any=1
     if [[ "$apply" == --apply ]]; then
-      if _fi_af_mwg_disarm "$n" "$slug"; then printf 'PR #%s: auto-merge turned off\n' "$n"; else bad=1; fi
+      if _fi_af_mwg_disarm "$n" "$slug"; then
+        printf 'PR #%s: auto-merge turned off\n' "$n"
+        # With auto-merge off nothing merges it: hand it to a watcher (the
+        # lock keeps it to one per PR, and takes over an older version's).
+        fi_af_spawn "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" autofix merge-when-green "$n" --repo "$slug"
+      else bad=1; fi
     else
       printf 'PR #%s: auto-merge is on\n' "$n"
     fi

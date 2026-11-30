@@ -31,7 +31,7 @@ seq_gh() {
   cat >"$TMP/seqbin/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
-if [[ "$1 $2" == "pr view" ]]; then
+if [[ "$1 $2" == "pr view" && " $* " != *" autoMergeRequest "* ]]; then
   c=0; [[ -f "$SEQ_COUNT" ]] && c="$(cat "$SEQ_COUNT")"
   c=$((c + 1)); printf '%s' "$c" >"$SEQ_COUNT"
   jq_filter=""; prev=""
@@ -47,7 +47,7 @@ SH
   export PATH="$TMP/seqbin:$PATH"
 }
 
-views() { grep -c '^pr view' "$GH_MOCK_TRACE" || true; }
+views() { grep '^pr view' "$GH_MOCK_TRACE" | grep -vc autoMergeRequest || true; }
 
 # ---- 1. guard horizon and single instance ----
 
