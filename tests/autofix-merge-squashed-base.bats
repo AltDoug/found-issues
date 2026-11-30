@@ -24,7 +24,7 @@ if [[ "$1 $2" == "pr view" || "$1 $2" == "pr merge" ]]; then
   if git -C "$SQ_REMOTE" merge-base --is-ancestor main "$SQ_HEAD" 2>/dev/null; then m=MERGEABLE; else m=CONFLICTING; fi
 fi
 if [[ "$1 $2" == "pr view" ]]; then
-  printf '{"state":"OPEN","mergeable":"%s","baseRefName":"main","headRefName":"%s","statusCheckRollup":[]}' "$m" "$SQ_HEAD" | jq -r "$jq_filter"
+  printf '{"state":"OPEN","mergeable":"%s","baseRefName":"main","headRefName":"%s","headRefOid":"abc123","statusCheckRollup":[]}' "$m" "$SQ_HEAD" | jq -r "$jq_filter"
   exit 0
 fi
 if [[ "$1 $2" == "pr merge" && "$m" == CONFLICTING ]]; then
@@ -97,7 +97,7 @@ remote_ledger() { git -C "$TMP/remote.git" show "$SQ_HEAD:$L"; }
   [ "$(remote_ledger | grep -c '^- ')" -eq 4 ]
   git -C "$TMP/remote.git" show "$SQ_HEAD:src/a.sh" | grep -q 'a()'
   git -C "$TMP/remote.git" show "$SQ_HEAD:src/b.sh" | grep -q 'b()'
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
   [ "$(git worktree list | wc -l | tr -d ' ')" -eq 1 ]
 }
 

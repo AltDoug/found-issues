@@ -21,7 +21,7 @@ if [[ "$1 $2" == "pr view" ]]; then
   jq_filter=""; prev=""
   for a in "$@"; do [[ "$prev" == --jq ]] && jq_filter="$a"; prev="$a"; done
   [[ "$m" == CONFLICTING && -n "${GH_DYN_MERGEABLE:-}" ]] && m="$GH_DYN_MERGEABLE"
-  printf '{"state":"OPEN","mergeable":"%s","baseRefName":"main","headRefName":"%s","statusCheckRollup":[]}' "$m" "$DYN_HEAD" | jq -r "$jq_filter"
+  printf '{"state":"OPEN","mergeable":"%s","baseRefName":"main","headRefName":"%s","headRefOid":"abc123","statusCheckRollup":[]}' "$m" "$DYN_HEAD" | jq -r "$jq_filter"
   exit 0
 fi
 if [[ "$1 $2" == "pr merge" && "$m" == CONFLICTING ]]; then
@@ -78,7 +78,7 @@ remote_ledger() { git -C "$TMP/remote.git" show "$DYN_HEAD:${L:-docs/found-issue
   [ "$(remote_ledger | grep -c '^- ')" -eq 3 ]
   git -C "$TMP/remote.git" show "$DYN_HEAD:src/a.sh" | grep -q 'a()'
   git -C "$TMP/remote.git" show "$DYN_HEAD:src/b.sh" | grep -q 'b()'
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
   # the temporary worktree is gone
   [ "$(git worktree list | wc -l | tr -d ' ')" -eq 1 ]
 }
@@ -162,5 +162,5 @@ remote_ledger() { git -C "$TMP/remote.git" show "$DYN_HEAD:${L:-docs/found-issue
   git -C "$TMP/remote.git" merge-base --is-ancestor main "$DYN_HEAD"
   remote_ledger | grep -q 'a breaks (fix: small) (PR: foo/bar#7)$'
   remote_ledger | grep -q 'b breaks (fix: small) (PR: foo/bar#6)$'
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
 }

@@ -26,7 +26,7 @@ teardown() { fi_teardown_tmp; }
   ! grep -q '(PR: foo/bar#7)' "$REPO/docs/found-issues.md" || false
   [ "$(ls "$ST/inflight" | wc -l | tr -d ' ')" = 1 ]
   [ "$(grep -c '^claude' "$FI_STANDIN_TRACE")" = 2 ]
-  grep -q '^pr merge 7 --auto --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  ! grep -q -- '--auto' "$GH_MOCK_TRACE" || false
 }
 
 @test "autofix run: codex engine ships and records tokens" {

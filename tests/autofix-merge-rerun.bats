@@ -14,7 +14,7 @@ setup() {
   export PATH="$TEST_REPO_ROOT/bin:$PATH" FOUND_ISSUES_CACHE_DIR="$TMP/cache"
   fi_af_fixture
   export GH_MOCK_TRACE="$TMP/gh.trace"; : >"$GH_MOCK_TRACE"
-  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=10 FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_GUARD_SLEEP=0
+  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=10 FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0
   export SEQ_COUNT="$TMP/seq.count" SEQ_STATES="$TMP/seq.states" RUN_COUNT="$TMP/run.count" FOUND_ISSUES_AUTOFIX_RERUN_SETTLE=0
   mkdir -p "$TMP/seqbin"
   # gh whose PR view walks SEQ_STATES, one line per poll: "<rollup> <headsha>"
@@ -78,7 +78,7 @@ reruns() { grep -c '^run rerun' "$GH_MOCK_TRACE" || true; }
   grep -q '^run list --repo foo/bar --commit aaaa' "$GH_MOCK_TRACE"
   grep -q '^run rerun 101 --failed --repo foo/bar$' "$GH_MOCK_TRACE"
   grep -q '^run rerun 102 --failed --repo foo/bar$' "$GH_MOCK_TRACE"
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -Eq '^pr merge 7 --squash --repo foo/bar --match-head-commit (aaaa|bbbb)$' "$GH_MOCK_TRACE"
 }
 
 @test "mwg rerun: a second failure on the same head stops the watch, with one re-run only" {
@@ -97,7 +97,7 @@ reruns() { grep -c '^run rerun' "$GH_MOCK_TRACE" || true; }
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
   [ "$status" -eq 0 ]
   [ "$(reruns)" -eq 1 ]
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -Eq '^pr merge 7 --squash --repo foo/bar --match-head-commit (aaaa|bbbb)$' "$GH_MOCK_TRACE"
 }
 
 @test "mwg rerun: checks that never leave red after the re-run stop the watch" {
@@ -146,16 +146,6 @@ reruns() { grep -c '^run rerun' "$GH_MOCK_TRACE" || true; }
   grep -q '^run list --repo foo/bar --commit bbbb' "$GH_MOCK_TRACE"
 }
 
-@test "mwg rerun: the guard re-runs a failed check once and still leaves on MERGED" {
-  states "fail aaaa" "fail aaaa" "fail aaaa" "pending aaaa" "fail aaaa" "fail aaaa" "merged aaaa"
-  export RUN_IDS="101" FOUND_ISSUES_AUTOFIX_GUARD_POLLS=10
-  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"already MERGED"* ]]
-  [ "$(reruns)" -eq 1 ]
-  ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
-}
-
 # Live e2e 2026-10-27 (AltDoug/fi-rerun-e2e PR #2): the first poll after a
 # push still reported the previous head as red, and its run was re-run.
 @test "mwg rerun: a red read of a head that is then replaced is never re-run" {
@@ -164,7 +154,7 @@ reruns() { grep -c '^run rerun' "$GH_MOCK_TRACE" || true; }
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
   [ "$status" -eq 0 ]
   [ "$(reruns)" -eq 0 ]
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -Eq '^pr merge 7 --squash --repo foo/bar --match-head-commit (aaaa|bbbb)$' "$GH_MOCK_TRACE"
 }
 
 # /code-review 2026-10-27: a run with one failed job while its other jobs
@@ -177,7 +167,7 @@ reruns() { grep -c '^run rerun' "$GH_MOCK_TRACE" || true; }
   [ "$status" -eq 0 ]
   [ "$(reruns)" -eq 1 ]
   grep -q '^run rerun 101 --failed --repo foo/bar$' "$GH_MOCK_TRACE"
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -Eq '^pr merge 7 --squash --repo foo/bar --match-head-commit (aaaa|bbbb)$' "$GH_MOCK_TRACE"
 }
 
 @test "mwg rerun: an older cancelled run of the same workflow is not re-run" {
@@ -190,12 +180,12 @@ reruns() { grep -c '^run rerun' "$GH_MOCK_TRACE" || true; }
   ! grep -q '^run rerun 100 ' "$GH_MOCK_TRACE" || false
 }
 
-@test "mwg rerun: the guard tries a refused re-run once per head, not every poll" {
+@test "mwg rerun: a refused re-run is tried once per head, then the watch stops" {
   states "fail aaaa"
-  export RUN_IDS="101" RERUN_RC=1 FOUND_ISSUES_AUTOFIX_GUARD_POLLS=8
-  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
+  export RUN_IDS="101" RERUN_RC=1
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
   [ "$status" -eq 1 ]
-  [[ "$output" == *"still pending after 8 checks"* ]]
+  [[ "$output" == *"checks failed"* ]]
   [ "$(grep -c '^run list' "$GH_MOCK_TRACE")" -eq 1 ]
   [ "$(reruns)" -eq 1 ]
 }

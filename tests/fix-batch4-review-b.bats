@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Review B of batch 4: the merge guard has its own long horizon and is
+# Review B of batch 4: the merge watcher (plain or --guard) is
 # single-instance per PR; the verifier's watchdog timeout is detected by
 # FI_AF_CHILD_TIMEDOUT, never by a bare exit 124; fix ship validates its
 # suite timeout; the Stop fallback no longer forks an origin check.
@@ -31,7 +31,7 @@ seq_gh() {
   cat >"$TMP/seqbin/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
-if [[ "$1 $2" == "pr view" ]]; then
+if [[ "$1 $2" == "pr view" && " $* " != *" autoMergeRequest "* ]]; then
   c=0; [[ -f "$SEQ_COUNT" ]] && c="$(cat "$SEQ_COUNT")"
   c=$((c + 1)); printf '%s' "$c" >"$SEQ_COUNT"
   jq_filter=""; prev=""
@@ -47,36 +47,28 @@ SH
   export PATH="$TMP/seqbin:$PATH"
 }
 
-views() { grep -c '^pr view' "$GH_MOCK_TRACE" || true; }
+views() { grep '^pr view' "$GH_MOCK_TRACE" | grep -vc autoMergeRequest || true; }
 
 # ---- 1. guard horizon and single instance ----
 
-@test "b4 review guard: --guard polls for its own horizon, not the merge-when-green window" {
-  export FOUND_ISSUES_AUTOFIX_GUARD_POLLS=5
+@test "b4 review guard: --guard watches for the plain merge-when-green window (3.13.1)" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=5
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
   [ "$status" -eq 1 ]
   [[ "$output" == *"still pending after 5 checks"* ]]
   [ "$(views)" -eq 5 ]
 }
 
-@test "b4 review guard: a PR whose CI outlasts the merge window is still watched until it merges" {
-  seq_gh 6
-  unset FOUND_ISSUES_AUTOFIX_GUARD_POLLS   # the default horizon, not the fixture's short one
+@test "b4 review guard: a guarded PR that merges meanwhile ends the watch with 0" {
+  seq_gh 1
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
   [ "$status" -eq 0 ]
   [[ "$output" == *"PR #7 is already MERGED"* ]]
-  [ "$(cat "$SEQ_COUNT")" -eq 7 ]
-}
-
-@test "b4 review guard: the plain merge-when-green window is unchanged by the guard horizon" {
-  export FOUND_ISSUES_AUTOFIX_GUARD_POLLS=9
-  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"still pending after 2 checks"* ]]
+  [ "$(cat "$SEQ_COUNT")" -eq 2 ]
 }
 
 @test "b4 review guard: a second guard for the same PR exits 0 at once while the first is alive" {
-  export FOUND_ISSUES_AUTOFIX_GUARD_POLLS=60 FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=1
+  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=60 FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=1
   "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard >"$TMP/g1.out" 2>&1 3>&- &
   GUARD_PIDS="$!"
   for _ in $(seq 1 40); do [ "$(views)" -ge 1 ] && break; sleep 0.25; done
@@ -88,7 +80,7 @@ views() { grep -c '^pr view' "$GH_MOCK_TRACE" || true; }
 }
 
 @test "b4 review guard: a guard for another PR is not blocked by the first" {
-  export FOUND_ISSUES_AUTOFIX_GUARD_POLLS=60 FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=1
+  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=60 FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=1
   "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard >"$TMP/g1.out" 2>&1 3>&- &
   GUARD_PIDS="$!"
   for _ in $(seq 1 40); do [ "$(views)" -ge 1 ] && break; sleep 0.25; done
@@ -99,19 +91,19 @@ views() { grep -c '^pr view' "$GH_MOCK_TRACE" || true; }
 }
 
 @test "b4 review guard: the lock of a dead guard does not block the next one" {
-  export FOUND_ISSUES_AUTOFIX_GUARD_POLLS=60 FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=1
+  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=60 FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=1
   "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard >"$TMP/g1.out" 2>&1 3>&- &
   GUARD_PIDS="$!"
   for _ in $(seq 1 40); do [ "$(views)" -ge 1 ] && break; sleep 0.25; done
   kill -9 "$GUARD_PIDS"; wait "$GUARD_PIDS" 2>/dev/null || true
-  export FOUND_ISSUES_AUTOFIX_GUARD_POLLS=2 FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0
+  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=2 FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
   [ "$status" -eq 1 ]
   [[ "$output" == *"still pending after 2 checks"* ]]
 }
 
 @test "b4 review guard: a finished guard releases the PR so a later one runs" {
-  export FOUND_ISSUES_AUTOFIX_GUARD_POLLS=2
+  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=2
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
   [ "$status" -eq 1 ]
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
