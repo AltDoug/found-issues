@@ -250,7 +250,7 @@ and a Windows regression report is welcome.
 
 ## Status
 
-**v3.13.0** — opt-in auto-fix and auto-sweep on top of the ledger;
+**v3.13.1** — opt-in auto-fix and auto-sweep on top of the ledger;
 actively developed and dogfooded (this repo's own ledger is maintained by
 the plugin). End-to-end runtime probes exercise the generated statusline
 shims against synthetic Claude Code stdin on every CI run, and stand-in
