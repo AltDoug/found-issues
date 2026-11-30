@@ -32,12 +32,12 @@ Usage: found-issues autofix <command>
   test <id>                   Run the repo's test command in the claimed item's worktree
   verify <id>                 Tests, then the read-only verifier; records the approved tree
   diff <id>                   The claimed item's change against origin/<default>
-  ship <id>                   Test, commit, push, open the PR, annotate, arm auto-merge
+  ship <id>                   Test, commit, push, open the PR, annotate, hand it to merge-when-green
   release <id> --already-fixed|--decide|--manual|--failed "<text>"
                               Give a claimed item back with an outcome
   merge-when-green <N> [--repo owner/name] [--guard]
-                              Wait for PR <N>'s checks, then squash-merge it
-                              (--guard: only resolve ledger conflicts, never merge; one per PR, up to
+                              Wait for PR <N>'s checks to settle green, then squash-merge it
+                              (--guard, for a PR an older version armed with --auto: only resolve ledger conflicts, never merge; one per PR, up to
                               FOUND_ISSUES_AUTOFIX_GUARD_POLLS checks, default 288, 300 s apart)
 Settings: git config found-issues.autofix true|false (local overrides --global),
 found-issues.autofix.{engine,testCommand,worktreeFiles,dailyFixes,runBudget,runTimeoutMin,

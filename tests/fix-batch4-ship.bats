@@ -39,7 +39,7 @@ SH
   export PATH="$TMP/seqbin:$PATH"
 }
 
-@test "guard: an armed auto-merge also spawns a merge-when-green guard that exits once the PR is merged" {
+@test "ship: spawns a plain merge-when-green watcher (no --auto, no guard) that exits once the PR is merged" {
   git branch --show-current >/dev/null
   fi_af_queue_fixture; ST="$FI_AF_ST"
   "$FI_BIN" autofix claim "$ID" >/dev/null
@@ -49,13 +49,13 @@ SH
   export GH_MOCK_PR_VIEW=$'7\t{"number":7,"state":"MERGED","statusCheckRollup":[]}'
   run "$FI_BIN" autofix ship "$ID"
   [ "$status" -eq 0 ]
-  grep -q '^pr merge 7 --auto --squash --repo foo/bar$' "$GH_MOCK_TRACE"
-  # the detached guard looked at the PR and left because it was merged
+  ! grep -q -- '--auto' "$GH_MOCK_TRACE" || false
+  # the detached watcher looked at the PR and left because it was merged
   for _ in $(seq 1 40); do grep -q 'already MERGED' "$FI_AF_RUNS/spawn.log" 2>/dev/null && break; sleep 0.25; done
   grep -q 'PR #7 is already MERGED' "$FI_AF_RUNS/spawn.log"
-  # the guard never merged by itself: only the armed --auto call exists
-  ! grep -q '^pr merge 7 --squash' "$GH_MOCK_TRACE" || false
-  grep -q 'merge: auto' "$FI_AF_RUNS/$ID.log"
+  # a merged PR is never merged again
+  ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
+  grep -q 'merge: merge-when-green' "$FI_AF_RUNS/$ID.log"
 }
 
 @test "guard: --guard on a green PR waits and never calls gh pr merge" {

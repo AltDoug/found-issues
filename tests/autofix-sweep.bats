@@ -336,7 +336,7 @@ gh_mock() {
   [ "$(grep -c '(PR: foo/bar#9)' docs/found-issues.md)" = 1 ]
   grep -F 'add subtracts' docs/found-issues.md | grep -q '(PR: foo/bar#9)'
   [ "$(git -C "$TMP/remote.git" show "$br:docs/found-issues.md" | grep -c '(PR: foo/bar#9)')" = 4 ]
-  grep -q '^pr merge 9 --auto --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  ! grep -q -- '--auto' "$GH_MOCK_TRACE" || false
   grep -q 'found-issues sweep (5 entries)' "$GH_MOCK_TRACE"
   [ ! -d "$REPO/.claude/worktrees/fi-sweep-$SID" ]
 }

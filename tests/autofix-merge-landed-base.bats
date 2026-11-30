@@ -27,6 +27,7 @@ case "$1 $2" in
   "pr view")
     printf '{"state":"OPEN","mergeable":"%s","baseRefName":"%s","headRefName":"%s","statusCheckRollup":[]}' "$m" "$base" "$LB_HEAD" | jq -r "$jq_filter" ;;
   "pr merge")
+    [[ " $* " == *" --disable-auto "* && -n "${LB_DISARM_FAIL:-}" ]] && exit 1
     [[ " $* " == *" --auto "* || " $* " == *" --disable-auto "* ]] && exit 0
     [[ "$m" == CONFLICTING ]] && { echo "GraphQL: Pull Request has merge conflicts (mergePullRequest)" >&2; exit 1; }
     exit 0 ;;
@@ -137,13 +138,23 @@ teardown() { fi_teardown_tmp; }
   ! grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE" || false
 }
 
-@test "landed base: the guard retargets, re-arms auto-merge and never merges itself" {
+@test "landed base: the guard retargets, turns the old auto-merge off, never re-arms it and carries on as the plain watcher" {
   export FOUND_ISSUES_AUTOFIX_GUARD_POLLS=3
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
+  [ "$status" -eq 0 ]
   grep -q '^pr edit 7 --repo foo/bar --base main$' "$GH_MOCK_TRACE"
-  grep -q '^pr merge 7 --auto --squash --repo foo/bar$' "$GH_MOCK_TRACE"
-  ! grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE" || false
+  grep -q '^pr merge 7 --disable-auto --repo foo/bar$' "$GH_MOCK_TRACE"
+  ! grep -q -- '^pr merge 7 --auto' "$GH_MOCK_TRACE" || false
+  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
   [ "$(git -C "$TMP/remote.git" rev-parse "$LB_HEAD~1")" = "$(git -C "$TMP/remote.git" rev-parse main)" ]
+}
+
+@test "landed base: a guard that cannot turn the old auto-merge off after the retarget stops without merging" {
+  export FOUND_ISSUES_AUTOFIX_GUARD_POLLS=3 LB_DISARM_FAIL=1
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar --guard
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"turning auto-merge off failed"* ]]
+  ! grep -q '^pr merge 7 --squash' "$GH_MOCK_TRACE" || false
 }
 
 @test "landed base: the guard turns auto-merge off when the retarget is refused" {

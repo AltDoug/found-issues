@@ -440,37 +440,13 @@ _fi_af_publish() {
   done <"$rows"
   AFI_key="$keep_key" AFI_loc="$keep_loc"
 
-  # --auto waits only when the base branch REQUIRES status checks: with none
-  # required GitHub merges at once, before the PR's own CI has even started
-  # (dougtv #317/#318, 2026-11-27). An unreadable answer counts as "none".
-  if _fi_af_base_requires_checks "$AFI_slug" "$base" \
-    && ( cd "$wt" && gh pr merge "$FI_AF_PR" --auto --squash --repo "$AFI_slug" ) >>"$runlog" 2>&1; then
-    FI_AF_MERGE="auto"
-    # Batch 4 (ledger lib/autofix-ship.sh:329): GitHub never fires an armed
-    # auto-merge on a CONFLICTING PR, so two fix PRs cut from one base leave
-    # the second open for good. A guard watcher resolves a ledger-only
-    # conflict (3.6.1) and leaves once the PR merges; it never merges itself,
-    # so it cannot fight the armed auto-merge.
-    fi_af_spawn "$AFI_root" autofix merge-when-green "$FI_AF_PR" --repo "$AFI_slug" --guard
-  else
-    fi_af_spawn "$AFI_root" autofix merge-when-green "$FI_AF_PR" --repo "$AFI_slug"
-    FI_AF_MERGE="merge-when-green"
-  fi
+  # Never `gh pr merge --auto` (3.13.1): it waits only for REQUIRED checks and
+  # merges at once when none are, or when only non-required ones are pending
+  # (dougtv #317/#318, 2026-11-27). The watcher merges only a head whose
+  # checks read green twice with no run still going.
+  fi_af_spawn "$AFI_root" autofix merge-when-green "$FI_AF_PR" --repo "$AFI_slug"
+  FI_AF_MERGE="merge-when-green"
   fi_af_log "$AFI_id" "merge: $FI_AF_MERGE"
-}
-
-# rc 0 only when <base> of <slug> requires status checks: a branch-protection
-# rule with contexts/checks, or a ruleset rule of type required_status_checks.
-# Anything else (no protection = HTTP 404, no scope, a gh error) is rc 1, so
-# --auto is never armed on a guess.
-_fi_af_base_requires_checks() {
-  local slug="$1" base="$2" n
-  [[ -n "$slug" && -n "$base" ]] || return 1
-  n="$(gh api "repos/$slug/branches/$base/protection/required_status_checks" --jq '((.contexts // []) | length) + ((.checks // []) | length)' 2>/dev/null)" || n=""
-  [[ "$n" =~ ^[0-9]+$ ]] && (( 10#$n > 0 )) && return 0
-  n="$(gh api "repos/$slug/rules/branches/$base" --jq '[.[] | select(.type == "required_status_checks")] | length' 2>/dev/null)" || n=""
-  [[ "$n" =~ ^[0-9]+$ ]] && (( 10#$n > 0 )) && return 0
-  return 1
 }
 
 # rc 1 only when the repo has NO CI that would report on <ref>: no workflow
@@ -478,15 +454,17 @@ _fi_af_base_requires_checks() {
 # list or HTTP 404). Any other answer (rate limit, network, no scope) is rc 0:
 # when unsure, assume CI and keep waiting.
 _fi_af_repo_has_ci() {
-  local slug="$1" ref="$2" out err n
+  local slug="$1" ref="$2" out err n enc
   [[ -n "$ref" ]] || return 0
+  enc="$(jq -rn --arg r "$ref" '$r | @uri')" || return 0
+  [[ -n "$enc" ]] || return 0
   err="$(mktemp 2>/dev/null)" || return 0
-  if out="$(gh api "repos/$slug/contents/.github/workflows?ref=$ref" --jq '[.[]? | select(.name | test("\\.ya?ml$"))] | length' 2>"$err")"; then
+  if out="$(gh api "repos/$slug/contents/.github/workflows?ref=$enc" --jq '[.[]? | select(.name | test("\\.ya?ml$"))] | length' 2>"$err")"; then
     [[ "$out" == 0 ]] || { rm -f "$err"; return 0; }
   else
     grep -q 'HTTP 404' "$err" || { rm -f "$err"; return 0; }
   fi
-  if out="$(gh api "repos/$slug/commits/$ref/check-suites" --jq '.total_count' 2>"$err")"; then
+  if out="$(gh api "repos/$slug/commits/$enc/check-suites" --jq '.total_count' 2>"$err")"; then
     [[ "$out" == 0 ]] || { rm -f "$err"; return 0; }
   else
     grep -q 'HTTP 404' "$err" || { rm -f "$err"; return 0; }
@@ -507,9 +485,17 @@ _fi_af_repo_has_ci() {
 # to give up with "merging PR #N failed" and nothing retried.
 #
 # Batch 4: with guard=1 (merge-when-green <N> --guard) the watch is only a
-# conflict guard for a PR whose auto-merge is armed: it never calls gh pr
-# merge, so it cannot race the armed auto-merge, and it returns 0 as soon as
-# the PR is MERGED or CLOSED.
+# conflict guard for a PR an older version armed with --auto (3.13.1 never
+# arms it): it never calls gh pr merge, so it cannot race the armed
+# auto-merge, and it returns 0 as soon as the PR is MERGED or CLOSED. After a
+# retarget it turns the armed auto-merge off and carries on as the plain
+# watcher: nothing here arms --auto, which merges as soon as the REQUIRED
+# checks are done (none required = at once).
+#
+# 3.13.1: green means settled. The same head must read green on two looks in
+# a row and none of its runs may be queued or going (_fi_af_mwg_runs); the
+# merge is pinned to that head (--match-head-commit). Without --auto a slow
+# suite depends on this watcher, so the default window is 180 looks, 3 h.
 #
 # A guard outlives the wait for checks: the conflict it exists for appears
 # when ANOTHER fix PR merges, which can be hours after this one was armed
@@ -527,7 +513,7 @@ _fi_af_repo_has_ci() {
 # the others run is not a final red). For FOUND_ISSUES_AUTOFIX_RERUN_SETTLE
 # seconds (120) after the re-run a red read can still be the old result.
 fi_af_merge_when_green() {
-  local n="$1" slug="${2:-}" guard="${3:-0}" i v st ck mg br hr nones=0 polls="${FOUND_ISSUES_AUTOFIX_MERGE_POLLS:-60}" pause="${FOUND_ISSUES_AUTOFIX_MERGE_SLEEP:-60}"
+  local n="$1" slug="${2:-}" guard="${3:-0}" i v st ck mg br hr nones=0 polls="${FOUND_ISSUES_AUTOFIX_MERGE_POLLS:-180}" pause="${FOUND_ISSUES_AUTOFIX_MERGE_SLEEP:-60}"
   if (( guard )); then
     polls="${FOUND_ISSUES_AUTOFIX_GUARD_POLLS:-288}"
     [[ "$polls" =~ ^[0-9]+$ ]] && (( 10#$polls >= 1 )) || polls=288
@@ -541,11 +527,12 @@ fi_af_merge_when_green() {
   [[ -n "$slug" ]] || slug="$(fi_repo_id 2>/dev/null || true)"
   [[ -n "$slug" ]] || { fi_err "autofix: merge-when-green needs a GitHub repo (--repo owner/name)"; return 1; }
   FI_AF_MWG_FIXES=0 FI_AF_MWG_DEFAULT=""
-  local lrc landed=0 ci_wait=0
+  local lrc landed=0 ci_wait=0 greens=0 green_sha="" settled
   for (( i = 0; i < polls; i++ )); do
     v="$(gh pr view "$n" --repo "$slug" --json state,statusCheckRollup,mergeable,baseRefName,headRefName,headRefOid --jq "$jqf" 2>/dev/null || true)"
     IFS='|' read -r st ck mg ho br hr <<<"$v" || true
     [[ "$st $ck" == "OPEN fail" && "$mg" != CONFLICTING ]] || red_sha=""
+    [[ "$st $ck" == "OPEN green" ]] || { greens=0 green_sha=""; }
     if [[ "$st" == OPEN ]]; then
       lrc=0; _fi_af_mwg_landed "$n" "$slug" "$br" || lrc=$?
       if (( lrc == 2 )); then
@@ -553,7 +540,7 @@ fi_af_merge_when_green() {
         (( guard )) && _fi_af_mwg_disarm "$n" "$slug"
         return 1
       fi
-      (( lrc == 0 )) && { landed=1; nones=0; sleep "$pause"; continue; }
+      (( lrc == 0 )) && { landed=1 nones=0 greens=0 green_sha=""; sleep "$pause"; continue; }
     fi
     # After a retarget the PR still carries the landing branch's own commits
     # and checks run against that branch, so it is brought up to date with
@@ -566,12 +553,18 @@ fi_af_merge_when_green() {
       fi
       if (( landed )); then
         landed=0
-        # A base change can drop an armed auto-merge; the guard arms it again.
-        if (( guard )) && ! gh pr merge "$n" --auto --squash --repo "$slug" >/dev/null 2>&1; then
-          fi_err "autofix: PR #$n: arming auto-merge again after the retarget failed — it will not merge on its own"
+        # A guard belongs to a PR an older version armed with --auto, which
+        # merges on required checks alone. Never arm it again: turn it off
+        # and carry on as the plain watcher, which merges only a settled green.
+        if (( guard )); then
+          _fi_af_mwg_disarm "$n" "$slug" || return 1
+          guard=0 i=-1
+          polls="${FOUND_ISSUES_AUTOFIX_MERGE_POLLS:-180}"
+          pause="${FOUND_ISSUES_AUTOFIX_MERGE_SLEEP:-60}"
+          [[ "$pause" =~ ^[0-9]+$ ]] || pause=60
         fi
       fi
-      nones=0; sleep "$pause"; continue
+      nones=0 greens=0 green_sha=""; sleep "$pause"; continue
     fi
     case "$st $ck" in
       MERGED*|CLOSED*) printf 'PR #%s is already %s\n' "$n" "$st"; return 0 ;;
@@ -583,14 +576,28 @@ fi_af_merge_when_green() {
         if (( nones >= 2 && ! guard )) && _fi_af_repo_has_ci "$slug" "${ho:-$hr}"; then
           ci_wait=1
         elif (( nones >= 2 && ! guard )); then
-          _fi_af_mwg_merge "$n" "$slug" && return 0
+          _fi_af_mwg_merge "$n" "$slug" "$ho" && return 0
           _fi_af_mwg_refused "$n" "$slug" "$br" "$hr" || return 1
           nones=0
         fi ;;
       "OPEN green")
         (( guard )) && { sleep "$pause"; continue; }
-        _fi_af_mwg_merge "$n" "$slug" && return 0
-        _fi_af_mwg_refused "$n" "$slug" "$br" "$hr" || return 1 ;;
+        # Green means settled: the same head green on two looks in a row and
+        # no run for it still queued or going (a rollup can read green while
+        # a workflow that has not reported yet is still to come).
+        if [[ "$ho" == "$green_sha" ]]; then greens=$((greens + 1)); else greens=1 green_sha="$ho"; fi
+        if (( greens >= 2 )); then
+          settled=1
+          if [[ "$ho" =~ ^[0-9a-f]+$ ]]; then
+            _fi_af_mwg_runs "$slug" "$ho"
+            (( FI_AF_MWG_BUSY )) && settled=0
+          fi
+          if (( settled )); then
+            _fi_af_mwg_merge "$n" "$slug" "$ho" && return 0
+            _fi_af_mwg_refused "$n" "$slug" "$br" "$hr" || return 1
+            greens=0 green_sha=""
+          fi
+        fi ;;
       "OPEN fail")
         # Ledger :511 (see the 3.10.8 note above). done_sha = a head whose
         # red is final: its one re-run try is spent.
@@ -712,13 +719,16 @@ _fi_af_mwg_disarm() {
     fi_err "autofix: PR #$1: auto-merge turned off"
   else
     fi_err "autofix: PR #$1: turning auto-merge off failed — it may still merge into its old base"
+    return 1
   fi
 }
 
-# Squash-merge <N>; a refusal's message is kept in FI_AF_MWG_ERR.
+# Squash-merge <N>; a refusal's message is kept in FI_AF_MWG_ERR. With a head
+# sha, GitHub refuses the merge when the head has moved since it was read.
 _fi_af_mwg_merge() {
-  local n="$1" slug="$2"
-  if FI_AF_MWG_ERR="$(gh pr merge "$n" --squash --repo "$slug" 2>&1 >/dev/null)"; then
+  local n="$1" slug="$2" sha="${3:-}" extra=()
+  [[ "$sha" =~ ^[0-9a-f]+$ ]] && extra=(--match-head-commit "$sha")
+  if FI_AF_MWG_ERR="$(gh pr merge "$n" --squash --repo "$slug" ${extra[@]+"${extra[@]}"} 2>&1 >/dev/null)"; then
     printf 'merged PR #%s\n' "$n"; return 0
   fi
   [[ -z "$FI_AF_MWG_ERR" ]] || printf '%s\n' "$FI_AF_MWG_ERR" >&2

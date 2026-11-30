@@ -20,7 +20,10 @@
 #                         requires status checks (branch protection; "none" = HTTP 404)
 #   GH_MOCK_WORKFLOWS     newline-separated workflow file names answered for
 #                         `contents/.github/workflows` (unset = HTTP 404, no CI)
-#   GH_MOCK_CHECK_SUITES  total_count answered for `commits/<sha>/check-suites` (unset = HTTP 404)
+#   GH_MOCK_CHECK_SUITES  total_count answered for `commits/<sha>/check-suites` (unset = HTTP 404);
+#                         "error" = a lookup failure that is not a 404 (HTTP 500)
+#   GH_MOCK_RUNS          JSON array of {databaseId,workflowName,status,conclusion} answered
+#                         for `gh run list` (unset = no runs)
 #   GH_MOCK_PR_MERGE      "ok" (default) or "fail" — exit of `gh pr merge`
 #
 # Behavior: print matching JSON to stdout and exit 0; exit 1 if no match.
@@ -79,6 +82,9 @@ case "$cmd $sub" in
       out="$(printf '%s\n' "$GH_MOCK_WORKFLOWS" | jq -R '{name: .}' | jq -s .)"
       if [[ -n "$jq_filter" ]]; then printf '%s' "$out" | jq -r "$jq_filter"; else printf '%s\n' "$out"; fi
       exit 0
+    fi
+    if [[ "$endpoint" =~ /commits/[0-9a-fA-F]+/check-suites$ ]] && [[ "${GH_MOCK_CHECK_SUITES:-}" == error ]]; then
+      printf 'gh: Internal Server Error (HTTP 500)\n' >&2; exit 1
     fi
     if [[ "$endpoint" =~ /commits/[0-9a-fA-F]+/check-suites$ ]] && [[ -n "${GH_MOCK_CHECK_SUITES:-}" ]]; then
       out="{\"total_count\":$GH_MOCK_CHECK_SUITES}"
@@ -177,6 +183,12 @@ case "$cmd $sub" in
       done
     fi
     printf '%s\n' "${GH_MOCK_PR_CREATE_URL:-https://github.com/foo/bar/pull/7}"
+    exit 0
+    ;;
+  "run list")
+    if [[ -n "${GH_MOCK_RUNS:-}" ]]; then
+      if [[ -n "$jq_filter" ]]; then printf '%s' "$GH_MOCK_RUNS" | jq -r "$jq_filter"; else printf '%s\n' "$GH_MOCK_RUNS"; fi
+    fi
     exit 0
     ;;
   "pr merge")

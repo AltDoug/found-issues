@@ -78,7 +78,7 @@ reruns() { grep -c '^run rerun' "$GH_MOCK_TRACE" || true; }
   grep -q '^run list --repo foo/bar --commit aaaa' "$GH_MOCK_TRACE"
   grep -q '^run rerun 101 --failed --repo foo/bar$' "$GH_MOCK_TRACE"
   grep -q '^run rerun 102 --failed --repo foo/bar$' "$GH_MOCK_TRACE"
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -Eq '^pr merge 7 --squash --repo foo/bar --match-head-commit (aaaa|bbbb)$' "$GH_MOCK_TRACE"
 }
 
 @test "mwg rerun: a second failure on the same head stops the watch, with one re-run only" {
@@ -97,7 +97,7 @@ reruns() { grep -c '^run rerun' "$GH_MOCK_TRACE" || true; }
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
   [ "$status" -eq 0 ]
   [ "$(reruns)" -eq 1 ]
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -Eq '^pr merge 7 --squash --repo foo/bar --match-head-commit (aaaa|bbbb)$' "$GH_MOCK_TRACE"
 }
 
 @test "mwg rerun: checks that never leave red after the re-run stop the watch" {
@@ -164,7 +164,7 @@ reruns() { grep -c '^run rerun' "$GH_MOCK_TRACE" || true; }
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
   [ "$status" -eq 0 ]
   [ "$(reruns)" -eq 0 ]
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -Eq '^pr merge 7 --squash --repo foo/bar --match-head-commit (aaaa|bbbb)$' "$GH_MOCK_TRACE"
 }
 
 # /code-review 2026-10-27: a run with one failed job while its other jobs
@@ -177,7 +177,7 @@ reruns() { grep -c '^run rerun' "$GH_MOCK_TRACE" || true; }
   [ "$status" -eq 0 ]
   [ "$(reruns)" -eq 1 ]
   grep -q '^run rerun 101 --failed --repo foo/bar$' "$GH_MOCK_TRACE"
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -Eq '^pr merge 7 --squash --repo foo/bar --match-head-commit (aaaa|bbbb)$' "$GH_MOCK_TRACE"
 }
 
 @test "mwg rerun: an older cancelled run of the same workflow is not re-run" {

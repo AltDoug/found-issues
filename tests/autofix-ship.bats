@@ -18,7 +18,7 @@ teardown() { fi_teardown_tmp; }
 # ship only takes a verifier-approved tree (phase 3), so fixing includes verify.
 fix_it() { sed -i.bak 's/ - / + /' "$WT/src/calc.sh"; rm -f "$WT/src/calc.sh.bak"; "$FI_BIN" autofix verify "$ID" >/dev/null; }
 
-@test "autofix ship: commits the fix, pushes, opens the PR, arms auto-merge" {
+@test "autofix ship: commits the fix, pushes, opens the PR, hands it to merge-when-green" {
   fix_it
   run "$FI_BIN" autofix ship "$ID"
   [ "$status" -eq 0 ]
@@ -27,7 +27,8 @@ fix_it() { sed -i.bak 's/ - / + /' "$WT/src/calc.sh"; rm -f "$WT/src/calc.sh.bak
   msg="$(git -C "$TMP/remote.git" log -1 --format=%s "$BR~1")"
   [ "$msg" = "fix: add subtracts (found-issues src/calc.sh:1)" ]
   grep -q '^pr create --repo foo/bar --base main --head '"$BR" "$GH_MOCK_TRACE"
-  grep -q '^pr merge 7 --auto --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -q 'merge: merge-when-green' "$FI_AF_RUNS/$ID.log"
+  ! grep -q -- '--auto' "$GH_MOCK_TRACE" || false
 }
 
 @test "autofix ship: a PR landing on the checkout's own branch annotates only the PR branch ledger" {
@@ -131,7 +132,7 @@ fix_it() { sed -i.bak 's/ - / + /' "$WT/src/calc.sh"; rm -f "$WT/src/calc.sh.bak
   [ ! -s "$GH_MOCK_TRACE" ] || ! grep -q 'pr create' "$GH_MOCK_TRACE"
 }
 
-@test "autofix ship: auto-merge refused falls back to merge-when-green, which merges a check-less PR" {
+@test "autofix ship: the PR goes to merge-when-green, which merges a check-less PR pinned to its head" {
   fix_it
   export GH_MOCK_PR_MERGE=fail FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0
   run "$FI_BIN" autofix ship "$ID"
@@ -139,8 +140,8 @@ fix_it() { sed -i.bak 's/ - / + /' "$WT/src/calc.sh"; rm -f "$WT/src/calc.sh.bak
   [[ "$output" == *"merge-when-green"* ]]
   # the detached watcher inherited GH_MOCK_PR_MERGE=fail, so its merge call
   # exits 1 — the trace line proves it saw a check-less PR and tried to merge
-  for _ in $(seq 1 40); do grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE" && break; sleep 0.25; done
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  for _ in $(seq 1 40); do grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE" && break; sleep 0.25; done
+  grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
 }
 
 @test "autofix merge-when-green: waits on pending, merges on green, refuses red" {
@@ -154,6 +155,7 @@ fix_it() { sed -i.bak 's/ - / + /' "$WT/src/calc.sh"; rm -f "$WT/src/calc.sh.bak
   [ "$status" -eq 1 ]
   [[ "$output" == *"checks failed"* ]]
   export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","statusCheckRollup":[{"conclusion":"SUCCESS"},{"state":"SUCCESS"}]}'
+  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=3
   run "$FI_BIN" autofix merge-when-green 7
   [ "$status" -eq 0 ]
   grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
@@ -267,7 +269,8 @@ fix_it() { sed -i.bak 's/ - / + /' "$WT/src/calc.sh"; rm -f "$WT/src/calc.sh.bak
   fix_it
   "$FI_BIN" autofix ship "$ID"
   grep -q '^pr create .*--repo foo/bar' "$GH_MOCK_TRACE"
-  grep -q '^pr merge 7 --auto --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  for _ in $(seq 1 40); do grep -q '^pr merge 7 ' "$GH_MOCK_TRACE" && break; sleep 0.25; done
+  grep -q '^pr merge 7 --squash --repo foo/bar' "$GH_MOCK_TRACE"
 }
 
 @test "autofix merge-when-green: no checks on one look is not enough to merge (a repo with no CI)" {
@@ -279,7 +282,7 @@ fix_it() { sed -i.bak 's/ - / + /' "$WT/src/calc.sh"; rm -f "$WT/src/calc.sh.bak
   export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=3
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
   [ "$status" -eq 0 ]
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
+  grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
 }
 
 @test "autofix ship: an entry fixed meanwhile in a recased base ledger is retired stale (#164)" {
@@ -298,15 +301,6 @@ fix_it() { sed -i.bak 's/ - / + /' "$WT/src/calc.sh"; rm -f "$WT/src/calc.sh.bak
 }
 
 # 3.13.1 (dougtv #317/#318, 2026-11-27): a self-merge must never beat the checks.
-
-@test "autofix ship: a base with no required checks does not arm --auto, merge-when-green takes over" {
-  fix_it
-  export GH_MOCK_REQUIRED_CHECKS=none FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0
-  run "$FI_BIN" autofix ship "$ID"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"merge-when-green"* ]]
-  ! grep -q -- '--auto' "$GH_MOCK_TRACE" || false
-}
 
 @test "autofix merge-when-green: an empty check list in a repo with workflows never merges" {
   export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=4
@@ -338,29 +332,145 @@ fix_it() { sed -i.bak 's/ - / + /' "$WT/src/calc.sh"; rm -f "$WT/src/calc.sh.bak
   ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
 }
 
-@test "autofix merge-when-green: with CI, an empty list waits and merges once the checks are all green" {
-  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=6
-  export GH_MOCK_WORKFLOWS="test.yml"
-  export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","headRefOid":"abc123","statusCheckRollup":[]}'
-  (sleep 1; echo ok > "$TMP/checks-up") &
-  cat > "$TMP/seqgh" <<SH
-#!/usr/bin/env bash
-if [ "\$1 \$2" = "pr view" ] && [ -f "$TMP/checks-up" ]; then
-  echo '{"state":"OPEN","headRefOid":"abc123","statusCheckRollup":[{"conclusion":"SUCCESS"}]}' | jq -r "\${*: -1}"; exit 0
-fi
-exec "$TEST_REPO_ROOT/tests/bin-shims/gh" "\$@"
-SH
-  mkdir -p "$TMP/seq" && mv "$TMP/seqgh" "$TMP/seq/gh" && chmod +x "$TMP/seq/gh"
-  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=1
-  PATH="$TMP/seq:$PATH" run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
-  [ "$status" -eq 0 ]
-  grep -q '^pr merge 7 --squash --repo foo/bar$' "$GH_MOCK_TRACE"
-}
-
 @test "autofix merge-when-green: pending checks never merge" {
   export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=4
   export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","headRefOid":"abc123","statusCheckRollup":[{"conclusion":"","status":"QUEUED"}]}'
   run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
   [ "$status" -eq 1 ]
   ! grep -q '^pr merge' "$GH_MOCK_TRACE" || false
+}
+
+# 3.13.1 review round: no --auto anywhere, and a green must be settled.
+
+# A gh whose `pr view` answers from $TMP/looks, one "<sha> <conclusion>" row
+# per look (the last row repeats; a blank conclusion = an empty check list).
+# Driven by a counter file, never by timing. Everything else goes to the shim.
+looks_gh() {
+  mkdir -p "$TMP/lookbin"
+  printf '%s\n' "$@" >"$TMP/looks"
+  : >"$TMP/look.n"
+  cat >"$TMP/lookbin/gh" <<'SH'
+#!/usr/bin/env bash
+if [[ "$1 $2" == "pr view" ]]; then
+  printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
+  n=$(( $(cat "$LOOK_N" 2>/dev/null || echo 0) + 1 )); printf '%s' "$n" >"$LOOK_N"
+  row="$(sed -n "${n}p" "$LOOKS")"; [[ -n "$row" ]] || row="$(tail -n 1 "$LOOKS")"
+  read -r sha concl <<<"$row"
+  jf=""; prev=""; for a in "$@"; do [[ "$prev" == --jq ]] && jf="$a"; prev="$a"; done
+  jq -nc --arg s "$sha" --arg c "$concl" '{state:"OPEN",headRefOid:$s,statusCheckRollup:(if $c=="" then [] else [{conclusion:$c}] end)}' | jq -r "$jf"
+  exit 0
+fi
+exec "$LOOK_SHIM" "$@"
+SH
+  chmod +x "$TMP/lookbin/gh"
+  export LOOKS="$TMP/looks" LOOK_N="$TMP/look.n" LOOK_SHIM="$TEST_REPO_ROOT/tests/bin-shims/gh"
+  export PATH="$TMP/lookbin:$PATH"
+}
+
+merges() { grep -c '^pr merge' "$GH_MOCK_TRACE" || true; }
+
+@test "autofix ship: never arms --auto, also when the base requires checks" {
+  fix_it
+  export GH_MOCK_REQUIRED_CHECKS=yes
+  run "$FI_BIN" autofix ship "$ID"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"merge-when-green"* ]]
+  grep -q 'merge: merge-when-green' "$FI_AF_RUNS/$ID.log"
+  ! grep -q -- '--auto' "$GH_MOCK_TRACE" || false
+}
+
+@test "autofix merge-when-green: one green look does not merge, two looks of the same head do" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=1
+  looks_gh "aaa111 SUCCESS"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  [ "$(merges)" -eq 0 ]
+  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=2
+  : >"$LOOK_N"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 0 ]
+  [ "$(merges)" -eq 1 ]
+}
+
+@test "autofix merge-when-green: the merge is pinned to the head it saw green (--match-head-commit)" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=2
+  looks_gh "aaa111 SUCCESS"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 0 ]
+  grep -qx 'pr merge 7 --squash --repo foo/bar --match-head-commit aaa111' "$GH_MOCK_TRACE"
+}
+
+@test "autofix merge-when-green: a green followed by a different head starts over" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=2
+  looks_gh "aaa111 SUCCESS" "bbb222 SUCCESS"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  [ "$(merges)" -eq 0 ]
+  export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=3
+  looks_gh "aaa111 SUCCESS" "bbb222 SUCCESS" "bbb222 SUCCESS"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 0 ]
+  grep -qx 'pr merge 7 --squash --repo foo/bar --match-head-commit bbb222' "$GH_MOCK_TRACE"
+  ! grep -q 'match-head-commit aaa111' "$GH_MOCK_TRACE" || false
+}
+
+@test "autofix merge-when-green: a green rollup with a run for that head still going does not merge" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=5
+  export GH_MOCK_RUNS='[{"databaseId":11,"workflowName":"ci","status":"in_progress","conclusion":null}]'
+  looks_gh "aaa111 SUCCESS"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  [ "$(merges)" -eq 0 ]
+  grep -q '^run list --repo foo/bar --commit aaa111' "$GH_MOCK_TRACE"
+  export GH_MOCK_RUNS='[{"databaseId":11,"workflowName":"ci","status":"completed","conclusion":"success"}]'
+  : >"$LOOK_N"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 0 ]
+  [ "$(merges)" -eq 1 ]
+}
+
+@test "autofix merge-when-green: an empty list with workflow files never merges" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=6
+  export GH_MOCK_WORKFLOWS="test.yml"
+  looks_gh "aaa111"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  [ "$(merges)" -eq 0 ]
+}
+
+@test "autofix merge-when-green: an empty list whose check-suites lookup errors never merges" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=6
+  export GH_MOCK_CHECK_SUITES=error   # workflows answers 404 (none)
+  looks_gh "aaa111"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  [ "$(merges)" -eq 0 ]
+  grep -q 'check-suites' "$GH_MOCK_TRACE"
+}
+
+@test "autofix merge-when-green: a repo with no CI (404 on workflows and check-suites) still merges" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=3
+  looks_gh "aaa111"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 0 ]
+  grep -qx 'pr merge 7 --squash --repo foo/bar --match-head-commit aaa111' "$GH_MOCK_TRACE"
+}
+
+@test "autofix merge-when-green: the default wait is 180 looks" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0
+  unset FOUND_ISSUES_AUTOFIX_MERGE_POLLS
+  looks_gh "aaa111 PENDING"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"still pending after 180 checks"* ]]
+}
+
+@test "autofix merge-when-green: with CI, an empty list waits for the checks, then merges once they read green twice" {
+  export FOUND_ISSUES_AUTOFIX_MERGE_SLEEP=0 FOUND_ISSUES_AUTOFIX_MERGE_POLLS=8
+  export GH_MOCK_WORKFLOWS="test.yml"
+  looks_gh "aaa111" "aaa111" "aaa111" "aaa111 PENDING" "aaa111 SUCCESS" "aaa111 SUCCESS"
+  run "$FI_BIN" autofix merge-when-green 7 --repo foo/bar
+  [ "$status" -eq 0 ]
+  [ "$(merges)" -eq 1 ]
+  [ "$(cat "$LOOK_N")" -eq 6 ]
 }

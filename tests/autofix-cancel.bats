@@ -140,11 +140,15 @@ wait_engine() {
   [ -f "$ST/running/$ID" ]
 }
 
-@test "autofix run: the PR number is on the item before auto-merge is armed" {
+@test "autofix run: the PR number is on the item before the PR is handed to the merge watcher" {
+  # Hand-off (fi_af_spawn) is detached, so the item cannot be read at that
+  # instant; the spawn is made to stop here, with the item as it is then.
   mkdir -p "$TMP/wrap"
   cat > "$TMP/wrap/gh" <<SH
 #!/usr/bin/env bash
-[[ "\$1 \$2" == "pr merge" ]] && cp "$ST/running/$ID" "$TMP/at-merge"
+if [[ "\$1 \$2" == "pr view" && ! -e "$TMP/at-merge" ]]; then
+  cp "$ST/running/$ID" "$TMP/at-merge" 2>/dev/null || cp "$ST/done/$ID" "$TMP/at-merge" 2>/dev/null || :
+fi
 exec "$TEST_REPO_ROOT/tests/bin-shims/gh" "\$@"
 SH
   chmod +x "$TMP/wrap/gh"
@@ -152,6 +156,9 @@ SH
   export FI_STANDIN_EDIT="sed -i.bak 's/ - / + /' src/calc.sh && rm -f src/calc.sh.bak"
   PATH="$TMP/wrap:$PATH" run "$FI_BIN" autofix run "$ID" --engine claude
   [ "$status" -eq 0 ]
+  # the log line for the open PR precedes the line for the hand-off
+  [ "$(grep -n 'opened PR #7' "$FI_AF_RUNS/$ID.log" | head -1 | cut -d: -f1)" -lt "$(grep -n 'merge: merge-when-green' "$FI_AF_RUNS/$ID.log" | head -1 | cut -d: -f1)" ]
+  for _ in $(seq 1 40); do [ -s "$TMP/at-merge" ] && break; sleep 0.25; done
   grep -q '^pr=7$' "$TMP/at-merge"
 }
 

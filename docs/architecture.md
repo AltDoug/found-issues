@@ -299,9 +299,12 @@ Opt-in (`found-issues autofix on`, per repo or `--global`). Spec:
    read-only verifier that approves or rejects the diff, and records the
    approved tree.
 5. **Ship** — bash commits, pushes, opens the PR into the landing branch,
-   annotates the entry on the PR branch and in the source ledger, and arms
-   auto-merge (or spawns `merge-when-green`).
-6. **Merge** — a `merge-when-green --guard` watcher resolves ledger-only
+   annotates the entry on the PR branch and in the source ledger, and spawns
+   `merge-when-green`. It never arms GitHub's `--auto`: that waits only for
+   required checks and merges at once when none are pending that way.
+6. **Merge** — a `merge-when-green` watcher merges once the head's checks
+   read green on two looks in a row with no run still going (pinned to that
+   head with `--match-head-commit`), resolves ledger-only
    conflicts by merging the base in, and rebuilds the PR on the default
    branch when GitHub retargeted it after its landing branch was
    squash-merged. Anything else that conflicts stops for a person. Run
