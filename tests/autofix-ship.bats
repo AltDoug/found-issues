@@ -640,7 +640,7 @@ SH
 }
 
 @test "autofix disarm-auto: lists open auto-fix PRs that still have auto-merge on and changes nothing" {
-  export GH_MOCK_PR_LIST='[{"number":7,"headRefName":"fi/autofix/a","autoMergeRequest":{"mergeMethod":"SQUASH"}},{"number":8,"headRefName":"fi/autofix/b","autoMergeRequest":null},{"number":9,"headRefName":"feat/x","autoMergeRequest":{"mergeMethod":"SQUASH"}},{"number":10,"headRefName":"fi/autofix/c","autoMergeRequest":{"mergeMethod":"SQUASH"}}]'
+  export GH_MOCK_PR_LIST='[{"number":7,"headRefName":"fi/autofix/a","autoMergeRequest":{"mergeMethod":"SQUASH"}},{"number":8,"headRefName":"fi/autofix/b","autoMergeRequest":null},{"number":9,"headRefName":"feat/x","autoMergeRequest":{"mergeMethod":"SQUASH"}},{"number":10,"headRefName":"fi/sweep/20261129-20482","autoMergeRequest":{"mergeMethod":"SQUASH"}}]'
   run "$FI_BIN" autofix disarm-auto
   [ "$status" -eq 0 ]
   [[ "$output" == *"PR #7: auto-merge is on"* ]]

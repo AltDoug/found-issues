@@ -1079,7 +1079,7 @@ fi_af_disarm_auto() {
   fi_af_context || return 1
   slug="$FI_AF_SLUG"
   rows="$(gh pr list --repo "$slug" --state open --limit 100 --json number,headRefName,autoMergeRequest \
-    --jq '.[] | select((.headRefName | startswith("fi/autofix/")) and .autoMergeRequest != null) | .number')" \
+    --jq '.[] | select(((.headRefName | startswith("fi/autofix/")) or (.headRefName | startswith("fi/sweep/"))) and .autoMergeRequest != null) | .number')" \
     || { fi_err "autofix: listing open PRs failed"; return 1; }
   while read -r n; do
     [[ "$n" =~ ^[0-9]+$ ]] || continue
