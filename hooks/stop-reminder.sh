@@ -5,7 +5,9 @@
 # 3.10.0: silent by default — the ask reaches the model with the next prompt
 # (hooks/prompt-nudge.sh) and nothing is shown. FOUND_ISSUES_STOP_REMINDER=block
 # brings back the visible once-per-session block in sessions that edited code,
-# which asks for a <!-- found-issues-checked: ... --> marker.
+# which asks for a <!-- found-issues-checked: ... --> marker. Codex follows the
+# same default (unreleased): it is never blocked unless block mode (or EVERY_TURN=on)
+# is set. Codex registers no UserPromptSubmit hook, so there it is simply silent.
 #
 # Hook event: Stop
 # Exit codes:
@@ -47,6 +49,10 @@ fi
 
 # === Codex (FOUND_ISSUES_HARNESS=codex, set by install-codex-hooks) ===
 #
+# Silent by default, like Claude (see fi_codex_stop): the block below runs only
+# in block mode. Codex has no UserPromptSubmit entry, so there is no quiet
+# reminder to replace it.
+#
 # Codex 0.159's Stop payload (stop.command.input schema in the binary) hands
 # us the final reply as `last_assistant_message`, so the marker check needs no
 # transcript parsing — the reason Codex was left out until 2026-10-03, when an
@@ -58,6 +64,13 @@ fi
 # we cannot read counts as a tool-using turn: the nudge is the only thing on
 # Codex that asks the model to log at all.
 fi_codex_stop() {
+  # Opt-in only, the same rule as the Claude path (3.10.0): without
+  # FOUND_ISSUES_STOP_REMINDER=block (or EVERY_TURN=on) Codex is never blocked.
+  # A block there costs a second model message that is usually only the marker
+  # line, which then replaces the real answer in `codex exec -o` and in what a
+  # delegating parent receives (measured 2026-12-12, Codex 0.177.3).
+  [[ "${FOUND_ISSUES_STOP_REMINDER:-on}" == "block" \
+     || "${FOUND_ISSUES_STOP_REMINDER_EVERY_TURN:-off}" == "on" ]] || exit 0
   command -v jq >/dev/null 2>&1 || exit 0
   local input="$__fi_stop_input" fields active msg tpath sid
   # \x1f, not a tab: tab is IFS whitespace, so an empty session_id would
