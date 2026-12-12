@@ -124,8 +124,11 @@ implicitly by description match).
 The ledger is the same committed `docs/found-issues.md` in either harness —
 a repo worked on from both Claude Code and Codex shares one ledger with no
 migration or sync step. Known limitation on Codex: no statusline counter
-(Codex has no statusline surface). Since 2.10.0 the Stop-hook marker nudge
-runs on Codex too (once per session, read from `last_assistant_message`).
+(Codex has no statusline surface). The Stop-hook marker nudge is off on Codex
+by default, as in Claude Code; `FOUND_ISSUES_STOP_REMINDER=block` turns it on
+(once per session, on a turn that used a tool, read from
+`last_assistant_message`). Codex gets no prompt-time reminder: the rules shown
+at session start are what asks it to log.
 
 **After installing, trust the hooks:** Codex silently skips new
 `hooks.json` entries until someone reviews them — open an interactive
