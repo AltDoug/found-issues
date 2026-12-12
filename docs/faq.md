@@ -117,10 +117,15 @@ One known gap on Codex specifically:
 The end-of-turn check does run on Codex (since 2.10.0): Codex's Stop
 payload carries the final reply as `last_assistant_message`, so the hook
 reads the `<!-- found-issues-checked: ... -->` marker from it directly. On
-a turn that made a tool call and has no marker, it blocks once per
-session and asks the model to log what it noticed.
-`FOUND_ISSUES_STOP_REMINDER=off` turns it off. (Claude Code's check has
-been silent by default since 3.10.0; Codex still uses the one block.)
+a turn that made a tool call and has no marker, it can block once per
+session and ask the model to log what it noticed, but only when you opt
+in with `FOUND_ISSUES_STOP_REMINDER=block`. By default it is silent on
+Codex, as on Claude Code since 3.10.0: a block there costs a second model
+message that is often only the marker line, which then replaces the real
+answer in `codex exec -o` and in what a delegating agent receives.
+`FOUND_ISSUES_STOP_REMINDER=off` turns the check off. Codex has no
+`UserPromptSubmit` entry, so unlike Claude Code it gets no quiet
+reminder with the next prompt in place of the block.
 
 ## Will it work with Cursor / Aider / plain API?
 

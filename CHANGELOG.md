@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **The Codex Stop hook no longer blocks by default.** It blocked once per session on a tool-using turn and asked for the `<!-- found-issues-checked: ... -->` marker; the model's second message was usually only that line, so `codex exec -o <file>` and a delegating parent received the marker instead of the answer (measured 2026-12-12, Codex 0.177.3, 20 sessions). Codex now follows the Claude Code rule (3.10.0): no block unless `FOUND_ISSUES_STOP_REMINDER=block` or `FOUND_ISSUES_STOP_REMINDER_EVERY_TURN=on`; `off` still turns the check off. Codex has no `UserPromptSubmit` hook registered, so it gets no quiet reminder in its place.
+
 ## [3.13.1] - 2026-11-29
 
 An auto-fix PR no longer merges before its CI checks have started or finished.

@@ -49,7 +49,21 @@ codex_stop() {
   run env FOUND_ISSUES_HARNESS=codex bash -c "'$STOP' < '$TMP/stop.json'"
 }
 
-@test "codex stop: a tool-using turn without the marker is blocked once, via JSON" {
+@test "codex stop: default settings never block, even on a tool-using turn, and leave no state" {
+  codex_stop "$(stop_payload "The real answer." "$(rollout yes)")"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$HOME/.claude/found-issues/reminded" ]
+}
+
+@test "codex stop: an unreadable rollout does not block by default either" {
+  codex_stop "$(stop_payload "Done." "")"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "codex stop: block mode blocks a tool-using turn without the marker once, via JSON" {
+  export FOUND_ISSUES_STOP_REMINDER=block
   codex_stop "$(stop_payload "Done, I changed the parser." "$(rollout yes)")"
   [ "$status" -eq 0 ]
   printf '%s' "$output" | jq -e '.decision == "block"'
@@ -60,27 +74,39 @@ codex_stop() {
   [ -z "$output" ]
 }
 
-@test "codex stop: the marker in last_assistant_message passes" {
+@test "codex stop: block mode passes when the marker is in last_assistant_message" {
+  export FOUND_ISSUES_STOP_REMINDER=block
   codex_stop "$(stop_payload "Done. <!-- found-issues-checked: none-noticed -->" "$(rollout yes)")"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
 
-@test "codex stop: a turn with no tool call passes" {
+@test "codex stop: block mode passes a turn with no tool call" {
+  export FOUND_ISSUES_STOP_REMINDER=block
   codex_stop "$(stop_payload "The answer is 4." "$(rollout no)")"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
 
-@test "codex stop: stop_hook_active passes" {
+@test "codex stop: block mode passes when stop_hook_active" {
+  export FOUND_ISSUES_STOP_REMINDER=block
   codex_stop "$(stop_payload "Done." "$(rollout yes)" true)"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
 
-@test "codex stop: an unreadable rollout counts as a tool-using turn" {
+@test "codex stop: block mode counts an unreadable rollout as a tool-using turn" {
+  export FOUND_ISSUES_STOP_REMINDER=block
   codex_stop "$(stop_payload "Done." "")"
   [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.decision == "block"'
+}
+
+@test "codex stop: EVERY_TURN=on blocks again on every turn, as on the Claude path" {
+  export FOUND_ISSUES_STOP_REMINDER_EVERY_TURN=on
+  codex_stop "$(stop_payload "Done." "$(rollout yes)")"
+  printf '%s' "$output" | jq -e '.decision == "block"'
+  codex_stop "$(stop_payload "Done again." "$(rollout yes)")"
   printf '%s' "$output" | jq -e '.decision == "block"'
 }
 
@@ -240,6 +266,7 @@ seed_pre_first_touch() {
 }
 
 @test "codex stop: an empty session_id does not swallow the transcript path" {
+  export FOUND_ISSUES_STOP_REMINDER=block
   codex_stop "$(stop_payload "The answer is 4." "$(rollout no)" false "")"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
