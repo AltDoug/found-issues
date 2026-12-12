@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.13.2] - 2026-12-12
+
+The Codex Stop hook no longer blocks unless block mode is on.
+
 ### Fixed
 - **The Codex Stop hook no longer blocks by default.** It blocked once per session on a tool-using turn and asked for the `<!-- found-issues-checked: ... -->` marker; the model's second message was usually only that line, so `codex exec -o <file>` and a delegating parent received the marker instead of the answer (measured 2026-12-12, Codex 0.177.3, about 20 sessions). Codex now follows the Claude Code rule (3.10.0): no block unless `FOUND_ISSUES_STOP_REMINDER=block` or `FOUND_ISSUES_STOP_REMINDER_EVERY_TURN=on`; `off` still turns the check off. Codex has no `UserPromptSubmit` hook registered, so it gets no quiet reminder in its place.
 
@@ -2070,6 +2074,10 @@ No user action required. All annotation lifecycle work runs passively in `/found
 - Implementation plan: [`docs/superpowers/plans/2026-05-11-sync-self-healing.md`](docs/superpowers/plans/2026-05-11-sync-self-healing.md)
 
 ## [Unreleased]
+
+## [3.13.2] - 2026-12-12
+
+The Codex Stop hook no longer blocks unless block mode is on.
 
 ### Planned
 
