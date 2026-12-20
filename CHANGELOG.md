@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.14.0] - 2026-12-20
+
+A second command for the fixer, for a repo whose test command cannot run in the fixer's sandbox.
+
 ### Added
 - **`autofix.fixerTestCommand`: a second command for the fixer, when the test command cannot run in its sandbox.** The headless Claude fixer runs the repo's test command inside a sandbox that holds no SSH key. A test command that sends the suite to another machine over SSH found no key there and fell back to running the whole suite on the spot, on every fixer run (measured 2026-12-20 in agent-config: "Permission denied (publickey...)" from inside the sandbox, six parallel test jobs on the laptop). With the setting, the fixer may run only that command (for example `bats`, with a test file appended) and is told never to run the test command itself; bash still proves every fix with the test command afterwards, outside the sandbox, as it always did. Unset, nothing changes. `autofix ready` shows the setting.
 
