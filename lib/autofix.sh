@@ -40,7 +40,7 @@ Usage: found-issues autofix <command>
                               (--guard, for a PR an older version armed with --auto: turns that off first; one watcher per PR)
   disarm-auto [--apply]       List this repo's open auto-fix PRs that still have auto-merge on (--apply turns it off)
 Settings: git config found-issues.autofix true|false (local overrides --global),
-found-issues.autofix.{engine,testCommand,worktreeFiles,dailyFixes,runBudget,runTimeoutMin,
+found-issues.autofix.{engine,testCommand,fixerTestCommand,worktreeFiles,dailyFixes,runBudget,runTimeoutMin,
 dailySweeps,sweepThreshold,sweepBatch,sweepBudget,codexModel,codexVerifierModel,
 codexRunTokens,codexSweepTokens,testSlot,niceness}.
 One test run at a time per machine (testSlot) and lower CPU priority (niceness).
@@ -50,8 +50,12 @@ EOF
 # One fixer child plus its bookkeeping. Sets FI_AF_RESULT/_TEXT.
 _fi_af_fix_attempt() {
   local engine="$1" n="$2" feedback="$3" base="$FI_AF_RUNS/$AFI_id.fix$n" rc=0
-  fi_af_allowlist "$FI_AF_TESTCMD" "$AFI_id"
-  fi_af_fixer_cmd "$engine" "$(fi_af_fixer_prompt "$FI_AF_TESTCMD" "$feedback" "$engine")" "$base.last"
+  # 3.14.0: a repo may name a second command for the fixer; the test command
+  # then stays with bash (fi_af_tests_pass, outside the fixer's sandbox).
+  local ft=""
+  ft="$(fi_af_fixer_test_command "$AFI_wt" 2>/dev/null)" || ft=""
+  fi_af_allowlist "${ft:-$FI_AF_TESTCMD}" "$AFI_id"
+  fi_af_fixer_cmd "$engine" "$(fi_af_fixer_prompt "$FI_AF_TESTCMD" "$feedback" "$engine" "$ft")" "$base.last"
   [[ -z "$FI_AF_SBWARN" ]] || fi_af_log "$AFI_id" "warning: $FI_AF_SBWARN"
   fi_af_child "$base.out" "$base.err" "$AFI_wt" "${FI_AF_CMD[@]}" || rc=$?
   # The watchdog is told by FI_AF_CHILD_TIMEDOUT, never by a bare exit 124

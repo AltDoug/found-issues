@@ -361,3 +361,27 @@ teardown() { fi_teardown_tmp; }
   grep -q '^result=failed: tests fail after 2 attempts' "$ST/done/$ID"
   [ "$(wc -l < "$TMP/runs" | tr -d ' ')" = 2 ]
 }
+
+# 3.14.0 (agent-config 2026-12-20): the test command sent the suite to another
+# Mac over ssh, the fixer's sandbox holds no ssh key, so every fixer run of it
+# fell back to the full suite on the laptop.
+@test "autofix run: a fixer test command is the one the fixer may run; bash still proves the fix with the test command" {
+  git config found-issues.autofix.fixerTestCommand 'bats'
+  git config found-issues.autofix.testCommand "echo x >> '$TMP/gate-runs'; sh test.sh"
+  run "$FI_BIN" autofix run "$ID" --engine claude
+  [ "$status" -eq 0 ]
+  grep -q '^result=shipped: PR #7' "$ST/done/$ID"
+  fixer="$(grep '^claude' "$FI_STANDIN_TRACE" | head -1)"
+  [[ "$fixer" == *"Bash(bats)"* ]]
+  [[ "$fixer" == *"Bash(bats *)"* ]]
+  [[ "$fixer" != *"Bash(echo x"* ]]
+  [[ "$fixer" != *"sh test.sh)"* ]]
+  [ -s "$TMP/gate-runs" ]
+}
+
+@test "autofix run: with no fixer test command the fixer may run the test command, as before" {
+  run "$FI_BIN" autofix run "$ID" --engine claude
+  [ "$status" -eq 0 ]
+  fixer="$(grep '^claude' "$FI_STANDIN_TRACE" | head -1)"
+  [[ "$fixer" == *"Bash(sh test.sh)"* ]]
+}

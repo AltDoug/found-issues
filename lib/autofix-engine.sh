@@ -18,7 +18,7 @@
 #   fi_af_child <out> <err> <cwd> cmd...
 #   fi_af_kill_child <pid>
 #   fi_af_allowlist <test-command>
-#   fi_af_fixer_prompt <test-command> <feedback> [<engine>]
+#   fi_af_fixer_prompt <test-command> <feedback> [<engine> [<fixer-test-command>]]
 #   fi_af_verifier_prompt <diff>
 #   fi_af_sandbox_available
 #   fi_af_fixer_cmd <engine> <prompt> <last-file>
@@ -164,7 +164,17 @@ fi_af_allowlist() {
 }
 
 fi_af_fixer_prompt() {
-  local testcmd="$1" feedback="$2" engine="${3:-claude}" tools
+  local testcmd="$1" feedback="$2" engine="${3:-claude}" fixcmd="${4:-}" tools runcmd step4
+  # 3.14.0: with a fixer test command the fixer runs that one and never the
+  # test command, which bash runs after it (fi_af_tests_pass).
+  runcmd="${fixcmd:-$testcmd}"
+  if [[ -n "$fixcmd" ]]; then
+    step4="4. Run the tests that cover your change until they pass, with: ${fixcmd} <test file>
+   Never run the repo's test command yourself: it is run for you after you
+   finish, and you are sent its output if it fails."
+  else
+    step4="4. Run the test command until it passes."
+  fi
   # Measured live 2026-10-03: sonnet wrapped the test command as
   # `sh test.sh; echo "exit=$?"`, the allowlist refused the compound, and the
   # fixer gave up; codex, told to run nothing but the tests, could not even
@@ -179,7 +189,7 @@ found-issues autofix search ${AFI_id:-<id>} '<regex>' [<path>...] (git grep in t
 worktree) or found-issues autofix search ${AFI_id:-<id>} --files [<path>...] (list
 files), each as its own Bash call. The only other shell command you may run
 is the test command, as its own Bash call,
-exactly as: ${testcmd} (a test file may be appended). Run it alone,
+exactly as: ${runcmd} (a test file may be appended). Run it alone,
 with no cd, ;, &&, |, redirection or echo \$? around it (the Bash tool
 already reports the exit code), and no git or gh: anything else is refused.
 The orchestrator commits, pushes and opens the PR."
@@ -198,7 +208,7 @@ Do exactly this:
    command is: ${testcmd}
 3. Make the smallest change that fixes the symptom. Change nothing unrelated.
    Do not edit docs/found-issues.md or any found-issues ledger.
-4. Run the test command until it passes.
+${step4}
 ${tools}
 
 End your reply with exactly one line, one of:

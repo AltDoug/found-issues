@@ -531,3 +531,33 @@ teardown() { fi_teardown_tmp; }
   [ -z "$(fi_af_tokens_left)" ]
   fi_af_run_budget_left codex
 }
+
+# 3.14.0: a repo whose test command cannot run in the fixer's sandbox (it
+# sends the suite to another machine over ssh) names a second command for the
+# fixer; the test command stays what bash proves the fix with.
+@test "autofix engine: with a fixer test command the prompt allows only that one and leaves the test command to bash" {
+  AFI_branch=b AFI_entry=e
+  p="$(fi_af_fixer_prompt 'sh full.sh' '' claude 'bats')"
+  [[ "$p" == *"exactly as: bats (a test file may be appended)"* ]]
+  [[ "$p" == *"command is: sh full.sh"* ]]
+  [[ "$p" == *"Never run the repo's test command yourself"* ]]
+  [[ "$p" != *"exactly as: sh full.sh"* ]]
+  [[ "$p" != *"4. Run the test command until it passes."* ]]
+}
+
+@test "autofix engine: without a fixer test command the prompt still has the fixer run the test command" {
+  AFI_branch=b AFI_entry=e
+  p="$(fi_af_fixer_prompt 'sh test.sh' '' claude)"
+  [[ "$p" == *"exactly as: sh test.sh"* ]]
+  [[ "$p" == *"4. Run the test command until it passes."* ]]
+  [[ "$p" != *"yourself"* ]]
+  p="$(fi_af_fixer_prompt 'sh test.sh' '' claude '')"
+  [[ "$p" == *"exactly as: sh test.sh"* ]]
+}
+
+@test "autofix engine: the codex prompt with a fixer test command names it and keeps the test command for bash" {
+  AFI_branch=b AFI_entry=e
+  p="$(fi_af_fixer_prompt 'sh full.sh' '' codex 'bats')"
+  [[ "$p" == *"with: bats <test file>"* ]]
+  [[ "$p" == *"Never run the repo's test command yourself"* ]]
+}
