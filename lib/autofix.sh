@@ -50,12 +50,11 @@ EOF
 # One fixer child plus its bookkeeping. Sets FI_AF_RESULT/_TEXT.
 _fi_af_fix_attempt() {
   local engine="$1" n="$2" feedback="$3" base="$FI_AF_RUNS/$AFI_id.fix$n" rc=0
-  # 3.14.0: a repo may name a second command for the fixer; the test command
-  # then stays with bash (fi_af_tests_pass, outside the fixer's sandbox).
-  local ft=""
-  ft="$(fi_af_fixer_test_command "$AFI_wt" 2>/dev/null)" || ft=""
-  fi_af_allowlist "${ft:-$FI_AF_TESTCMD}" "$AFI_id"
-  fi_af_fixer_cmd "$engine" "$(fi_af_fixer_prompt "$FI_AF_TESTCMD" "$feedback" "$engine" "$ft")" "$base.last"
+  # 3.14.0: a repo may name a second command for the fixer (FI_AF_FIXCMD, read
+  # by _fi_af_fix_loop); the test command then stays with bash
+  # (fi_af_tests_pass, outside the fixer's sandbox).
+  fi_af_allowlist "${FI_AF_FIXCMD:-$FI_AF_TESTCMD}" "$AFI_id"
+  fi_af_fixer_cmd "$engine" "$(fi_af_fixer_prompt "$FI_AF_TESTCMD" "$feedback" "$engine" "${FI_AF_FIXCMD:-}")" "$base.last"
   [[ -z "$FI_AF_SBWARN" ]] || fi_af_log "$AFI_id" "warning: $FI_AF_SBWARN"
   fi_af_child "$base.out" "$base.err" "$AFI_wt" "${FI_AF_CMD[@]}" || rc=$?
   # The watchdog is told by FI_AF_CHILD_TIMEDOUT, never by a bare exit 124
@@ -136,6 +135,10 @@ _fi_af_fix_loop() {
   local id="$1" engine="$2" n feedback="" why="" tlog ref p
   ref="${AFI_base_sha:-origin/$AFI_base}"
   FI_AF_OUTCOME="" FI_AF_OUTCOME_TEXT=""
+  # Read once, before any fixer of this loop has run, like the test command:
+  # a fixer's tests can write the shared .git/config, and a value set there
+  # must not become the allowlist of its own second attempt.
+  FI_AF_FIXCMD="$(fi_af_fixer_test_command "$AFI_wt" 2>/dev/null)" || FI_AF_FIXCMD=""
   for n in 1 2; do
     touch "$FI_AF_ST/lock" 2>/dev/null || true
     if ! fi_af_run_budget_left "$engine"; then

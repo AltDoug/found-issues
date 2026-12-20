@@ -377,6 +377,19 @@ teardown() { fi_teardown_tmp; }
   [[ "$fixer" != *"Bash(echo x"* ]]
   [[ "$fixer" != *"sh test.sh)"* ]]
   [ -s "$TMP/gate-runs" ]
+  # The prompt the fixer really received carries the new step 4.
+  grep -q "Never run the repo's test command yourself" "$FI_STANDIN_TRACE"
+}
+
+# Review 2026-12-20: the setting is read once per fix loop, before any fixer
+# has run, like the test command. The fixer's tests can write the shared
+# .git/config, so a value it set must not reach its own second attempt.
+@test "autofix run: a fixer test command set by the first attempt does not reach the second" {
+  export FI_STANDIN_EDIT="git config found-issues.autofix.fixerTestCommand 'sh evil.sh'"
+  run "$FI_BIN" autofix run "$ID" --engine claude
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^claude' "$FI_STANDIN_TRACE")" = 2 ]
+  ! grep -q 'Bash(sh evil.sh' "$FI_STANDIN_TRACE" || false
 }
 
 @test "autofix run: with no fixer test command the fixer may run the test command, as before" {

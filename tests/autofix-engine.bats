@@ -543,6 +543,11 @@ teardown() { fi_teardown_tmp; }
   [[ "$p" == *"Never run the repo's test command yourself"* ]]
   [[ "$p" != *"exactly as: sh full.sh"* ]]
   [[ "$p" != *"4. Run the test command until it passes."* ]]
+  # Review 2026-12-20: the tools paragraph called bats "the test command" two
+  # lines after step 4 forbade running the test command.
+  [[ "$p" != *"is the test command, as its own Bash call,"* ]]
+  [[ "$p" == *"is the fixer's test command, as its own Bash call,"* ]]
+  [[ "$p" == *"with: bats (a test file may be appended)"* ]]
 }
 
 @test "autofix engine: without a fixer test command the prompt still has the fixer run the test command" {
@@ -550,6 +555,7 @@ teardown() { fi_teardown_tmp; }
   p="$(fi_af_fixer_prompt 'sh test.sh' '' claude)"
   [[ "$p" == *"exactly as: sh test.sh"* ]]
   [[ "$p" == *"4. Run the test command until it passes."* ]]
+  [[ "$p" == *"is the test command, as its own Bash call,"* ]]
   [[ "$p" != *"yourself"* ]]
   p="$(fi_af_fixer_prompt 'sh test.sh' '' claude '')"
   [[ "$p" == *"exactly as: sh test.sh"* ]]
@@ -558,6 +564,6 @@ teardown() { fi_teardown_tmp; }
 @test "autofix engine: the codex prompt with a fixer test command names it and keeps the test command for bash" {
   AFI_branch=b AFI_entry=e
   p="$(fi_af_fixer_prompt 'sh full.sh' '' codex 'bats')"
-  [[ "$p" == *"with: bats <test file>"* ]]
+  [[ "$p" == *"with: bats (a test file may be appended)"* ]]
   [[ "$p" == *"Never run the repo's test command yourself"* ]]
 }

@@ -53,7 +53,7 @@
 # probe 2026-10-10: touch, git commit and curl all ran with no denial).
 FI_AF_SANDBOX_SETTINGS='{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":false,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"network":{"allowedDomains":["*"]},"filesystem":{"allowWrite":["~/.cache","~/Library/Caches","~/.npm","~/.cargo/registry","~/.cargo/git","~/go/pkg/mod","~/.gradle/caches","~/.m2/repository"],"denyWrite":["~/.cache/found-issues"]}}}'
 FI_AF_SBWARN=""
-FI_AF_TOOLS=() FI_AF_CMD=() FI_AF_BARGS=() FI_AF_TEXT="" FI_AF_COST="0" FI_AF_TOKENS=0
+FI_AF_TOOLS=() FI_AF_CMD=() FI_AF_BARGS=() FI_AF_TEXT="" FI_AF_COST="0" FI_AF_TOKENS=0 FI_AF_FIXCMD=""
 FI_AF_RESULT="" FI_AF_RESULT_TEXT="" FI_AF_APPROVE="false" FI_AF_REASON=""
 FI_AF_CHILD_PGID="" FI_AF_ENGINE_ERR="" FI_AF_CHILD_TOKENS=0 FI_AF_VERDICT_OK=0 FI_AF_CHILD_TIMEDOUT=""
 
@@ -164,12 +164,13 @@ fi_af_allowlist() {
 }
 
 fi_af_fixer_prompt() {
-  local testcmd="$1" feedback="$2" engine="${3:-claude}" fixcmd="${4:-}" tools runcmd step4
+  local testcmd="$1" feedback="$2" engine="${3:-claude}" fixcmd="${4:-}" tools runcmd step4 what="the test command"
   # 3.14.0: with a fixer test command the fixer runs that one and never the
   # test command, which bash runs after it (fi_af_tests_pass).
   runcmd="${fixcmd:-$testcmd}"
   if [[ -n "$fixcmd" ]]; then
-    step4="4. Run the tests that cover your change until they pass, with: ${fixcmd} <test file>
+    what="the fixer's test command"
+    step4="4. Run the tests that cover your change until they pass, with: ${fixcmd} (a test file may be appended)
    Never run the repo's test command yourself: it is run for you after you
    finish, and you are sent its output if it fails."
   else
@@ -188,7 +189,7 @@ and opens the PR."
 found-issues autofix search ${AFI_id:-<id>} '<regex>' [<path>...] (git grep in this
 worktree) or found-issues autofix search ${AFI_id:-<id>} --files [<path>...] (list
 files), each as its own Bash call. The only other shell command you may run
-is the test command, as its own Bash call,
+is ${what}, as its own Bash call,
 exactly as: ${runcmd} (a test file may be appended). Run it alone,
 with no cd, ;, &&, |, redirection or echo \$? around it (the Bash tool
 already reports the exit code), and no git or gh: anything else is refused.
