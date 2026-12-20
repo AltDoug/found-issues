@@ -16,6 +16,7 @@
 #   fi_af_dirs <owner/repo>
 #   fi_af_context
 #   fi_af_test_command <dir>
+#   fi_af_fixer_test_command <dir>
 #   fi_af_engine [<explicit>] / fi_af_engine_setting / fi_af_item_engine
 #   fi_af_no_prompts
 #   fi_cfg_show_line <key>
@@ -217,6 +218,19 @@ fi_af_test_command() {
   printf '%s' "$out"
 }
 
+# 3.14.0: the command the headless fixer itself may run, when it is not the
+# test command (found-issues.autofix.fixerTestCommand; rc 1 when unset). For
+# a repo whose test command cannot work in the fixer's sandbox: one that
+# sends the suite to another machine over ssh found no key there and ran the
+# whole suite on the spot (agent-config, 2026-12-20). Bash still proves every
+# fix with the test command, outside the sandbox.
+fi_af_fixer_test_command() {
+  local cmd
+  cmd="$(git -C "$1" config --get found-issues.autofix.fixerTestCommand 2>/dev/null || true)"
+  [[ -n "$cmd" ]] || return 1
+  printf '%s' "$cmd"
+}
+
 # Spec §9: engine=auto follows the calling harness. Phase 3's hook passes
 # the harness explicitly; this fallback serves launcher B and a hand-run
 # `autofix run` (queueing records the setting: fi_af_engine_setting).
@@ -275,6 +289,7 @@ autofix.engine|engine|auto
 autofix.codexModel|model|gpt-6.1-sol
 autofix.codexVerifierModel|model|gpt-6-astra
 autofix.testCommand|text|
+autofix.fixerTestCommand|text|
 autofix.worktreeFiles|text|
 autofix.dailyFixes|int|5
 autofix.dailySweeps|int|1

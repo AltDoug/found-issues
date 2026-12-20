@@ -277,3 +277,13 @@ EOF
   fi_af_superseded && false
   true
 }
+
+# 3.14.0
+@test "readiness: the report names a fixer test command only when one is set" {
+  run "$FI_BIN" autofix ready
+  [[ "$output" == *"test command: sh test.sh"* ]]
+  [[ "$output" != *"fixer test command:"* ]]
+  git config found-issues.autofix.fixerTestCommand 'bats'
+  run "$FI_BIN" autofix ready
+  [[ "$output" == *"fixer test command: bats"* ]]
+}

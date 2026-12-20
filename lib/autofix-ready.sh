@@ -161,6 +161,9 @@ fi_af_ready_report() {
   else
     cmd=""; printf 'test command: none\n'
   fi
+  if how="$(fi_af_fixer_test_command "$root" 2>/dev/null)"; then
+    printf 'fixer test command: %s\n' "$how"
+  fi
   if [[ -n "$cmd" ]] && fi_af_ready_read "$root" "$cmd"; then
     case "$FI_AF_RD_STATUS" in
       green) printf 'last base run: green in %s (%s)\n' "$(_fi_af_ready_dur "$FI_AF_RD_SECS")" "$(fi_af_fmt_epoch "$FI_AF_RD_TS")" ;;

@@ -268,3 +268,20 @@ src() {
   echo "$output" | grep -Eq '^found-issues\.autofix\.codexRunTokens +\(default\)$'
   echo "$output" | grep -Eq '^found-issues\.autofix\.codexSweepTokens +\(default\)$'
 }
+
+# 3.14.0: what the sandboxed fixer itself may run, apart from the command
+# bash proves the fix with.
+@test "autofix config: fixer test command - unset is rc 1, a setting is returned" {
+  src
+  run fi_af_fixer_test_command "$TMP"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  git config found-issues.autofix.fixerTestCommand 'bats'
+  [ "$(fi_af_fixer_test_command "$TMP")" = "bats" ]
+}
+
+@test "autofix config: fixerTestCommand is a known setting" {
+  run "$FI_BIN" config autofix.fixerTestCommand 'bats'
+  [ "$status" -eq 0 ]
+  [ "$(git config --get found-issues.autofix.fixerTestCommand)" = "bats" ]
+}
