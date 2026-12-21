@@ -57,8 +57,9 @@ class Routing(Checkout):
                 p.write_text("x\n")
             count = (i % 3) + 1
             fixtures.append((wanted, other, count))
+            alias = "./" * ((i // 3) % 3)
             for j in range(count):
-                rows.append(f"- [open] 2026-12-21 {wanted}:1 — secret issue {i}/{j}\n")
+                rows.append(f"- [open] 2026-12-21 {alias}{wanted}:1 — secret issue {i}/{j}\n")
             rows.append(f"- [fixed] 2026-12-21 {other}:1 — was fixed\n")
             rows.append(f"- [deferred] 2026-12-21 {other}:1 — deferred\n")
         before = "".join(rows).encode()

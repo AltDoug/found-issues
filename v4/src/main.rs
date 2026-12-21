@@ -1,4 +1,4 @@
-//! Local preview. Only explicit log requests write to the checkout.
+//! Local preview. Only explicit recording and tracking choices write project state.
 mod capture;
 mod context;
 mod doctor;
@@ -81,6 +81,7 @@ impl<'a> View<'a> {
                 _ => return Err(invalid()),
             }
         }
+        v.file = v.file.map(reader::parse::project_path);
         if (v.json && (v.summary || v.file.is_some() || v.page.is_some()))
             || (!v.json && v.status.is_some())
             || v.file.is_some_and(|p| !project::relative(p))

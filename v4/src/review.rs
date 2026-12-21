@@ -1,5 +1,5 @@
 //! A local preflight for one user-selected issue. No commands from the ledger.
-use crate::{project, storage, upgrade};
+use crate::{capture::identity, project, storage, upgrade};
 use reader::ledger;
 use reader::parse::{contains_annotation, Entry, Status};
 use serde_json::{json, Value};
@@ -117,7 +117,7 @@ fn inspect(store: &storage::Ledger, row: &Entry) -> Selection {
         || format!("{path}:{line}"),
         |to| format!("{path}:{line}-{to}"),
     );
-    if row.path != row.summary_path
+    if row.path.map(reader::parse::project_path) != row.summary_path
         || line == 0
         || end < line
         || !row
@@ -223,10 +223,6 @@ pub fn select(number: Option<usize>) -> Selection {
     } else {
         Err("No ready source change in this batch. Select a specific issue with review N.")
     }
-}
-
-fn identity<'a>(r: &Entry<'a>) -> (Option<&'a str>, Option<u64>, Option<u64>, Option<&'a str>) {
-    (r.summary_path, r.line, r.line_end.or(r.line), r.symptom)
 }
 
 pub fn check(number: Option<usize>) -> Value {

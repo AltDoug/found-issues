@@ -126,8 +126,10 @@ once done.
   ledger wins up to the worktree boundary. Source paths are relative to that
   ledger's project. New ledgers go in `docs/found-issues.md`.
 - **Recording** checks Git policy, path and line, then locks and appends.
-  Exact duplicate open or deferred observations stay put. A different symptom
-  at the same location stays distinct. Conflicts and unknown statuses block
+  Duplicate open or deferred observations stay put. Matching uses the
+  project path without leading `./`, the first cited line and the full
+  symptom. Full JSON keeps the original path. A different symptom at
+  the same location stays distinct. Conflicts and unknown statuses block
   writes. Keep 3.x and manual writers out of the test checkout. The lock
   coordinates cooperating 4.x processes only.
 - **Lookup** shows five open issues with actionable items first. Use

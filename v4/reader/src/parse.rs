@@ -109,6 +109,17 @@ fn location(text: &str) -> (Option<&str>, Option<u64>, Option<u64>) {
     }
 }
 
+// Project lookups accept the leading ./ produced by legacy tools. Do not
+// resolve parents or follow links. Keep the literal path for full JSON.
+pub fn project_path(path: &str) -> &str {
+    let relative = path.trim_start_matches("./");
+    if relative.is_empty() || relative.starts_with('/') {
+        path
+    } else {
+        relative
+    }
+}
+
 // In a file request, a suffix with spaces can be part of the filename.
 // Only a complete numeric location or a legacy ~range disambiguates it.
 fn summary_path<'a>(place: &'a str, path: Option<&'a str>) -> Option<&'a str> {
@@ -291,7 +302,7 @@ pub fn parse(line_no: usize, raw: &str) -> Option<Entry<'_>> {
         critical,
         date,
         path,
-        summary_path: summary_path(place, path),
+        summary_path: summary_path(place, path).map(project_path),
         line,
         line_end,
         symptom: None,

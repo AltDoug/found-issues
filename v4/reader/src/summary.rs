@@ -47,11 +47,12 @@ fn waiting(row: &Entry) -> bool {
 
 fn item(row: &Entry, blocked: Option<&'static str>) -> Item {
     // Cap bytes at character boundaries and allow for JSON escaping.
+    let numbered = row.summary_path == row.path.map(crate::parse::project_path);
     Item {
         line_no: row.line_no,
         path: row.summary_path.map(|s| clip(s, 96)),
-        line: row.line.filter(|_| row.summary_path == row.path),
-        line_end: row.line_end.filter(|_| row.summary_path == row.path),
+        line: row.line.filter(|_| numbered),
+        line_end: row.line_end.filter(|_| numbered),
         critical: row.critical,
         held: row.hold.is_some(),
         needs_input: waiting(row),
@@ -67,6 +68,7 @@ pub fn page(
     reason: fn(&Entry) -> Option<&'static str>,
 ) -> Summary {
     let mut result = Summary::default();
+    let path = path.map(crate::parse::project_path);
     let offset = number.saturating_sub(1).saturating_mul(LIMIT);
     let rank = |row: &Entry, blocked: bool| {
         let paused = row.hold.is_some() || waiting(row) || blocked;

@@ -106,7 +106,7 @@ expected JSON without Git, jq, Python or Rust and declined to log without
 Git. We corrected a test harness path that first pointed Antigravity at
 the directory above the plugin and repeated its Ubuntu checks.
 
-The Mac Codex check also ran verification under workspace-write sandbox
+In a separate Mac check, Codex ran verification under workspace-write sandbox
 restrictions with network access disabled. A changed approved test was
 rejected before an attempt. The package tests used temporary, signed-out
 profiles. Live model tests exercised the staged skill separately. Neither
