@@ -92,6 +92,7 @@ tests/             bats-core test suite
 The bats test suite is the primary safety net:
 
 ```bash
+bats --count tests/            # show the exact number of Bats tests
 bats --jobs 8 tests/           # run all, 8 at a time (needs GNU parallel)
 bats tests/                    # run all, one at a time
 bats tests/canonicalize.bats   # run one file
