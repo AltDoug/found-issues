@@ -1,4 +1,5 @@
 use crate::parse::{parse, Entry, Status};
+use serde::Serialize;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -37,7 +38,7 @@ fn in_dir(dir: &Path) -> io::Result<Option<PathBuf>> {
     Ok(dotfile.is_file().then_some(dotfile))
 }
 
-pub fn find(start: &Path) -> io::Result<Option<PathBuf>> {
+fn find(start: &Path, confined: bool) -> io::Result<Option<PathBuf>> {
     let root = match start.canonicalize() {
         Ok(root) if root.is_dir() => root,
         Ok(_) => return Ok(None),
@@ -46,6 +47,16 @@ pub fn find(start: &Path) -> io::Result<Option<PathBuf>> {
     };
     for dir in root.ancestors().take_while(|p| p.parent().is_some()) {
         if let Some(path) = in_dir(dir)? {
+            if confined {
+                let target = path.canonicalize()?;
+                if !target.starts_with(dir) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "ledger points outside its project directory",
+                    ));
+                }
+                return Ok(Some(target));
+            }
             return Ok(Some(path));
         }
         // .git can be a directory, a linked worktree file or a submodule file.
@@ -56,12 +67,26 @@ pub fn find(start: &Path) -> io::Result<Option<PathBuf>> {
     Ok(None)
 }
 
-pub fn entries(data: &str, filter: Option<Status>) -> Vec<Entry<'_>> {
+#[derive(Default, Serialize)]
+pub struct Warnings {
+    unknown_statuses: usize,
+    conflicts: usize,
+}
+
+impl Warnings {
+    pub fn is_empty(&self) -> bool {
+        self.unknown_statuses == 0 && self.conflicts == 0
+    }
+}
+
+pub fn entries(data: &str, filter: Option<Status>) -> (Vec<Entry<'_>>, Warnings) {
     let mut result = Vec::new();
+    let mut warnings = Warnings::default();
     let mut conflict = false;
     for (index, line) in data.lines().enumerate() {
         if line.starts_with("<<<<<<< ") {
             conflict = true;
+            warnings.conflicts += 1;
         } else if line.starts_with(">>>>>>> ") {
             conflict = false;
         } else if !conflict {
@@ -69,14 +94,16 @@ pub fn entries(data: &str, filter: Option<Status>) -> Vec<Entry<'_>> {
                 if filter.is_none() || filter == Some(entry.status) {
                     result.push(entry);
                 }
+            } else if line.starts_with("- [") && line.contains(']') {
+                warnings.unknown_statuses += 1;
             }
         }
     }
-    result
+    (result, warnings)
 }
 
-pub fn read(start: &Path) -> io::Result<String> {
-    let Some(path) = find(start)? else {
+pub fn read(start: &Path, confined: bool) -> io::Result<String> {
+    let Some(path) = find(start, confined)? else {
         return Ok(String::new());
     };
     let data = fs::read_to_string(path)?;
@@ -104,7 +131,8 @@ mod tests {
     #[test]
     fn an_unclosed_conflict_never_returns_either_side() {
         let data = "- [open] 2026-12-21 a — x\r\n<<<<<<< HEAD\n- [fixed] 2026-12-21 b — y\n=======\n- [open] 2026-12-21 c — z";
-        let rows = entries(data, None);
+        let (rows, warnings) = entries(data, None);
+        assert_eq!(warnings.conflicts, 1);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].path, Some("a"));
         assert!(!rows[0].raw.ends_with('\r'));

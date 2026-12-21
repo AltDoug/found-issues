@@ -32,6 +32,10 @@ pub struct Entry<'a> {
     pub critical: bool,
     pub date: Option<&'a str>,
     pub path: Option<&'a str>,
+    // The full JSON contract reports the first token of an unnumbered
+    // location. File recall cannot safely match a prefix of a spaced path.
+    #[serde(skip)]
+    pub summary_path: Option<&'a str>,
     pub line: Option<u64>,
     pub line_end: Option<u64>,
     pub symptom: Option<&'a str>,
@@ -223,6 +227,11 @@ pub fn parse(line_no: usize, raw: &str) -> Option<Entry<'_>> {
         critical,
         date,
         path,
+        summary_path: if prefix.is_some() && line.is_none() {
+            nonempty(place)
+        } else {
+            path
+        },
         line,
         line_end,
         symptom: None,

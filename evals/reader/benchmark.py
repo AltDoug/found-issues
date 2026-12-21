@@ -24,16 +24,19 @@ def digest(path):
 
 def readers(specs):
     result = {}
-    paths = set()
+    identities = set()
     for spec in specs:
         name, _, value = spec.partition("=")
         path = Path(value).resolve()
-        if not name or name in result or path in paths:
+        if not name or name in result:
             raise ValueError(f"duplicate or unnamed reader: {spec}")
         if not path.is_file() or not os.access(path, os.X_OK):
             raise ValueError(f"not executable: {path}")
-        paths.add(path)
-        result[name] = (path, digest(path))
+        identity = digest(path)
+        if identity in identities:
+            raise ValueError(f"duplicate executable: {path}")
+        identities.add(identity)
+        result[name] = (path, identity)
     return result
 
 

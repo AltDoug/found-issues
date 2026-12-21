@@ -26,6 +26,11 @@ class Benchmark(unittest.TestCase):
             readers(["bad=/not/a/reader"])
         with self.assertRaises(ValueError):
             readers([f"a={self.exe}", f"b={self.exe}"])
+        duplicate = self.root / "copy"
+        duplicate.write_bytes(self.exe.read_bytes())
+        duplicate.chmod(0o700)
+        with self.assertRaises(ValueError):
+            readers([f"a={self.exe}", f"b={duplicate}"])
         selected = self.select()
         self.write("echo '[]' # changed")
         with self.assertRaises(ValueError):
