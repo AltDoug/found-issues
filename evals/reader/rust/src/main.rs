@@ -1,6 +1,4 @@
-mod ledger;
-mod parse;
-mod summary;
+use found_issues_reader::{ledger, parse, summary};
 
 use parse::Status;
 use std::env;

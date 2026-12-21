@@ -20,7 +20,7 @@ fn variants(dir: &Path, name: &str) -> io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn in_dir(dir: &Path) -> io::Result<Option<PathBuf>> {
+pub fn in_dir(dir: &Path) -> io::Result<Option<PathBuf>> {
     let exact = dir.join("docs/found-issues.md");
     if exact.is_file() {
         return Ok(Some(exact));
@@ -38,7 +38,7 @@ fn in_dir(dir: &Path) -> io::Result<Option<PathBuf>> {
     Ok(dotfile.is_file().then_some(dotfile))
 }
 
-fn find(start: &Path, confined: bool) -> io::Result<Option<PathBuf>> {
+pub fn find(start: &Path, confined: bool) -> io::Result<Option<PathBuf>> {
     let root = match start.canonicalize() {
         Ok(root) if root.is_dir() => root,
         Ok(_) => return Ok(None),
@@ -106,15 +106,18 @@ pub fn read(start: &Path, confined: bool) -> io::Result<String> {
     let Some(path) = find(start, confined)? else {
         return Ok(String::new());
     };
-    let data = fs::read_to_string(path)?;
+    Ok(normalize(fs::read_to_string(path)?))
+}
+
+pub fn normalize(data: String) -> String {
     let control = |c: char| c.is_ascii_control() && !matches!(c, '\n' | '\t');
     if !data.contains(control) {
-        return Ok(data);
+        return data;
     }
     // The last line may end in CR without the LF that followed other lines.
     let data = data.strip_suffix('\r').unwrap_or(&data);
     // Dropping a control could turn "P<ESC>R" into a confirmed reference.
-    Ok(data.replace("\r\n", "\n").replace(control, "�"))
+    data.replace("\r\n", "\n").replace(control, "�")
 }
 
 #[cfg(test)]
