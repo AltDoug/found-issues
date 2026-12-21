@@ -84,14 +84,30 @@ class Bundle(unittest.TestCase):
         self.assertEqual([dest / "mine"], list(dest.iterdir()))
         self.assertEqual("keep", (dest / "mine").read_text())
 
-    def test_refuses_private_paths_even_with_correct_hash(self):
-        for fragment in (b"/Users/example/.cargo/", b"/home/example/.local/",
-                         b"/tmp/.t3/worktrees/project/"):
-            binary = self.root / "unsafe"
+    def stage_with_path(self, fragment, home):
+        with tempfile.TemporaryDirectory(dir=self.root) as scratch:
+            binary = Path(scratch) / "binary"
+            dest = Path(scratch) / "codex"
             binary.write_bytes(BIN.read_bytes() + fragment)
             digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-            result = subprocess.run([sys.executable, "-B", SCRIPT, "codex", binary, digest,
-                                     self.root / "codex"], capture_output=True, timeout=10)
-            self.assertNotEqual(0, result.returncode)
-            self.assertIn(b"build path", result.stderr)
-            self.assertFalse((self.root / "codex").exists())
+            result = subprocess.run([sys.executable, "-B", SCRIPT, "codex", binary, digest, dest],
+                                    env={"HOME": home}, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode == 0, dest.exists())
+            return result
+
+    def test_short_roots_do_not_match_components_of_compiler_paths(self):
+        for home in ("/src", "/build"):
+            with self.subTest(home=home):
+                result = self.stage_with_path(b"\0library/core/src/fmt/builders.rs\0", home)
+                self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_refuses_private_paths_even_with_correct_hash(self):
+        for fragment in (b"/Users/example/.cargo/", b"/home/example/.local/",
+                         b"/tmp/.t3/worktrees/project/", b"/private/var/folders/example/",
+                         b"\0/src/private/file.rs", b"file: /src", b"file:///src/private/file.rs",
+                         b"-I/src/private/file.rs", b"-L/src/private/lib", b"-isystem/src/include",
+                         b"-iquote/src/private/include", b"/src/src/main.rs", bytes(SCRIPT.parent)):
+            with self.subTest(fragment=fragment):
+                result = self.stage_with_path(fragment, "/src")
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(b"build path", result.stderr)
