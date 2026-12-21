@@ -4,7 +4,7 @@ use crate::{project, review::Candidate, storage};
 use std::env;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{symlink, DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -112,6 +112,39 @@ impl Snapshot {
             .ok_or_else(invalid)
     }
 
+    pub fn has_python_cache(&self) -> bool {
+        self.0.iter().any(|b| {
+            b.path
+                .split('/')
+                .any(|part| part.eq_ignore_ascii_case("__pycache__"))
+        })
+    }
+
+    pub fn has_python_target(&self, dir: &Path, name: &str) -> bool {
+        // A local namespace directory can lose to an installed package.
+        // Require regular packages up to the module. After that unittest
+        // can select classes (including nested classes) and methods.
+        let committed =
+            |path: &str| self.0.iter().any(|b| b.path == path) && dir.join(path).is_file();
+        let file = name.strip_suffix(".py");
+        let path = file.unwrap_or(name).replace('.', "/");
+        if !project::relative(&path) {
+            return false;
+        }
+        let mut prefix = String::new();
+        for part in path.split('/') {
+            prefix.push_str(part);
+            if committed(&format!("{prefix}.py")) {
+                return file.is_none_or(|p| p == prefix);
+            }
+            prefix.push('/');
+            if !committed(&format!("{prefix}__init__.py")) {
+                return false;
+            }
+        }
+        file.is_none()
+    }
+
     pub fn materialize(&self, root: &Path, change: Option<(&str, &[u8])>) -> io::Result<()> {
         fs::create_dir(root)?;
         // Only create links after all writes. A link cannot redirect a write,
@@ -165,10 +198,18 @@ impl Snapshot {
         Ok(())
     }
 
-    pub fn apply(&self, issue: &Candidate, file: &Path, checkout: &Path) -> io::Result<Vec<u8>> {
+    pub fn apply(
+        &self,
+        issue: &Candidate,
+        file: &Path,
+        checkout: &Path,
+        needs_proof: bool,
+    ) -> io::Result<(Vec<u8>, Option<String>)> {
         let source = utf8(&self.target(&issue.path)?.data)?;
-        let Edit { old, new } = read_edit(file, checkout)?;
-        if old.trim().is_empty()
+        let input = external_input(file, checkout, needs_proof)?;
+        let Edit { old, new, proof } = serde_json::from_str(&input)?;
+        if proof.is_some() != needs_proof
+            || old.trim().is_empty()
             || old == new
             || new.contains('\0')
             || new.contains(project::unsafe_character)
@@ -186,7 +227,7 @@ impl Snapshot {
         if changed.is_empty() || changed.len() > 8 * 1024 * 1024 {
             return Err(invalid());
         }
-        Ok(changed.into_bytes())
+        Ok((changed.into_bytes(), proof))
     }
 
     pub fn patch(&self, issue: &Candidate, label: &str, proposal: &[u8]) -> io::Result<String> {
@@ -281,7 +322,7 @@ fn localized(patch: &str, cited: &std::ops::RangeInclusive<u64>) -> Option<bool>
     Some(start <= *cited.end() && old > *cited.start())
 }
 
-fn write(path: &Path, mode: u32, data: &[u8]) -> io::Result<()> {
+pub(super) fn write(path: &Path, mode: u32, data: &[u8]) -> io::Result<()> {
     fs::create_dir_all(path.parent().ok_or_else(invalid)?)?;
     OpenOptions::new()
         .write(true)
@@ -351,9 +392,10 @@ fn load(list: &str, mut input: impl Write, mut output: impl BufRead) -> io::Resu
 struct Edit {
     old: String,
     new: String,
+    proof: Option<String>,
 }
 
-fn read_edit(path: &Path, checkout: &Path) -> io::Result<Edit> {
+pub(super) fn external_input(path: &Path, checkout: &Path, private: bool) -> io::Result<String> {
     if !path.is_absolute() || path.canonicalize()?.starts_with(checkout) {
         return Err(invalid());
     }
@@ -363,6 +405,12 @@ fn read_edit(path: &Path, checkout: &Path) -> io::Result<Edit> {
     }
     let name = path.file_name().ok_or_else(invalid)?;
     let file = storage::open(&parent, &parent.join(name), storage::Access::Read)?;
-    let text = storage::contents(&file, 65536)?;
-    Ok(serde_json::from_str(&text)?)
+    if private {
+        let owner = rustix::process::geteuid().as_raw();
+        let folder = parent.metadata()?;
+        if folder.uid() != owner || folder.mode() & 0o077 != 0 || file.metadata()?.uid() != owner {
+            return Err(invalid());
+        }
+    }
+    storage::contents(&file, 65536)
 }

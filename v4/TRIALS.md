@@ -75,12 +75,20 @@ working source and ledger stayed unchanged. These are two checks of the
 verifier with known answers. They cannot estimate how often an agent will
 discover a fix, what it costs or how many fixes will survive review.
 
+We repeated both cases with only the two passing controls in the focused
+suite. The failing test was supplied separately with `--regression`. The
+original tests added in the fixing commits stayed out of the verifier and
+ran only on the independent copies. Both incomplete edits were blocked
+again and both known edits produced the same historical source bytes.
+
 **Host packages.** On macOS, the [host check](tests/hosts.py) exercised
 the installed preview CLI on Claude Code, Codex and Antigravity, both in
 fresh profiles and during a 3.16.1 upgrade and rollback. On all six paths,
 one of four tests failed before the edit. The returned patch passed all
 four tests and 21,845 additional inputs on independent replay. All six
-used the same reader defect and a supplied edit. No model was prompted.
+used the same reader defect and a supplied edit. Each also verified a
+separate case for a record containing a carriage return, with two passing
+committed controls. Both paths produced the same patch. No model was prompted.
 
 ## Model and effort choices
 

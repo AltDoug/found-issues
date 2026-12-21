@@ -1,10 +1,12 @@
 //! Proof for a single user-requested change. No model calls or checkout writes.
 mod checks;
+mod regression;
 mod runner;
 mod snapshot;
 
 use crate::{invalid, project, review};
-use checks::Report;
+use checks::{Format, Report, Run};
+use regression::Regression;
 use runner::Suite;
 use serde_json::{json, Value};
 use snapshot::{Scratch, Snapshot};
@@ -13,7 +15,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub const HELP: &str = "found-issues fix TICKET --case NAME --expect TEXT [--edit /absolute/file]
-  [--timeout SECONDS] -- python3 -B -m unittest -v MODULE
+  [--regression /absolute/test] [--timeout SECONDS] -- python3 -B -m unittest -v MODULE
   or use -- bats --tap FILE
 
 Only with approval and trusted code. Tests run as you, without an OS sandbox.
@@ -23,8 +25,21 @@ diagnostic line emitted only by that failed assertion, without the TAP \"# \".
 First omit --edit. Proceed only on reproduced. Write a private JSON file
 outside Git with {\"old\":\"unique text\",\"new\":\"replacement\"} (64 KiB maximum).
 Use one contiguous change at the cited line. Repeat with --edit and the same inputs.
-The approved suite must have a passing control and exactly the named failure
-on the committed project. The same tests must all pass with the replacement.
+The committed suite must have a passing control and exactly the named failure.
+The same tests must all pass with the replacement.
+
+If the test is missing, show it for approval first. Supply one .py or .bats
+test outside Git (UTF-8, 64 KiB maximum) with --regression on both commands.
+Save it and the edit in a private folder you own (mode 0700).
+After -- give passing committed controls only. Each stage runs those first,
+then the new test in a separate copy as test_fi_regression.py (use --case
+test_fi_regression.Class.test_name) or fi-regression.bats. Use committed
+__init__.py files for Python control packages. In a new Bats test, print
+the diagnostic once on the failing line. One example is
+  [[ \"$output\" == ok ]] || { echo \"wrong output\"; return 1; }
+Put the returned proof alongside old and new in the edit JSON.
+Review the test separately.
+
 Timeout per run is 30 seconds by default (1 to 120). Only checks_passed
 returns a patch for human review. Replays only in scratch space. Never changes
 your checkout, closes, publishes or retries.";
@@ -35,8 +50,45 @@ struct Request<'a> {
     case: &'a str,
     expect: &'a str,
     edit: Option<&'a Path>,
+    regression: Option<&'a Path>,
     timeout: Duration,
     suite: Suite<'a>,
+}
+
+struct Project<'a> {
+    checkout: &'a Path,
+    path: &'a str,
+    snapshot: Snapshot,
+    regression: Option<Regression>,
+}
+
+struct Proposal {
+    data: Vec<u8>,
+    patch: String,
+    proof: Option<String>,
+}
+
+impl Project<'_> {
+    fn propose(
+        &self,
+        issue: &review::Candidate,
+        file: &Path,
+        patch_path: &str,
+    ) -> Result<Proposal, &'static str> {
+        let (data, proof) = self
+            .snapshot
+            .apply(issue, file, self.checkout, self.regression.is_some())
+            .map_err(|_| "Check the private edit file, unique match and required proof.")?;
+        if let Some(test) = &self.regression {
+            if !proof.as_deref().is_some_and(|key| test.accepts(key)) {
+                return Err("Use the proof from an identical approved regression probe.");
+            }
+        }
+        let patch = self.snapshot.patch(issue, patch_path, &data).map_err(|_| {
+            "Need one contiguous change at the cited line and a replayable patch up to 64 KiB."
+        })?;
+        Ok(Proposal { data, patch, proof })
+    }
 }
 
 fn label(s: &str) -> bool {
@@ -61,6 +113,7 @@ impl<'a> Request<'a> {
         }
         let separator = args.iter().position(|s| s == "--")?;
         let suite = Suite::parse(&args[separator + 1..])?;
+        let mut regression = None;
         let (mut case, mut expect, mut edit, mut timeout) = (None, None, None, None);
         for pair in args[..separator].chunks(2) {
             let [key, val] = pair else { return None };
@@ -71,6 +124,9 @@ impl<'a> Request<'a> {
                 }
                 "--edit" if edit.is_none() && Path::new(val).is_absolute() => {
                     edit = Some(Path::new(val))
+                }
+                "--regression" if regression.is_none() && Path::new(val).is_absolute() => {
+                    regression = Some(Path::new(val))
                 }
                 "--timeout" if timeout.is_none() => {
                     timeout = Some(val.parse::<u64>().ok().filter(|t| (1..=120).contains(t))?)
@@ -84,6 +140,7 @@ impl<'a> Request<'a> {
             case: case?,
             expect: expect?,
             edit,
+            regression,
             suite,
             timeout: Duration::from_secs(timeout.unwrap_or(30)),
         })
@@ -97,29 +154,94 @@ impl<'a> Request<'a> {
         Ok(selected)
     }
 
-    fn check(
+    fn run_suite(
         &self,
-        checkout: &Path,
-        path: &str,
-        snapshot: &Snapshot,
-        change: Option<(&str, &[u8])>,
-        summary: &mut Value,
+        project: &Project<'_>,
+        change: Option<&[u8]>,
+        run: Run,
     ) -> Result<Report, &'static str> {
         let space = Scratch::new().map_err(|_| "Use a private temporary folder outside Git.")?;
         let dir = space.0.join("project");
-        snapshot
+        let change = change.map(|data| (project.path, data));
+        project
+            .snapshot
             .materialize(&dir, change)
             .map_err(|_| "Cannot safely copy the committed project.")?;
-        self.suite.protect_tests(&dir, path, [self.case])?;
+        if let Some(test) = &project.regression {
+            test.check_slot(&dir)
+                .map_err(|_| "Cannot add the regression without shadowing project files.")?;
+        }
+        if run == Run::Controls
+            && matches!(self.suite.format, Format::Unittest)
+            && !self
+                .suite
+                .targets
+                .iter()
+                .all(|s| project.snapshot.has_python_target(&dir, s))
+        {
+            return Err("Choose committed Python controls. Packages need an __init__.py.");
+        }
+        let extra = project
+            .regression
+            .as_ref()
+            .filter(|_| run == Run::Regression);
+        if let Some(test) = extra {
+            test.stage(&dir)
+                .map_err(|_| "Cannot stage the approved test.")?;
+        }
+        self.suite.protect_tests(&dir, project.path, [self.case])?;
         self.fresh()?;
-        let start = Instant::now();
-        let (code, text) = self.suite.run(checkout, &dir, self.timeout)?;
-        snapshot
+        if let Some(test) = &project.regression {
+            test.check_inputs(project.checkout, &self.suite.executable)?;
+        }
+        let (code, text) = self.suite.run(
+            project.checkout,
+            &dir,
+            self.timeout,
+            extra.map(|x| x.file),
+            project.snapshot.has_python_cache(),
+        )?;
+        project
+            .snapshot
             .check_files(&dir, change)
             .map_err(|_| "A tracked input changed while testing. Review the suite.")?;
-        let report = checks::parse(self.suite.format, &text, code, self.case, self.expect)?;
+        if let Some(test) = extra {
+            if !test.unchanged(&dir).unwrap_or(false) {
+                return Err("The additional test changed during execution.");
+            }
+        }
+        if let Some(test) = &project.regression {
+            test.check_inputs(project.checkout, &self.suite.executable)?;
+        }
+        let report = checks::parse(self.suite.format, run, &text, code, self.case, self.expect)?;
+        if run == Run::Controls && matches!(self.suite.format, Format::Unittest) {
+            for case in &report.cases {
+                let module = case.rsplitn(3, '.').nth(2);
+                if !module.is_some_and(|name| project.snapshot.has_python_target(&dir, name)) {
+                    return Err("Choose a control defined in a committed project module.");
+                }
+            }
+        }
         self.suite
-            .protect_tests(&dir, path, report.cases.iter().map(String::as_str))?;
+            .protect_tests(&dir, project.path, report.cases.iter().map(String::as_str))?;
+        Ok(report)
+    }
+
+    fn check(
+        &self,
+        project: &Project<'_>,
+        change: Option<&[u8]>,
+        summary: &mut Value,
+    ) -> Result<Report, &'static str> {
+        let start = Instant::now();
+        let report = if project.regression.is_some() {
+            let controls = self.run_suite(project, change, Run::Controls)?;
+            let mut regression = self.run_suite(project, change, Run::Regression)?;
+            regression.cases.extend(controls.cases);
+            regression
+        } else {
+            self.run_suite(project, change, Run::Combined)?
+        };
         *summary = json!({"total":report.cases.len(), "failed":usize::from(report.failed),
                           "milliseconds":start.elapsed().as_millis()});
         Ok(report)
@@ -139,49 +261,61 @@ impl<'a> Request<'a> {
             .map_err(|_| "Another check is active or cannot be ruled out.")?;
         let snapshot = Snapshot::read(&original)
             .map_err(|_| "Need a complete local project without sensitive files or submodules (10,000 files, 64 MiB).")?;
+        let regression = self
+            .regression
+            .map(|path| Regression::load(self, path, &checkout))
+            .transpose()
+            .map_err(|_| "Use one approved .py or .bats test in a private folder outside Git. See fix --help.")?;
+        let project = Project {
+            checkout: &checkout,
+            path: &original.path,
+            snapshot,
+            regression,
+        };
         result["revision"] = json!(original.head);
         result["path"] = json!(patch_path);
         // Freeze the edit before running the suite. Reject invalid proposals
         // without a test run. Execute the candidate only after reproducing.
-        let proposal = if let Some(file) = self.edit {
-            let data = snapshot.apply(&original, file, &checkout).map_err(|_| {
-                "Use one unique JSON edit at the cited line in a separate file outside the checkout."
-            })?;
-            let patch = snapshot.patch(&original, patch_path, &data).map_err(|_| {
-                "Need one contiguous change at the cited line and a replayable patch up to 64 KiB."
-            })?;
-            Some((data, patch))
-        } else {
-            None
-        };
-        let before = self.check(
-            &checkout,
-            &original.path,
-            &snapshot,
-            None,
-            &mut result["before"],
-        )?;
+        let proposal = self
+            .edit
+            .map(|file| project.propose(&original, file, patch_path))
+            .transpose()?;
+        let before = self.check(&project, None, &mut result["before"])?;
         if !before.failed {
             return Err("Not reproduced. The requested check already passes.");
         }
         self.fresh()?;
-        let Some((data, patch)) = proposal else {
+        let proof = project
+            .regression
+            .as_ref()
+            .map(|test| test.proof(&checkout, &before.cases))
+            .transpose()
+            .map_err(|_| "Cannot identify the approved test cases.")?;
+        let Some(Proposal {
+            data,
+            patch,
+            proof: supplied,
+        }) = proposal
+        else {
             result["status"] = json!("reproduced");
+            if let Some(key) = proof {
+                result["proof"] = json!(key);
+            }
             return Ok(());
         };
+        if supplied != proof {
+            return Err("The selected tests changed since the probe. Review the controls again.");
+        }
         result["attempts"] = json!(1);
-        let after = self.check(
-            &checkout,
-            &original.path,
-            &snapshot,
-            Some((&original.path, &data)),
-            &mut result["after"],
-        )?;
+        let after = self.check(&project, Some(&data), &mut result["after"])?;
         if after.failed || after.cases != before.cases {
             return Err("The regression still fails or the suite changed.");
         }
         self.fresh()?;
         result["status"] = json!("checks_passed");
+        if let Some(key) = proof {
+            result["proof"] = json!(key);
+        }
         result["patch"] = json!(patch);
         result["verified"] = json!(true);
         Ok(())

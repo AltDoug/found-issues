@@ -10,8 +10,8 @@ sources:
   - v4/help.md
   - v4/Cargo.toml
 proven: 2026-12-21
-proven-hash: e0d82d5669eb
-proven-sources: 20eedafe7150
+proven-hash: 6cef86d3e6d8
+proven-sources: 667303ed04c2
 ---
 
 ## What it is
@@ -24,6 +24,7 @@ with a deterministic edit. It uses no model or unattended 3.x worker.
 
 - Choose one eligible issue and recheck the selection against Git.
 - Prove the original failure, check the edit and return a diff.
+- Verify a new test separately and reject an edit if the test changes.
 - Block stale work without changing source or closing the issue.
 
 ## How to get to it
@@ -59,6 +60,17 @@ PY
 cat >"$SB/change.json" <<'JSON'
 {"old":"return items[0]","new":"return items[0] if items else None"}
 JSON
+cat >"$SB/extra.py" <<'PY'
+import unittest
+from src.util import first
+
+class Extra(unittest.TestCase):
+    def test_empty_tuple(self):
+        try:
+            self.assertIsNone(first(()))
+        except IndexError:
+            self.fail("empty tuple raised IndexError")
+PY
 $F run "$SB" 'set -e
 p="$FI_ROOT/v4/target/release/found-issues"
 git add test_first.py
@@ -84,6 +96,24 @@ cp -R src test_first.py "$SB/replay/"
 )
 git diff --exit-code HEAD
 echo "Patch applies. Source untouched."
+extra() {
+  "$p" fix "$ticket" --regression "$SB/extra.py" --case test_fi_regression.Extra.test_empty_tuple \
+    --expect "empty tuple raised IndexError" "$@" -- python3 -B -m unittest -v test_first.First.test_falsy
+}
+extra >"$SB/probe"
+key=$(jq -er "select(.status == \"reproduced\" and .before.failed == 1) | .proof | strings" "$SB/probe")
+jq --arg key "$key" ".proof = \$key" "$SB/change.json" >"$SB/bound.json"
+extra --edit "$SB/bound.json" >"$SB/verified"
+jq -e ".status == \"checks_passed\" and .after.total == 2 and .after.failed == 0" "$SB/verified"
+jq -er ".patch" "$SB/verified" | cmp - "$SB/review.patch"
+cp "$SB/extra.py" "$SB/replay/test_fi_regression.py"
+(cd "$SB/replay" && python3 -B -m unittest -v test_first test_fi_regression)
+echo "# changed" >>"$SB/extra.py"
+extra --edit "$SB/bound.json" >"$SB/switched"
+jq -e ".status == \"blocked\" and .attempts == 0 and .patch == null" "$SB/switched"
+test ! -e test_fi_regression.py
+git diff --exit-code HEAD
+echo "Separate test passed. Changed test blocked."
 echo "# pending work" >>src/util.py
 cp src/util.py "$SB/pending"
 proof --edit "$SB/change.json" >"$SB/stale"
@@ -93,14 +123,16 @@ cmp docs/found-issues.md "$SB/original"
 echo "Stale work blocked. Ledger preserved."'
 $F rc "$SB" 0
 $F has "$SB" 'Patch applies. Source untouched.'
+$F has "$SB" 'Separate test passed. Changed test blocked.'
 $F has "$SB" 'Stale work blocked. Ledger preserved.'
 ~~~
 
 ## What proves it works
 
 The first check reproduces the error, the proposed patch passes both tests
-and Git accepts the diff. A later source change blocks the same ticket.
-The original ledger stays byte-identical.
+and Git accepts the diff. A second proof with an external test returns the
+same patch. Changing that test blocks the edit. A later source change blocks
+the original ticket. The ledger stays byte-identical.
 
 ## Gotchas
 
