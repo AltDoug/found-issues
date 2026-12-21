@@ -46,7 +46,8 @@ Use the CLI alone for deterministic operations. Reuse the selected session
 for explicit requests. Do not launch a helper model for classification,
 lookup or retries. Where the user is already choosing effort, low handled the
 targeted lookup and medium handled this small repair. A blocked preflight
-allows zero attempts. A candidate suggests medium effort for a small repair
+allows zero attempts. This includes a 3.x issue marked large or carrying
+multiple size tags. A candidate suggests medium effort for a small repair
 and a maximum of one attempt. This advice never changes host settings.
 Reserve high effort for difficult review if the user chooses it. High
 effort was not compared in the twelve turns.
@@ -106,9 +107,11 @@ does not measure a provider bill or establish real-world capture accuracy.
   listing. Its speedup does not predict agent outcomes. Use the same
   `benchmark.py` with `--reader preview=/absolute/path/to/found-issues`
   to check the current tracking binary against the same fixtures. The
-  integrated preview (`635c87b90f86`, SHA-256 prefix) passed all 240 timed
-  samples across six cases and two profiles. Warm median / p95 in ms was
-  3.38 / 3.55 for 1,000 open entries and 3.77 / 4.13 for 1,000 mixed entries.
+  integrated preview passed 240 timed samples per build across six cases
+  and two profiles. Warm median / p95 in ms on Apple silicon for 1,000
+  open entries and 1,000 mixed entries respectively was 3.38 / 3.55 and
+  3.77 / 4.13 for `635c87b90f86` (SHA-256 prefix). After the scope check,
+  `596b28cbf9e8` measured 4.02 / 4.76 and 4.39 / 4.76.
 - A synthetic ledger of 100,000 minimal `- [open]` lines exercised memory
   use separately from speed. With one valid entry at the end, median peak
   resident memory on Apple silicon fell from 51.6 MB to 3.1 MB for a summary

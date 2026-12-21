@@ -26,6 +26,13 @@ pub fn reason(row: &Entry) -> Option<&'static str> {
     if row.symptom.is_some_and(reader::parse::contains_annotation) {
         return Some("Check the ambiguous annotation in this record.");
     }
+    // The legacy JSON contract only exposes the first size. Do not let a
+    // second tag hide broader work behind a small first tag.
+    if row.fix_tag == Some("large")
+        || (row.fix_tag.is_some() && row.raw.matches("(fix: ").nth(1).is_some())
+    {
+        return Some("Clarify the scope and isolate one small, testable change first.");
+    }
     None
 }
 
@@ -81,6 +88,6 @@ pub fn check(number: usize) -> Value {
         "issue":{"line_no":number, "path":path, "line":line, "symptom":symptom},
         "revision":head, "warning":warning, "permissions":[], "verified":null,
         "model":"current session", "effort_hint":"medium", "max_attempts":1, "background_calls":0,
-        "next":"Match this issue to the request. Require a clean baseline, a failing reproduction and passing checks on the isolated patch."
+        "next":"Confirm a small scope and clean baseline. Reproduce the reported failure on the original, then rerun the same check and baseline on the isolated patch."
     })
 }

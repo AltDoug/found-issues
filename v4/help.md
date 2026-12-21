@@ -26,10 +26,11 @@ command on your PATH may still point to 3.x.
   Use a Git checkout and a real file and line. An example is
   `log 'src/reader.py:4 — expected three lines, read two without a final LF'`.
 - Use `review 3` to check the issue currently on ledger line 3. Confirm that
-  the symptom still matches. A candidate still needs a failing test before
-  the edit and passing checks after it. The suggested effort and one-attempt
-  limit guide the conversation. They grant no permissions or spending limit
-  at the provider.
+  the symptom still matches. A large fix or repeated size tags require a
+  scope check first. A candidate needs a test that fails for the reported reason
+  before the edit and passes afterward. A setup error or a skipped test
+  leaves the fix unverified. The suggested effort and one-attempt limit
+  guide the conversation. They grant no permissions or provider spending cap.
 - Use `doctor` for local checks. On Codex, `doctor --codex` also looks for
   older user hooks. Review trust in `/hooks`. The skill works without hooks.
 

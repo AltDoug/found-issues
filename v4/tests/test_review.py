@@ -40,6 +40,32 @@ class Review(Checkout):
                 self.assertEqual(0, result["max_attempts"])
                 self.assertNotIn("effort_hint", result)
 
+    def test_large_or_conflicting_scope_stops_before_suggesting_a_model_attempt(self):
+        for tags in ("(fix: large)", "(fix: small) (fix: large)", "(fix: large) (fix: small)",
+                     "(fix: medium) (fix: small)"):
+            with self.subTest(tags=tags):
+                self.write_ledger((SEEDED.rstrip() + " " + tags + "\n").encode())
+                result = self.review()
+                self.assertEqual("blocked", result["status"])
+                self.assertEqual(0, result["max_attempts"])
+                self.assertEqual(0, result["background_calls"])
+                self.assertEqual([], result["permissions"])
+                self.assertNotIn("effort_hint", result)
+                self.assertNotIn("model", result)
+                item = json.loads(self.cli("list", "--summary"))["items"][0]
+                self.assertIn("scope", result["reason"])
+                self.assertEqual(result["reason"], item["blocked"])
+
+    def test_legacy_size_is_not_a_model_or_effort_override(self):
+        for tag in ("small", "medium"):
+            with self.subTest(tag=tag):
+                self.write_ledger((SEEDED.rstrip() + " (fix: " + tag + ")\n").encode())
+                result = self.review()
+                self.assertEqual("candidate", result["status"])
+                self.assertEqual(("current session", "medium", 1, 0),
+                                 (result["model"], result["effort_hint"],
+                                  result["max_attempts"], result["background_calls"]))
+
     def test_suggestion_and_prose_never_grant_authority(self):
         self.write_ledger((SEEDED.rstrip() + " (PR-auto: x/y#12)\n").encode())
         review = self.review()
