@@ -25,6 +25,17 @@ class Bundle(unittest.TestCase):
         return subprocess.run([sys.executable, "-B", SCRIPT, host, BIN, digest,
                                self.root / host], capture_output=True, timeout=10)
 
+    def test_local_dependencies_move_with_the_preview(self):
+        # Cargo can hash the checkout path into crates outside the package.
+        manifest = subprocess.check_output(
+            ["cargo", "metadata", "--format-version=1", "--locked", "--offline", "--no-deps"],
+            cwd=SCRIPT.parent, timeout=10)
+        for package in json.loads(manifest)["packages"]:
+            for dep in package["dependencies"]:
+                if dep.get("path"):
+                    self.assertTrue(Path(dep["path"]).resolve().is_relative_to(SCRIPT.parent),
+                                    dep["path"])
+
     def test_allowlist_and_one_command_per_client(self):
         for host, (kind, entry) in HOSTS.items():
             with self.subTest(host=host):

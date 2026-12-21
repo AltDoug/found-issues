@@ -7,12 +7,14 @@ target="${CARGO_TARGET_DIR:-$PWD/rust/target}"
 [[ "$target" == /* ]] || target="$PWD/$target"
 rust="$target/release/found-issues-reader"
 (
-  cd rust
+  # Keep the trial's documented output location across source moves.
+  export CARGO_TARGET_DIR="$target"
+  cd ../../v4/reader
   rustc --version
   cargo fmt --check
   cargo clippy --locked --all-targets -- -D warnings
   cargo test --locked -- --test-threads=1
-  cargo build --locked --release --target-dir "$target"
+  cargo build --locked --release
 )
 approved="$("$python" -B -c 'from pathlib import Path; from benchmark import digest; import sys; print(digest(Path(sys.argv[1])))' "$rust")"
 

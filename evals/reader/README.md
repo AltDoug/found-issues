@@ -17,6 +17,10 @@ Development checks need Python 3.9+, Git, the [usual shell tools](../../README.m
 Rust 1.80+ with Cargo, rustfmt and Clippy. Cargo may fetch the locked crates
 on the first build. Run the check on macOS or Linux.
 
+The [Rust reader](../../v4/reader) lives inside the preview so Cargo can
+use a relative path when identifying the dependency. Its separate lockfile
+keeps the standalone trial buildable with Rust 1.80.
+
 ```sh
 bash evals/reader/check.bash
 reader=evals/reader/rust/target/release/found-issues-reader
