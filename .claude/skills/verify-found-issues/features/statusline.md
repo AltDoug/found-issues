@@ -4,12 +4,14 @@ also-called: install-statusline, uninstall-statusline, doctor-statusline, segmen
 sources:
   - lib/statusline-core.sh
   - lib/statusline-target.sh
+  - lib/statusline-placement.sh
   - lib/statusline-install.sh
   - lib/statusline-uninstall.sh
   - lib/segment-cache.sh
 proven-with: hand-built statusline stdin and small host scripts (not Claude Code)
-proven: 2026-11-27
-proven-hash: a02d7d4a4ca3
+proven: 2026-12-20
+proven-hash: 342220b4cd07
+proven-sources: 0b81257b5f19
 ---
 
 ## What it is
@@ -88,6 +90,7 @@ $F run "$SB" 'found-issues doctor-statusline'
 $F has "$SB" 'State: installed-fixed'
 $F run "$SB" 'cd "$REPO" && found-issues doctor-statusline-runtime'
 $F has "$SB" '✓ Segment rendered'
+$F lacks "$SB" 'splice gap'
 $F has "$SB" '1 issue'
 $F run "$SB" 'found-issues uninstall-statusline'
 $F has "$SB" 'removed found-issues segment'
@@ -98,12 +101,11 @@ $F is "$SB" 'host'
 ## What proves it works
 
 - With an empty ledger each custom host prints only its own text; with one entry, its text and then the segment: ` | ` and a red `1 issue` under `cat -v`. All three rewritten files parse, carry the marker, and removal restores each byte for byte. Evidence: `patched-sl.*`, `shim-sl.*.out` and `transcript.txt`.
-- Default target: the script prints `host | 1 issue` (colored); `doctor-statusline` says it is current; `doctor-statusline-runtime` prints `✓ Segment rendered` (the cause line after it is the broken part, see Gotchas); after uninstall the script prints `host` alone.
+- Default target: the script prints `host | 1 issue` (colored); `doctor-statusline` says it is current; `doctor-statusline-runtime` prints `✓ Segment rendered` without a splice warning; after uninstall the script prints `host` alone.
 
 ## Gotchas
 
 - Broken: a bash host that prints an unquoted word (`printf host`, as an argument of its own with no quotes) gets `printf host${__FI_SEG}`; the segment then splits into extra `printf` arguments and **no counter shows**, while the install says `applied` and exits 0. Logged in `docs/found-issues.md` on 2026-11-27. The default install is not affected.
 - A node or python host without a `dir` or `cwd` variable shows no segment when `CLAUDE_PROJECT_DIR` points elsewhere, though the install exits 0. That is the fixture's fault, not a failed splice.
-- Broken: after a good default install, `doctor-statusline-runtime` prints `✓ Segment rendered` and then `cause: splice gap`, advising a `--target ... --apply` re-run. The splice check in `lib/statusline-install.sh` runs even for the default block. Logged in `docs/found-issues.md` on 2026-11-27. The block checks only the `✓` line.
 - Broken: the node and python splices drop the segment's leading space (`host-node| 1 issue`, bash shows `host-bash | 1 issue`). Logged in `docs/found-issues.md` on 2026-11-27. The checks accept both, so a fix does not fail them.
 - Not driven: Claude Code rendering it, the Windows branches, and migration of old marker blocks.

@@ -28,7 +28,7 @@
 
 set -euo pipefail
 
-readonly FI_VERSION="3.16.0"
+readonly FI_VERSION="3.16.1"
 
 # Statusline fast path (lib/segment-cache.sh): `status --format=segment` runs
 # every few seconds per session, so it is answered from a content-checked
@@ -121,6 +121,8 @@ source "$FI_LIB_DIR/detect-mode.sh"
 source "$FI_LIB_DIR/statusline-core.sh"
 # shellcheck source=../lib/statusline-target.sh
 source "$FI_LIB_DIR/statusline-target.sh"
+# shellcheck source=../lib/statusline-placement.sh
+source "$FI_LIB_DIR/statusline-placement.sh"
 # shellcheck source=../lib/statusline-install.sh
 source "$FI_LIB_DIR/statusline-install.sh"
 # shellcheck source=../lib/statusline-uninstall.sh

@@ -137,8 +137,8 @@ cmd_install_statusline() {
 
   case "$state" in
     installed-fixed)
-      printf 'install-statusline: already installed (and current) in %s\n' "$FI_STATUSLINE_FILE"
-      return 0
+      fi_sl_repair_inline
+      return $?
       ;;
     installed-broken)
       # Outdated marker-bracketed segment: either v1.0.0/1.0.1 (no cwd
@@ -212,12 +212,14 @@ cmd_install_statusline() {
   # LINE1 variable then printf/echo it. If that pattern exists, we insert
   # inline — the segment appears next to repo/branch on the same line. If
   # not, we fall back to append (segment becomes its own standalone line).
-  local line1_assignments
-  line1_assignments=$(grep -cE '^[[:space:]]*LINE1[[:space:]]*=|LINE1="\$LINE1' "$FI_STATUSLINE_FILE" 2>/dev/null || true)
-  [[ "$line1_assignments" =~ ^[0-9]+$ ]] || line1_assignments=0
-
-  if (( line1_assignments >= 2 )); then
-    cmd_install_statusline_inline
+  local last_line1
+  last_line1="$(awk '
+    /^[[:space:]]*#/ {next}
+    /^[[:space:]]*LINE1[[:space:]]*=/ || /LINE1="\$LINE1/ {last=NR; count++}
+    END {if (count >= 2) print last}
+  ' "$FI_STATUSLINE_FILE")" || return 1
+  if [[ "$last_line1" =~ ^[0-9]+$ ]]; then
+    cmd_install_statusline_inline "$last_line1"
   else
     cmd_install_statusline_append
   fi
@@ -359,7 +361,9 @@ fi_run_statusline_runtime_probe() {
     seg_count="$(LC_ALL=C grep -c 'found-issues:seg' "$statusline_target" 2>/dev/null || true)"
     [[ "$output_count" =~ ^[0-9]+$ ]] || output_count=0
     [[ "$seg_count" =~ ^[0-9]+$ ]] || seg_count=0
-    if (( seg_count < output_count )); then
+    # Only --target splices individual outputs. Default scripts update
+    # LINE1 once or append a standalone line, even with many print calls.
+    if (( seg_count < output_count )) && ! grep -Eq '^# (Inline-appended to LINE1|Appended) by `found-issues install-statusline`' "$statusline_target"; then
       printf '   - cause: splice gap — %s output statements, only %s patched with `found-issues:seg`.\n' "$output_count" "$seg_count"
       printf '     Re-run: found-issues install-statusline --target %s --apply\n' "$statusline_target"
     fi
@@ -420,26 +424,19 @@ cmd_doctor_statusline_runtime() {
   fi
   fi_run_statusline_runtime_probe "$section_pass" "$section_warn" "$section_fail"
 }
-# Insert the segment block right after the LAST LINE1= assignment, so the
+# Insert after the complete command containing the last assignment. The
 # segment is appended to LINE1 inline (next to repo/branch), not echoed as
 # its own line at the end.
 cmd_install_statusline_inline() {
-  local last_line1
-  last_line1=$(grep -nE '^[[:space:]]*LINE1[[:space:]]*=|LINE1="\$LINE1' "$FI_STATUSLINE_FILE" \
-    | tail -1 | cut -d: -f1)
-
-  if [[ -z "$last_line1" || ! "$last_line1" =~ ^[0-9]+$ ]]; then
-    # Couldn't pinpoint — fall back to append
-    cmd_install_statusline_append
-    return
-  fi
-
+  local last_line1 file
+  file="$(fi_resolve_link "$FI_STATUSLINE_FILE")" || return 1
+  last_line1="$(fi_sl_boundary "$file" "$1")" || return 1
   local original_mode tmp
-  original_mode=$(fi_capture_mode "$FI_STATUSLINE_FILE")
+  original_mode=$(fi_capture_mode "$file")
   # Beside the (resolved) target: the mv below is then a same-filesystem
   # rename, and needs no writable $TMPDIR (issue #174).
-  tmp="$(mktemp "$(dirname "$(fi_resolve_link "$FI_STATUSLINE_FILE")")/.found-issues-statusline.tmp.XXXXXX")"
-  awk -v insert_after="$last_line1" \
+  tmp="$(mktemp "$(dirname "$file")/.found-issues-statusline.tmp.XXXXXX")" || return 1
+  if ! awk -v insert_after="$last_line1" \
       -v start="$FI_STATUSLINE_START_MARKER" \
       -v endm="$FI_STATUSLINE_END_MARKER" '
     {
@@ -479,19 +476,16 @@ cmd_install_statusline_inline() {
         print "    __FI_SEG=$(\"$__FI_CLI\" status --format=segment 2>/dev/null || true)"
         print "  fi"
         print "fi"
-        print "[[ -n \"$__FI_SEG\" ]] && LINE1=\"$LINE1$__FI_SEG\""
+        print "[[ -n \"${LINE1+x}\" ]] && [[ -n \"$__FI_SEG\" ]] && LINE1=\"$LINE1$__FI_SEG\""
         print endm
       }
     }
-  ' "$FI_STATUSLINE_FILE" >"$tmp"
-
-  # Rename onto the resolved file so a symlinked statusline keeps its link
-  # (audit status-7).
-  mv "$tmp" "$(fi_resolve_link "$FI_STATUSLINE_FILE")"
-  # Restore original mode — mktemp creates files at 0600, so without this
-  # the statusline loses its execute bit and Claude Code silently can't run it.
-  chmod "$original_mode" "$FI_STATUSLINE_FILE" 2>/dev/null \
-    || chmod +x "$FI_STATUSLINE_FILE"
+  ' "$file" >"$tmp" || ! BASH_ENV= bash --noprofile --norc -n "$tmp" ||
+     ! chmod "$original_mode" "$tmp" || ! mv "$tmp" "$file"; then
+    rm -f "$tmp"
+    fi_err "install-statusline: could not safely insert the inline block"
+    return 1
+  fi
   printf 'install-statusline: inserted inline LINE1 segment in %s (after line %d)\n' \
     "$FI_STATUSLINE_FILE" "$last_line1"
   printf 'Restart your Claude Code session to see the segment render.\n'
