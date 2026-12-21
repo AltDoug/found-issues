@@ -1,4 +1,5 @@
 //! Emit facts only. Never insert a project's issue text into system instructions.
+use crate::project::{path_key, path_matcher};
 use crate::reminders::{remember, Change, Event};
 use reader::{ledger, parse::Status};
 use serde_json::{json, Value};
@@ -88,28 +89,56 @@ fn touched(event: &Value, cwd: &Path) -> Option<Vec<Change>> {
         return None;
     }
     let data = store.read_up_to(4 * 1024 * 1024).ok()?;
-    let mut matches: BTreeMap<_, _> = paths
-        .iter()
-        .filter(|path| data.contains(path.as_str()))
-        .map(|p| (p.as_str(), (DefaultHasher::new(), 0usize)))
-        .collect();
-    if matches.is_empty() {
-        return None;
-    }
-    ledger::visit(&data, Some(Status::Open), |row| {
-        if let Some((hasher, count)) = row.summary_path.and_then(|p| matches.get_mut(p)) {
-            row.raw.hash(hasher);
-            *count += 1;
+    matching_changes(root, &paths, &data)
+}
+
+fn matching_changes(root: &Path, paths: &[String], data: &str) -> Option<Vec<Change>> {
+    let same = path_matcher(root);
+    // Usually a single read misses. Skip parsing if even a folded lookup
+    // cannot match. For a patch, index its paths and scan the ledger once.
+    if let [only] = paths {
+        // Unicode names go straight to the path comparison below. The
+        // Kelvin sign is also a possible spelling of an ASCII k.
+        if only.is_ascii()
+            && !data.contains(only)
+            && !data
+                .to_ascii_lowercase()
+                .contains(&only.to_ascii_lowercase())
+            && !data.contains('K')
+        {
+            return None;
         }
+    }
+    let mut index: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for name in paths {
+        index
+            .entry(path_key(name, true))
+            .or_default()
+            .push(name.as_str());
+    }
+    let mut matches = BTreeMap::new();
+    ledger::visit(data, Some(Status::Open), |row| {
+        let Some(path) = row.summary_path else { return };
+        let Some(keys) = index.get(&path_key(path, true)) else {
+            return;
+        };
+        let Some(&key) = keys.iter().find(|key| same(key, path)) else {
+            return;
+        };
+        // Use the first matching ledger spelling as the session identity.
+        // Changing the host's spelling alone must not repeat a reminder.
+        let (_, hasher, count) = matches
+            .entry(key)
+            .or_insert_with(|| (digest((root, path)), DefaultHasher::new(), 0usize));
+        row.raw.hash(hasher);
+        *count += 1;
     });
     let changes: Vec<_> = matches
-        .into_iter()
-        .filter_map(|(path, (hasher, count))| {
-            (count != 0).then(|| Change {
-                file: digest((root, path)),
-                version: hasher.finish(),
-                pending: count,
-            })
+        .into_values()
+        .map(|(file, hasher, pending)| Change {
+            file,
+            version: hasher.finish(),
+            pending,
         })
         .collect();
     (!changes.is_empty()).then_some(changes)

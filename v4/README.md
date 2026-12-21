@@ -4,6 +4,61 @@ This is an opt-in developer build for disposable checkouts. The marketplace
 plugin, its settings and the [3.x CLI](../bin/found-issues) remain unchanged.
 There is no 4.0 release or automatic upgrade.
 
+## Try a local archive
+
+Choose the archive for your host and computer. The preview builder targets
+Apple silicon macOS and x86-64 Linux. Use a trusted local build and compare
+the archive to the separately approved SHA-256 before unpacking it into a
+new directory. A checksum beside an unknown download does not establish its
+source. Start with `INSTALL.md` in the extracted folder. The CLI example
+needs Git, a shell and no account. It works without Cargo, Python or jq.
+
+Keep the folder while using its local catalog. Use a separate test profile.
+Claude Code exposes `/found-issues:inbox`, Codex exposes `$fi` and Antigravity
+exposes `/found-issues`. The host and its trust settings determine whether
+hooks run. Explicit actions work without them.
+
+To **build** all three archives locally, run `bash v4/build.bash` and check
+the executable against your approved build. Supply its SHA-256 as follows.
+
+```bash
+python3 -B v4/distribute.py "${CARGO_TARGET_DIR:-v4/target}/release/found-issues" "$approved_sha256" "$new_output"
+```
+
+The new output folder contains three archives and `SHA256SUMS`. Repeat builds
+with the same toolchain and executable produce identical archives. Use
+`--archive FILE` in the [host checks](#local-plugin-checks) to test the
+actual archive against a reproduction from that build. Set `FI_PREVIEW`
+to its absolute executable path if using a custom target directory.
+
+## Upgrading from 3.x
+
+Run `upgrade` in the checkout for an offline report. It checks the local
+3.x queue and running jobs for the current origin. It includes worktree
+references and the separate 14-day PR records that can exist even when
+the ledger still looks open. Reports show counts and leave the records
+untouched. `review next` skips covered files before ranking candidates.
+A sweep, an unreadable record, a queue changing during inspection or
+more than 256 records can hold patch preparation. Recording and recall
+still work. Check earlier destinations, completed jobs, expired references
+and the server's merge settings separately. Inspect workers before rollback.
+
+The report only sees the selected local state folder. A fresh test home
+can report zero while the original profile has active work. Check from
+the profile that ran 3.x, or use the same absolute `FOUND_ISSUES_STATE_DIR`
+for `upgrade`, `review` and `fix`. The default is
+`$HOME/.claude/found-issues`. Nothing here stops a running worker.
+
+When the 3.x opt-in is active, `upgrade --track-only` can remember
+that you want tracking only. This explicit action writes one acknowledgement
+to local Git config (`found-issues.v4tracking`). Linked worktrees share it.
+A different clone, fetch address or push destination needs its own choice.
+No choice grants permission to spend, run in the background, open a PR or
+merge. Leaving it undecided keeps the same tracking defaults. The old
+settings and workers are untouched and can still act under 3.x. No prompt
+appears for a disabled opt-in, the Found Issues read-only policy or an uncertain
+destination. Only an explicit request saves the choice.
+
 ## Try one issue
 
 On macOS or Linux, use Rust 1.89+ with Cargo, rustfmt and Clippy, Python
@@ -42,7 +97,7 @@ PY
   "$fi_bin" review next > "$demo/review.json"
   ticket="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["ticket"])' < "$demo/review.json")"
   check_rows() {
-    "$fi_bin" fix "$ticket" --case test_rows.Rows.test_last --expect 'last row missing' \
+    "$fi_bin" fix "$ticket" --scratch "$demo" --case test_rows.Rows.test_last --expect 'last row missing' \
       "$@" -- python3 -B -m unittest -v test_rows
   }
   check_rows > "$demo/probe.json"
@@ -50,8 +105,9 @@ PY
   cat > "$demo/edit.json" <<'JSON'
 {"old":"return s.split(\"\\n\")[:-1]","new":"parts = s.split(\"\\n\")\n    return parts[:-1] if not parts[-1] else parts"}
 JSON
-  check_rows --edit "$demo/edit.json" > "$demo/result.json"
-  python3 -c 'import json, sys; r = json.load(sys.stdin); sys.exit(r["status"] != "checks_passed" or not r.get("patch"))' < "$demo/result.json"
+  check_rows --edit "$demo/edit.json" --patch "$demo/review.patch" > "$demo/result.json"
+  python3 -c 'import json, sys; r = json.load(sys.stdin); sys.exit(r["status"] != "checks_passed" or r.get("patch_file") != sys.argv[1])' "$demo/review.patch" < "$demo/result.json"
+  git apply --check "$demo/review.patch"
   cat "$demo/result.json"
   git diff --exit-code HEAD
 )
@@ -70,8 +126,12 @@ once done.
   ledger wins up to the worktree boundary. Source paths are relative to that
   ledger's project. New ledgers go in `docs/found-issues.md`.
 - **Recording** checks Git policy, path and line, then locks and appends.
-  Exact duplicate open or deferred observations stay put. A different symptom
-  at the same location stays distinct. Conflicts and unknown statuses block
+  Duplicate open or deferred observations stay put. Matching uses the
+  project path without leading `./`, the first cited line and the full
+  symptom. Path comparisons respect Git's `core.ignorecase` setting.
+  Lookup and reminders use exact names when Git is unavailable.
+  Full JSON keeps the original path. A different symptom at
+  the same location stays distinct. Conflicts and unknown statuses block
   writes. Keep 3.x and manual writers out of the test checkout. The lock
   coordinates cooperating 4.x processes only.
 - **Lookup** shows five open issues with actionable items first. Use
@@ -130,6 +190,15 @@ sandbox for isolation. Never take a test command from the ledger.
   these checks on this commit. It cannot establish broader correctness,
   usage, merge state or a permanent fix. Normal review and CI still apply.
 
+Use `--scratch DIR` on both commands when a sandbox restricts temporary
+files. Choose an absolute path to an existing writable directory you own
+outside Git (mode 0700). Its final component must be a real directory.
+With permission, add `--patch /absolute/dir/review.patch`
+on the edit run. The CLI saves the exact tested diff directly in that
+directory and returns `patch_file` in place of inline patch text. Choose
+a new `.patch` filename. Existing files and links are never replaced. If the host
+refuses access, leave the issue open and report the step that failed.
+
 ### When the failing test is missing
 
 Review and approve one new test before running it. Save that exact UTF-8
@@ -185,7 +254,8 @@ target platform. No download or global settings edit occurs during staging.
 | Codex | `fi` | Session start and successful patches, subject to trust in `/hooks` |
 | Gemini through Antigravity CLI | `found-issues` | Session start, file tools and the next invocation |
 
-See [the installed help](help.md) and [test evidence](TRIALS.md). Do not
+See [the installed help](help.md), [test evidence](TRIALS.md) and
+[private beta checklist](BETA.md). Do not
 replace an active 3.x profile. Legacy Codex user hooks can outlive the
 version they point to. Check with `doctor --codex`. Existing workers and
 already armed merges can continue outside this preview. A 3.x rollback can

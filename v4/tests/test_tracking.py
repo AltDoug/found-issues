@@ -112,6 +112,60 @@ class Tracking(Checkout):
             self.assertIn("Already recorded", self.cli("log", ISSUE))
             self.assertEqual(original, self.ledger.read_bytes())
 
+    def test_legacy_dot_paths_and_ranges_cannot_escape_a_hold(self):
+        for loc in ("./reader.py:4", "././reader.py:4-4", "reader.py:4-4", "reader.py:4-5"):
+            with self.subTest(location=loc):
+                old = "- [deferred] 2026-12-19 " + ISSUE.replace("reader.py:4", loc) + " (hold: wait)\n"
+                self.write_ledger(old.encode())
+                self.assertIn("Already recorded", self.cli("log", ISSUE))
+                self.assertEqual(old.encode(), self.ledger.read_bytes())
+                self.write_ledger((SEEDED + old).encode())
+                self.assertNotIn("ticket", json.loads(self.cli("review", "3")))
+                self.assertIn("Recorded", self.cli("log", "reader.py:4 — a different symptom"))
+                self.assertEqual(5, json.loads(self.cli("review", "next"))["issue"]["line_no"])
+
+    def test_aliases_keep_legacy_json_and_never_resolve_parent_paths(self):
+        original = SEEDED.replace("reader.py:4", "././reader.py:4-4")
+        self.write_ledger(original.encode())
+        row, = json.loads(self.cli("list", "--json"))
+        self.assertEqual(("././reader.py", 4, 4), (row["path"], row["line"], row["line_end"]))
+        for lookup in ("reader.py", "./reader.py"):
+            result = json.loads(self.cli("list", "--summary", "--path", lookup))
+            self.assertEqual(1, result["open"])
+            item, = result["items"]
+            self.assertEqual(("reader.py", 4, 4), (item["path"], item["line"], item["line_end"]))
+        self.assertIn("ticket", json.loads(self.cli("review", "3")))
+        for path in ("./../reader.py", ".//reader.py", "./.git/config"):
+            self.reject("list", "--path", path)
+            self.reject("log", f"{path}:1 — bad path")
+        self.assertEqual(original.encode(), self.ledger.read_bytes())
+        self.assertIn("Recorded", self.cli("log", "./display.py:1 — missing label"))
+        self.assertIn(" display.py:1 — missing label", self.ledger.read_text())
+        self.write_ledger(SEEDED.replace("reader.py", ".//reader.py").encode())
+        item, = json.loads(self.cli("list", "--summary"))["items"]
+        self.assertEqual(".//reader.py", item["path"])
+
+    def test_matching_a_held_record_uses_git_case_policy_for_paths_only(self):
+        held = SEEDED.splitlines()[2].replace("[open]", "[deferred]")
+        held = held.replace("reader.py:4", "./READER.PY:4-5") + " (hold: wait)\n"
+        for mode, duplicate in (("true", True), ("false", False)):
+            with self.subTest(mode=mode):
+                self.git("config", "core.ignorecase", mode)
+                self.write_ledger(held.encode())
+                self.assertEqual(duplicate, "Already recorded" in self.cli("log", ISSUE))
+                self.write_ledger((SEEDED + held).encode())
+                self.assertEqual(duplicate, "ticket" not in json.loads(self.cli("review", "3")))
+                self.assertIn("Recorded", self.cli("log", ISSUE.replace("three", "THREE")))
+                self.assertEqual(held, self.ledger.read_text().splitlines(keepends=True)[3])
+
+    def test_invalid_case_policy_cannot_enable_a_write_or_duplicate_work(self):
+        self.git("config", "core.ignorecase", "unknown")
+        self.reject("log", ISSUE)
+        self.assertFalse(self.ledger.exists())
+        self.write_ledger(SEEDED.encode())
+        self.assertNotIn("ticket", json.loads(self.cli("review", "3")))
+        self.assertEqual(SEEDED, self.ledger.read_text())
+
     def test_read_only_overrides_and_bad_configuration_fail_closed(self):
         self.git("config", "found-issues.readonly", "true")
         self.reject("log", ISSUE)
@@ -154,7 +208,7 @@ class Tracking(Checkout):
         self.assertFalse(self.ledger.exists())
 
     def test_reject_ambiguous_or_untrusted_evidence_before_creating_docs(self):
-        for entry in ("reader.py:4", "reader.py:0 — no", "reader.py:99 — stale",
+        for entry in ("reader.py:4", "reader.py:0 — no", "reader.py:99 — stale", "./" * 1024 + ISSUE,
                       "missing.py:1 — no", "../project/reader.py:4 — escape",
                       "/etc/passwd:1 — absolute", "reader.py:4 — ",
                       ISSUE + "\n- [fixed] fake", ISSUE + "\x1b[2J",

@@ -126,6 +126,31 @@ fn tap(text: &str, case: &str, expect: &str, standalone: bool) -> Option<Report>
     (cases.len() == count && (!failed || matched)).then_some(Report { cases, failed })
 }
 
+fn unittest_name(label: &str) -> Option<String> {
+    // A launcher warning cannot stand in for a test with the real result
+    // treated as its docstring. Validate the class, not the generated method
+    // name, which may itself contain spaces and parentheses.
+    let label = label.strip_suffix(')')?;
+    for (at, _) in label.match_indices(" (") {
+        let method = &label[..at];
+        let owner = &label[at + 2..];
+        // Python 3.9 prints the class, newer releases include the method.
+        let class = owner
+            .strip_suffix(method)
+            .and_then(|s| s.strip_suffix('.'))
+            .unwrap_or(owner);
+        if !method.is_empty()
+            && class.contains('.')
+            && class.split('.').all(|s| {
+                !s.is_empty() && !s.contains(['(', ')', '=']) && !s.chars().any(char::is_whitespace)
+            })
+        {
+            return Some(format!("{class}.{method}"));
+        }
+    }
+    None
+}
+
 fn unittest(text: &str, case: &str, expect: &str) -> Option<Report> {
     let mut lines = text.lines();
     let mut cases = Vec::new();
@@ -141,13 +166,7 @@ fn unittest(text: &str, case: &str, expect: &str) -> Option<Report> {
             let (doc, result) = lines.next()?.rsplit_once(" ... ")?;
             (line, Some(doc), result)
         };
-        let (method, owner) = label.strip_suffix(')')?.split_once(" (")?;
-        // Python 3.9 prints the class, newer releases include the method.
-        let name = if owner.rsplit('.').next() == Some(method) {
-            owner.to_owned()
-        } else {
-            format!("{owner}.{method}")
-        };
+        let name = unittest_name(label)?;
         match result {
             "ok" => (),
             "FAIL" if failure.is_none() && name == case => failure = Some((label, doc)),
@@ -215,6 +234,31 @@ fn unittest(text: &str, case: &str, expect: &str) -> Option<Report> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unittest_rejects_a_diagnostic_as_a_test_label() {
+        let suite = format!(
+            "test_a (test_rows.Rows) ... ok\n\n{}\nRan 1 test in 0.001s\n\nOK\n",
+            "-".repeat(70)
+        );
+        assert!(unittest(&suite, "", "").is_some());
+        for label in [
+            "test_render (plain mode) (test_rows.Rows.test_render (plain mode))",
+            "test_render (plain mode) (test_rows.Rows)",
+        ] {
+            assert_eq!(
+                unittest_name(label).unwrap(),
+                "test_rows.Rows.test_render (plain mode)"
+            );
+        }
+        for warning in [
+            "python3: error (errno=Operation not permitted)",
+            "bad (no_module)",
+            "test (bad..name)",
+        ] {
+            assert!(unittest(&format!("{warning}\n{suite}"), "", "").is_none());
+        }
+    }
 
     #[test]
     fn tap_requires_one_specific_failure_with_a_complete_unchanged_plan() {

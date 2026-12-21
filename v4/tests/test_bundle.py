@@ -1,6 +1,7 @@
 """Build into disposable profiles only. No CLI is installed or authenticated."""
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -36,6 +37,14 @@ class Bundle(unittest.TestCase):
                     self.assertTrue(Path(dep["path"]).resolve().is_relative_to(SCRIPT.parent),
                                     dep["path"])
 
+    def test_locked_dependencies_have_notices(self):
+        lock = (SCRIPT.parent / "Cargo.lock").read_text()
+        dependencies = re.findall(r'^name = "([^"]+)"\nversion = "([^"]+)"\nsource =', lock, re.M)
+        notices = (SCRIPT.parent / "THIRD-PARTY.md").read_text(encoding="utf-8")
+        expected = {item for item in dependencies if item[0] not in ("windows-link", "windows-sys")}
+        self.assertTrue(expected)
+        self.assertEqual(expected, set(re.findall(r"^- ([\w-]+) (\S+)$", notices, re.M)))
+
     def test_allowlist_and_one_command_per_client(self):
         for host, (kind, entry) in HOSTS.items():
             with self.subTest(host=host):
@@ -49,13 +58,18 @@ class Bundle(unittest.TestCase):
                 self.assertEqual({manifest, skill, hooks, "bin/found-issues",
                                   "LICENSE", "README.md", "assets/icon.png"}, actual)
                 for path in actual - {"bin/found-issues", "assets/icon.png"}:
-                    content = (root / path).read_text()
+                    content = (root / path).read_text(encoding="utf-8")
                     self.assertNotRegex(content, r"(?i)(/Users/|away.mode|agent.config|model.router|\.t3/|~/.claude)")
                 self.assertEqual(self.digest, hashlib.sha256((root / "bin/found-issues").read_bytes()).hexdigest())
+                license_text = (root / "LICENSE").read_text(encoding="utf-8")
+                self.assertTrue(license_text.startswith((SCRIPT.parents[1] / "LICENSE").read_text()))
+                self.assertIn("UNICODE LICENSE V3", license_text)
+                self.assertIn((SCRIPT.parent / "THIRD-PARTY.md").read_text(encoding="utf-8"),
+                              license_text)
                 desc = json.loads((root / manifest).read_text())
                 version = subprocess.check_output([root / "bin/found-issues", "--version"]).decode().strip()
                 self.assertEqual(version, "found-issues " + desc["version"])
-                meta = (root / skill).read_text()
+                meta = (root / skill).read_text(encoding="utf-8")
                 self.assertLess(len(meta.encode()), 2200)
                 self.assertIn("name: " + entry + "\n", meta)
                 self.assertIn("../../bin/found-issues", meta)

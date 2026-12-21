@@ -47,11 +47,12 @@ fn waiting(row: &Entry) -> bool {
 
 fn item(row: &Entry, blocked: Option<&'static str>) -> Item {
     // Cap bytes at character boundaries and allow for JSON escaping.
+    let numbered = row.summary_path == row.path.map(crate::parse::project_path);
     Item {
         line_no: row.line_no,
         path: row.summary_path.map(|s| clip(s, 96)),
-        line: row.line.filter(|_| row.summary_path == row.path),
-        line_end: row.line_end.filter(|_| row.summary_path == row.path),
+        line: row.line.filter(|_| numbered),
+        line_end: row.line_end.filter(|_| numbered),
         critical: row.critical,
         held: row.hold.is_some(),
         needs_input: waiting(row),
@@ -66,6 +67,16 @@ pub fn page(
     number: usize,
     reason: fn(&Entry) -> Option<&'static str>,
 ) -> Summary {
+    let path = path.map(crate::parse::project_path);
+    matching(data, number, reason, |name| path.is_none() || path == name)
+}
+
+pub fn matching(
+    data: &str,
+    number: usize,
+    reason: fn(&Entry) -> Option<&'static str>,
+    matches: impl Fn(Option<&str>) -> bool,
+) -> Summary {
     let mut result = Summary::default();
     let offset = number.saturating_sub(1).saturating_mul(LIMIT);
     let rank = |row: &Entry, blocked: bool| {
@@ -78,7 +89,7 @@ pub fn page(
     let mut skip = [0usize; 4];
     if offset != 0 {
         ledger::visit(data, Some(Status::Open), |row| {
-            if path.is_none() || row.summary_path == path {
+            if matches(row.summary_path) {
                 skip[rank(&row, reason(&row).is_some())] += 1;
             }
         });
@@ -91,7 +102,7 @@ pub fn page(
 
     let mut groups: [Vec<_>; 4] = Default::default();
     result.warnings = ledger::visit(data, Some(Status::Open), |row| {
-        if path.is_some() && row.summary_path != path {
+        if !matches(row.summary_path) {
             return;
         }
         result.open += 1;

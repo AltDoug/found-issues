@@ -1,5 +1,5 @@
 //! A local preflight for one user-selected issue. No commands from the ledger.
-use crate::{project, storage};
+use crate::{capture::identity, project, storage, upgrade};
 use reader::ledger;
 use reader::parse::{contains_annotation, Entry, Status};
 use serde_json::{json, Value};
@@ -117,7 +117,7 @@ fn inspect(store: &storage::Ledger, row: &Entry) -> Selection {
         || format!("{path}:{line}"),
         |to| format!("{path}:{line}-{to}"),
     );
-    if row.path != row.summary_path
+    if row.path.map(reader::parse::project_path) != row.summary_path
         || line == 0
         || end < line
         || !row
@@ -164,23 +164,34 @@ pub fn select(number: Option<usize>) -> Selection {
     let data = store
         .read()
         .map_err(|_| "Cannot safely read this ledger.")?;
+    let jobs = upgrade::Jobs::inspect(&root)
+        .map_err(|_| "3.x work unknown. Check upgrade before preparing another patch.")?;
+    let base = store
+        .base
+        .strip_prefix(&root)
+        .map_err(|_| "Checkout changed.")?;
+    let mut covered = false;
     // Rank the whole ledger. Bound the expensive source checks and
     // never let a warning at the end of the file slip past early selection.
     const LIMIT: usize = 32;
     let mut queues: [Vec<Entry>; 2] = Default::default();
     let warnings = ledger::visit(&data, None, |row| {
         let queue = &mut queues[usize::from(!row.critical)];
-        if let Some(n) = number {
-            if row.line_no == n {
+        let include = if let Some(n) = number {
+            row.line_no == n
+        } else {
+            queue.len() < LIMIT
+                && reason(&row).is_none()
+                && row.line.is_some()
+                && row.summary_path.is_some()
+                && caution(&row).is_none()
+        };
+        if include {
+            if row.summary_path.is_some_and(|path| jobs.covers(base, path)) {
+                covered = true;
+            } else {
                 queue.push(row);
             }
-        } else if queue.len() < LIMIT
-            && reason(&row).is_none()
-            && row.line.is_some()
-            && row.summary_path.is_some()
-            && caution(&row).is_none()
-        {
-            queue.push(row);
         }
     });
     if !warnings.is_empty() {
@@ -189,16 +200,19 @@ pub fn select(number: Option<usize>) -> Selection {
     // Count matches only for the shortlist. Another copy could carry a hold
     // or an active PR. A fixed record can legitimately precede a recurrence.
     let rows = queues.into_iter().flatten().take(LIMIT).collect::<Vec<_>>();
-    let mut counts: HashMap<_, usize> = rows.iter().map(|r| (identity(r), 0)).collect();
+    let mut counts: HashMap<_, usize> = rows
+        .iter()
+        .map(|r| (identity(r, jobs.ignore_case), 0))
+        .collect();
     ledger::visit(&data, None, |row| {
         if row.status != Status::Fixed {
-            if let Some(count) = counts.get_mut(&identity(&row)) {
+            if let Some(count) = counts.get_mut(&identity(&row, jobs.ignore_case)) {
                 *count += 1;
             }
         }
     });
     for row in &rows {
-        let result = if counts[&identity(row)] > 1 {
+        let result = if counts[&identity(row, jobs.ignore_case)] > 1 {
             Err("Check duplicate open or deferred records before starting work.")
         } else {
             inspect(&store, row)
@@ -207,11 +221,11 @@ pub fn select(number: Option<usize>) -> Selection {
             return result;
         }
     }
-    Err("No ready source change in this batch. Select a specific issue with review N.")
-}
-
-fn identity<'a>(r: &Entry<'a>) -> (Option<&'a str>, Option<u64>, Option<u64>, Option<&'a str>) {
-    (r.summary_path, r.line, r.line_end.or(r.line), r.symptom)
+    if covered {
+        Err("3.x work may already cover these files. Check upgrade and the old queue first.")
+    } else {
+        Err("No ready source change in this batch. Select a specific issue with review N.")
+    }
 }
 
 pub fn check(number: Option<usize>) -> Value {

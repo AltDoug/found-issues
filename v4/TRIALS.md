@@ -25,7 +25,7 @@ Neither failing preview run saved an issue. The 3.x Antigravity denial was a
 test permission mistake. On the preview, a macOS developer-tool cache warning
 interfered with an otherwise valid Git result. Replaying the recording after
 the fix saved exactly one issue and respected read-only mode. The skill now
-requests standalone commands. Those changes have offline coverage only.
+requests standalone commands. See the repeat capture results below.
 
 **Recall.** Select the one open issue for `reader.py` with 101 unrelated open
 issues, a fixed entry and a deferred entry. Check the line, failed test,
@@ -40,11 +40,86 @@ regression. All three candidates passed the baseline, four tests and all
 was a waiting message after a broad diff command was denied. Patch correctness
 and a completed handoff count separately. No issue was automatically closed.
 
+## Live checks with an approved extra test
+
+On December 21, 2026 we repeated capture on all three hosts. All three
+recorded the correct location once. In that same six-turn experiment,
+none of the three requests for a verified patch finished. Claude Code
+needed a private temporary folder. Codex could not establish a passing
+control. Antigravity timed out.
+
+We kept the [same reader bug](tests/examples.py) and made 11 more
+subscription calls in disposable projects while fixing the workflow.
+Three passing tests were committed. We supplied the failing test in a
+separate private folder. Each turn explicitly allowed one proposal.
+We asked each host to read the staged skill and use the CLI through a
+wrapper restricted to the approved inputs. This tests requested actions.
+It does not measure passive discovery or host trust dialogs.
+
+| Host | All turns | Independently passed | Final saved file | Seconds on final turn | New input / output on final turn |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Claude Code | 6 | 2 | Yes | 23.14 | 10,573 / 2,296 |
+| Codex | 2 | 2 | Yes | 37.98 | 41,422 / 893 |
+| Gemini via Antigravity | 3 | 1 | Yes | 171.32 | 62,750 / 7,740 |
+
+Across **all 11 turns**, including failures, new input and output were
+60,373 / 10,502 for Claude, 82,641 / 1,938 for Codex and 202,901 / 19,376
+for Antigravity. See the accounting conventions below. These are debugging
+totals with changing builds, permissions and time limits. They cannot
+estimate a success rate on new bugs or savings per durable fix.
+
+Two Claude turns hit Apple launcher diagnostics, including one instrumented
+run. The test profile denied a file write in one and a compound shell
+command before any CLI action in another. One correct patch was shortened
+in chat. Antigravity timed out once. In the next turn the host exited 0
+but its report showed a 105-second subprocess timeout. A process trace
+showed the Git launcher repeatedly starting Xcode during that run.
+We corrected the temporary file rule, specified a private
+scratch directory, handled known launcher output and tested saving the
+exact diff. We kept the host sandboxes enabled.
+
+The final turn on each host used the same executable. All three returned
+the path to a byte-identical patch, with one failure before and four
+passing tests after. We applied each file to a separate offline Linux
+copy and reran the tests plus 21,845 [other inputs](tests/holdout.py).
+All passed. None of the 11 turns changed the checkout, closed the issue,
+retained the edit file or had a Git remote. Subsequent path validation
+changes were retested offline. No patch was merged into a real project.
+
+We used the twelfth subscription turn for Antigravity on the newer
+build (`ded8587030f1`, SHA-256 prefix), keeping the same bug, approved
+test and one-attempt limit. It returned the same patch in 168.16 seconds
+and passed the independent replay again. This turn added 64,543 input,
+384,862 cache-read and 7,588 output tokens as reported by the host.
+Across all 12 turns, six patches passed independent replay and four
+were saved directly for review. The six successful proposals contained
+two distinct edits. On a later offline run the verifier reproduced all
+six patches byte for byte. These are repeated trials of one bug.
+
+## Local archive checks
+
+The three local archives each passed a fresh install and an upgrade from
+3.16.1 followed by rollback on Apple silicon macOS and emulated x86-64
+Debian and Ubuntu. Each scenario ended with unregistration, for 18 paths
+in total. On macOS and Debian we checked recording, recall, verification
+and independent patch replay in linked worktrees. We removed the dedicated
+Claude and Codex catalogs and verified their absence on all three systems.
+Claude kept cached files after unregistration. In Ubuntu the extracted CLI matched the
+expected JSON without Git, jq, Python or Rust and declined to log without
+Git. We corrected a test harness path that first pointed Antigravity at
+the directory above the plugin and repeated its Ubuntu checks.
+
+In a separate Mac check, Codex ran verification under workspace-write sandbox
+restrictions with network access disabled. A changed approved test was
+rejected before an attempt. The package tests used temporary, signed-out
+profiles. Live model tests exercised the staged skill separately. Neither
+test substitutes for first-time users trying the install unaided.
+
 ## Requested fix checks
 
-The following offline checks ran **after** the twelve live turns. They
-exercise the new `review next` and `fix` commands. The earlier agents did
-not use this verifier.
+The following offline checks came after the original twelve live turns
+and before the approved-test experiment. They exercise the `review next`
+and `fix` commands.
 
 **Choosing an issue.** We replayed the public ledger at `229e902` with a
 subset of tracked files referenced by its open entries in a disposable Git

@@ -1,6 +1,6 @@
 //! One approved test absent from the commit. Freeze it before any runner
 //! starts. It lives only in the regression copy and cannot supply a control.
-use super::{checks::Format, snapshot, Request};
+use super::{checks::Format, snapshot, Request, Workspace};
 use crate::{project, storage};
 use std::fs;
 use std::io;
@@ -39,7 +39,12 @@ pub struct Regression {
 }
 
 impl Regression {
-    pub fn load(request: &Request<'_>, path: &Path, checkout: &Path) -> io::Result<Self> {
+    pub fn load(
+        request: &Request<'_>,
+        path: &Path,
+        checkout: &Path,
+        workspace: &Workspace,
+    ) -> io::Result<Self> {
         let file = match request.suite.format {
             Format::Unittest if request.case.starts_with("test_fi_regression.") => {
                 "test_fi_regression.py"
@@ -70,7 +75,20 @@ impl Regression {
             file,
             &content,
         ))?;
-        let inputs = project::fingerprint(checkout, |input| input.write_all(&key))?;
+        // Keep proofs without --scratch compatible. When requested, bind
+        // the actual private folder even if an ancestor is later redirected.
+        let inputs = project::fingerprint(checkout, |input| {
+            input.write_all(&key)?;
+            if request.scratch.is_some() {
+                let info = workspace.handle.metadata()?;
+                input.write_all(&serde_json::to_vec(&(
+                    &workspace.path,
+                    info.dev(),
+                    info.ino(),
+                ))?)?;
+            }
+            Ok(())
+        })?;
         Ok(Self {
             file,
             inputs,

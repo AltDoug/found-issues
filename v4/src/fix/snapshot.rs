@@ -1,11 +1,12 @@
 //! Rebuild independent copies of the reviewed commit without checkout hooks,
 //! repository filters, credentials, the index, untracked files or a .git dir.
+use super::workspace::Scratch;
 use crate::{project, review::Candidate, storage};
 use std::env;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::os::unix::fs::{symlink, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Component, Path};
 use std::process::{Command, Stdio};
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -13,32 +14,6 @@ const MAX_FILES: usize = 10000;
 
 fn invalid() -> io::Error {
     io::Error::other("unsupported snapshot")
-}
-
-pub struct Scratch(pub PathBuf);
-
-impl Scratch {
-    pub fn new() -> io::Result<Self> {
-        let parent = env::temp_dir().canonicalize()?;
-        if storage::boundary(&parent)?.is_some() {
-            return Err(invalid());
-        }
-        for index in 0..64 {
-            let path = parent.join(format!("found-issues-{}-{index}", std::process::id()));
-            match DirBuilder::new().mode(0o700).create(&path) {
-                Ok(()) => return Ok(Self(path)),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
-                Err(e) => return Err(e),
-            }
-        }
-        Err(invalid())
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 // A cooperating process in any linked worktree must finish first. The lock
@@ -230,12 +205,17 @@ impl Snapshot {
         Ok((changed.into_bytes(), proof))
     }
 
-    pub fn patch(&self, issue: &Candidate, label: &str, proposal: &[u8]) -> io::Result<String> {
+    pub fn patch(
+        &self,
+        issue: &Candidate,
+        label: &str,
+        proposal: &[u8],
+        tmp: &Scratch,
+    ) -> io::Result<String> {
         let b = self.target(&issue.path)?;
         if proposal == b.data {
             return Err(invalid());
         }
-        let tmp = Scratch::new()?;
         let a = format!("a/{label}");
         let z = format!("b/{label}");
         write(&tmp.0.join(&a), b.mode, &b.data)?;
@@ -283,6 +263,7 @@ fn patch_git(dir: &Path) -> Command {
     git.env_clear()
         .env("PATH", env::var_os("PATH").unwrap_or_default())
         .env("HOME", dir)
+        .env("TMPDIR", dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_ATTR_NOSYSTEM", "1")

@@ -164,11 +164,16 @@ impl<'a> Suite<'a> {
         if isolate_cache {
             cmd.env("PYTHONPYCACHEPREFIX", home.join("pycache"));
         }
-        execute(cmd, timeout).map_err(|e| match e.kind() {
+        let (code, mut output) = execute(cmd, timeout).map_err(|e| match e.kind() {
             io::ErrorKind::TimedOut => "The test suite timed out.",
             io::ErrorKind::InvalidData => "Invalid test output or output above 512 KiB.",
             _ => "The test suite did not finish normally.",
-        })
+        })?;
+        if cfg!(target_os = "macos") && matches!(self.format, Format::Unittest) {
+            let prefix = output.len() - python_output(&self.executable, &output).len();
+            output.drain(..prefix);
+        }
+        Ok((code, output))
     }
 }
 
@@ -223,5 +228,95 @@ fn collect(
         } else {
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+}
+
+// On macOS the system Python launcher can start xcodebuild before unittest.
+// Only accept these exact sandbox diagnostics at the beginning of the stream.
+fn python_output<'s>(runner: &Path, mut text: &'s str) -> &'s str {
+    if runner != Path::new("/usr/bin/python3") {
+        return text;
+    }
+    while let Some((line, rest)) = text.split_once('\n') {
+        if project::apple_cache_warning(line, "python3") {
+            text = rest;
+            continue;
+        }
+        let Some((stamp, sender)) = line.split_once(" xcodebuild[") else {
+            break;
+        };
+        let Some((ids, message)) = sender.split_once("] ") else {
+            break;
+        };
+        let Some((pid, tid)) = ids.split_once(':') else {
+            break;
+        };
+        let shape = b"0000-00-00 00:00:00.000";
+        if stamp.len() != shape.len()
+            || !stamp.bytes().zip(shape).all(|(b, &s)| {
+                if s == b'0' {
+                    b.is_ascii_digit()
+                } else {
+                    b == s
+                }
+            })
+            || ![pid, tid]
+                .iter()
+                .all(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        {
+            break;
+        }
+        if !matches!(message,
+            " DVTFilePathFSEvents: Failed to start fs event stream."
+            | "[MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 \"Input/output error\". Using NSCachesDirectory instead."
+        ) {
+            break;
+        }
+        text = rest;
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::python_output;
+    use std::path::Path;
+
+    #[test]
+    fn launcher_diagnostics_must_match_and_precede_the_suite() {
+        let apple = Path::new("/usr/bin/python3");
+        let denied = "python3: error: couldn't create cache file '/var/folders/test/T/xcrun_db-abc123AB' (errno=Operation not permitted)\n";
+        assert_eq!(python_output(apple, &format!("{denied}suite")), "suite");
+        for unexpected in [
+            denied.replace("xcrun_db-", "other-"),
+            denied.replace("abc123AB", "abc/other"),
+            denied.replace("python3:", "git:"),
+            denied.replace("not permitted", "failed"),
+        ] {
+            assert_eq!(python_output(apple, &unexpected), unexpected);
+        }
+        let events = "2026-12-21 11:23:02.634 xcodebuild[46853:263923326]  DVTFilePathFSEvents: Failed to start fs event stream.\n";
+        let cache = "2026-12-21 11:23:02.809 xcodebuild[46853:263923300] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 \"Input/output error\". Using NSCachesDirectory instead.\n";
+        let both = format!("{events}{cache}suite");
+        assert_eq!(
+            python_output(apple, &format!("{denied}{events}{denied}{cache}suite")),
+            "suite"
+        );
+        assert_eq!(python_output(apple, &both), "suite");
+        assert_eq!(python_output(apple, &format!("{cache}suite")), "suite");
+        assert_eq!(python_output(Path::new("/opt/bin/python3"), &both), both);
+        for raw in [
+            format!("suite\n{events}"),
+            events.replace("stream.", "stream. error"),
+            events.replace("xcodebuild", "unittest"),
+            events.replace("46853", ""),
+            events.replace("2026", "FAIL"),
+        ] {
+            assert_eq!(python_output(apple, &raw), raw);
+        }
+        assert_eq!(
+            python_output(apple, &format!("{events}error\nsuite")),
+            "error\nsuite"
+        );
     }
 }
