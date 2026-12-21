@@ -98,6 +98,32 @@ class Summary(unittest.TestCase):
         self.assertTrue(decision["needs_input"])
         self.assertEqual(decision["symptom"], "choose")
 
+    def test_legacy_labels_are_visible_without_guessing_a_file(self):
+        labels = ["src/reader.py:lines", "org/repo:README", "topic:with:colons"]
+        self.ledger.write_bytes(("".join(f"- [open] 2026-12-21 {name} — note\n" for name in labels)
+                                 + "- [open] 2026-12-21 — no location\n"
+                                 + "- [open] 2026-12-21 src/reader.py:4 — actual line\n").encode())
+        items = self.summary()["items"]
+        self.assertEqual(labels, [item.get("label") for item in items[:3]])
+        self.assertTrue(all(item["path"] is None and item["line"] is None for item in items[:3]))
+        self.assertNotIn("label", items[3])
+        self.assertNotIn("label", items[4])
+        self.assertEqual(1, self.summary("--path", "src/reader.py")["open"])
+        self.assertEqual(0, self.summary("--path", "README")["open"])
+        self.assertEqual(0, self.summary("--path", "org/repo")["open"])
+        for row in json.loads(self.call("--json")):
+            self.assertEqual(27, len(row))
+            self.assertNotIn("label", row)
+
+    def test_display_labels_are_clipped_and_do_not_include_notes_or_metadata(self):
+        label = 'a:' + '"' * 93 + '💡' * 1000
+        row = f"- [open] 2026-12-21 {label} — " + '"' * 180 + " (hold: wait)\n"
+        self.ledger.write_bytes((row * 5).encode())
+        items = self.summary()["items"]
+        self.assertEqual([label[:95] + "…"] * 5, [item["label"] for item in items])
+        self.ledger.write_bytes(b"- [open] 2026-12-21 note:value (hold: wait)\n")
+        self.assertNotIn("label", self.summary()["items"][0])
+
     def test_bound_and_priority_apply_after_counting(self):
         data, _ = simple(1000)
         self.ledger.write_bytes(data + (

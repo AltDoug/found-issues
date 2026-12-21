@@ -1,6 +1,8 @@
 ---
 feature: Verify a requested 4.0 patch
 sources:
+  - v4/reader/src/parse.rs
+  - v4/reader/src/summary.rs
   - v4/src/fix/
   - v4/src/main.rs
   - v4/src/project.rs
@@ -10,8 +12,8 @@ sources:
   - v4/help.md
   - v4/Cargo.toml
 proven: 2026-12-21
-proven-hash: 6cef86d3e6d8
-proven-sources: 667303ed04c2
+proven-hash: 35431a1a126e
+proven-sources: 3293b0ea9b2c
 ---
 
 ## What it is
@@ -75,6 +77,12 @@ $F run "$SB" 'set -e
 p="$FI_ROOT/v4/target/release/found-issues"
 git add test_first.py
 git commit -qm "Exercise empty input"
+found-issues log "src/util.py:first — legacy label on first"
+"$p" list | grep -F "src/util.py:first — legacy label on first"
+"$p" list --summary | jq -e ".items[0] | .label == \"src/util.py:first\" and .path == null"
+"$p" list --summary --path src/util.py | jq -e ".open == 0"
+"$p" review next | jq -e ".status == \"blocked\" and .ticket == null"
+echo "Legacy label visible. No repair ticket."
 "$p" log "src/util.py:6 — first([]) raises IndexError instead of returning None"
 cp docs/found-issues.md "$SB/original"
 ticket=$("$p" review next | jq -er ".ticket | strings")
@@ -122,6 +130,7 @@ cmp src/util.py "$SB/pending"
 cmp docs/found-issues.md "$SB/original"
 echo "Stale work blocked. Ledger preserved."'
 $F rc "$SB" 0
+$F has "$SB" 'Legacy label visible. No repair ticket.'
 $F has "$SB" 'Patch applies. Source untouched.'
 $F has "$SB" 'Separate test passed. Changed test blocked.'
 $F has "$SB" 'Stale work blocked. Ledger preserved.'
@@ -129,6 +138,7 @@ $F has "$SB" 'Stale work blocked. Ledger preserved.'
 
 ## What proves it works
 
+A 3.x label stays visible without selecting a local file or authorizing a fix.
 The first check reproduces the error, the proposed patch passes both tests
 and Git accepts the diff. A second proof with an external test returns the
 same patch. Changing that test blocks the edit. A later source change blocks

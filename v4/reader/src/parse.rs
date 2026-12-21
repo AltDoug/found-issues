@@ -36,6 +36,10 @@ pub struct Entry<'a> {
     // location. File recall cannot safely match a prefix of a spaced path.
     #[serde(skip)]
     pub summary_path: Option<&'a str>,
+    // A legacy file:symbol can also mean repo:file. Keep the spelling for
+    // display, separate from file matching and repair selection.
+    #[serde(skip)]
+    pub(crate) label: Option<&'a str>,
     pub line: Option<u64>,
     pub line_end: Option<u64>,
     pub symptom: Option<&'a str>,
@@ -303,6 +307,8 @@ pub fn parse(line_no: usize, raw: &str) -> Option<Entry<'_>> {
         date,
         path,
         summary_path: summary_path(place, path).map(project_path),
+        label: nonempty(place)
+            .filter(|s| path.is_none() && !text.is_empty() && !s.contains(char::is_whitespace)),
         line,
         line_end,
         symptom: None,

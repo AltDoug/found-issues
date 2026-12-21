@@ -49,6 +49,10 @@ system libraries. It invokes no external programs.
   It matches the full unnumbered location, including spaces, except for a
   legacy `~range` qualifier. The full JSON format keeps its first-token
   convention for unnumbered locations.
+- **Legacy labels.** When a location like `reader.py:lines` could also mean
+  a repository and file, the summary keeps the original token in `label`.
+  The path and line stay null. A label cannot match a file or qualify an
+  issue for repair. Full JSON keeps the original 27 fields.
 - **Safety.** Suggestions stay separate from confirmed links. A summary
   can omit evidence and must never authorize an action.
 
