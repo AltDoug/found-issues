@@ -14,6 +14,7 @@ dyn_gh() {
   cat >"$TMP/dynbin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
+if [[ "$1 $2" == "pr view" && " $* " == *" --json state --jq .state "* ]]; then echo MERGED; exit 0; fi
 if [[ "$1 $2" == "pr view" || "$1 $2" == "pr merge" ]]; then
   if [[ -z "${GH_DYN_ALWAYS_CONFLICT:-}" ]] && git -C "$DYN_REMOTE" merge-base --is-ancestor main "$DYN_HEAD" 2>/dev/null; then m=MERGEABLE; else m=CONFLICTING; fi
 fi

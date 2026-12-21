@@ -19,6 +19,7 @@ lb_gh() {
   cat >"$TMP/lbbin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
+if [[ "$1 $2" == "pr view" && " $* " == *" --json state --jq .state "* ]]; then echo MERGED; exit 0; fi
 jq_filter=""; prev=""
 for a in "$@"; do [[ "$prev" == --jq ]] && jq_filter="$a"; prev="$a"; done
 base="$(cat "$LB_BASE_FILE")"

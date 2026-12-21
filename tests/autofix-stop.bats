@@ -107,7 +107,8 @@ no_spawn() { sleep 0.5; [ ! -e "$TMP/spawned" ]; }
   grep -q "autofix run $ID --engine claude$" "$TMP/spawned"
 }
 
-@test "stop: a queued sweep gets launcher A at Stop" {
+@test "stop: a queued sweep gets launcher A even at the spot cap" {
+  : > "$ST/day/$(date +%Y-%m-%d).capped"
   rm -f "$QITEM"
   SWID=20261004-000000-00042
   fi_af_item_write "$ST/queue/$SWID" "id=$SWID" kind=sweep "root=$REPO" slug=foo/bar loc=sweep engine=claude crashes=0

@@ -211,9 +211,9 @@ fi_afh_stop() {
   fi_afh_now
   for f in "${items[@]}"; do
     st="${f%/queue/*}"
-    [[ -e "$st/day/$FI_AFH_DAY.capped" ]] && continue
     [[ -d "$st/lock" ]] && fi_afh_lock_fresh "$st/lock" && continue
     fi_af_item_read "$f" || continue
+    [[ "$AFI_kind" != sweep && -e "$st/day/$FI_AFH_DAY.capped" ]] && continue
     [[ "$AFI_wait_next" =~ ^[0-9]+$ ]] && (( AFI_wait_next > FI_AFH_NOW )) && continue
     [[ -n "$AFI_root" && -n "$AFI_slug" ]] || continue
     # Same repo, any checkout (3.4.2): a sibling worktree or the main

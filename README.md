@@ -14,7 +14,7 @@
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-orange.svg)](https://docs.claude.com/en/docs/claude-code/plugins)
 [![Codex plugin](https://img.shields.io/badge/Codex-plugin-black.svg)](AGENTS.md#installing-for-codex)
 
-**7 lifecycle hooks · 14 slash commands · 2159 tests on Linux/macOS · zero manual bookkeeping**
+**7 lifecycle hooks · 14 slash commands · 2180 tests on Linux/macOS · zero manual bookkeeping**
 
 ![demo](hero.gif)
 
@@ -187,6 +187,12 @@ in your checkout waits until you push it.
   `autofix.sweepBudget <usd>`). Codex runs use pinned models (`gpt-6.1-sol`
   for fixing, `gpt-6-astra` for verifying; `inherit` keeps your own) and can
   stop at a token cap (`autofix.codexRunTokens`, `autofix.codexSweepTokens`).
+- **Check outcomes** with `found-issues autofix report --days 7`. Add
+  `--all` to include every repo with local runs. Add `--check-prs` to
+  look up PRs without a local merge receipt on GitHub. The default report
+  works offline. It counts a sweep as one job and lists the number of
+  fixes in merged PRs separately. A merge into a session branch does
+  not guarantee the fix has reached the default branch.
 - See it: `🔧N` (running) and `❓N` (decisions waiting) in the statusline,
   `found-issues autofix status`, a "since last session" line at session
   start, and `found-issues doctor`.
@@ -250,7 +256,7 @@ and a Windows regression report is welcome.
 
 ## Status
 
-**v3.14.0** — opt-in auto-fix and auto-sweep on top of the ledger;
+**v3.15.0** — opt-in auto-fix and auto-sweep on top of the ledger;
 actively developed and dogfooded (this repo's own ledger is maintained by
 the plugin). End-to-end runtime probes exercise the generated statusline
 shims against synthetic Claude Code stdin on every CI run, and stand-in

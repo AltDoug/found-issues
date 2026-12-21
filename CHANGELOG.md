@@ -6,6 +6,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.15.0] - 2026-12-20
+
+### Added
+- **`found-issues autofix report`** shows completed jobs, fixes in merged PRs, blocked tests, failures, cancellations, missed launches and recorded usage over the last 30 days. Use `--days N` for a different window or `--all` for every repo on this machine. The report stays offline unless you pass `--check-prs` to check PRs without local merge confirmation on GitHub.
+
+### Fixed
+- Spot fixes recheck the ledger after waiting for a test slot, before retrying a failed suite and before spending another fixer or reviewer turn. A closed or superseded issue retires without a failure tag.
+- Hitting the daily spot limit no longer strands a sweep. If a worktree disappears before a sweep gets a launcher, another checkout can evaluate its own ledger the same day. Cached baseline failures and entries superseded before baseline tests start spend no spot slot. A failed baseline is remembered for up to 24 hours, so a repaired test environment gets another chance even at the same commit.
+- Session summaries call changes in PRs proposed fixes. The merge watcher checks GitHub's state before recording a merge. Older logs alone cannot confirm a merge. A fast watcher can no longer overwrite a job’s final result while recording a stop reason.
+- Claude Code starts a ledger sync after a confirmed T3 merge in the same repository. When automatic annotations are off, the PR prompt includes `--pick`. The test fixtures isolate inherited Claude Code and Codex settings.
+
 ## [3.14.0] - 2026-12-20
 
 A second command for the fixer, for a repo whose test command cannot run in the fixer's sandbox.

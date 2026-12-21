@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # post-bash-dispatch.sh — the plugin's single PostToolUse(Bash) hook. It also
-# receives T3 Code's pull-request tool (mcp__t3-code__pull_request_create,
-# since 3.12.0), which opens a pull request with no Bash call and takes the
-# first route only.
+# receives T3 Code's pull-request create and merge tools. They take the PR
+# suggestion and background sync routes respectively.
 #
 # Routes on the executed command:
 #   gh pr create            → record line-matched entries as SUGGESTIONS
@@ -34,8 +33,7 @@
 #
 # Exit code: 0 always (additive; never blocks).
 # Output: via fi_emit_post_context (hookSpecificOutput JSON on both harnesses).
-# Opt-outs: FOUND_ISSUES_AUTO_ANNOTATE=off (prompt-only legacy behavior —
-#           old post-pr-create/post-git-commit scan+prompt, verbatim below),
+# Opt-outs: FOUND_ISSUES_AUTO_ANNOTATE=off (prompt-only legacy behavior),
 #           FOUND_ISSUES_POST_PR_STATE=off (skip merge-route sync).
 
 set -euo pipefail
@@ -56,7 +54,7 @@ if [[ -f "$__fi_hook_dir/../lib/hook-gate.sh" ]] \
   fi_gate_has commit \
     || { fi_gate_has gh && fi_gate_has create merge close reopen; } \
     || [[ "$input" == *AUTOFIX-QUEUED* || "$input" == *AUTOFIX-SWEEP-DUE* ]] \
-    || [[ "$input" == *mcp__t3-code__pull_request_create* ]] \
+    || [[ "$input" == *mcp__t3-code__pull_request_create* || "$input" == *mcp__t3-code__pull_request_merge* ]] \
     || exit 0
 fi
 
@@ -66,19 +64,17 @@ get_field() {
   printf '%s' "$input" | jq -r "$1 // empty" 2>/dev/null || true
 }
 
-# One tool besides Bash comes here: T3 Code's own pull-request tool
-# (hooks.json registers it). A pull request opened that way never passes
-# through a `gh pr create` Bash call, so it has no command and can take the
-# pr-create route only.
+# The T3 pull-request tools have no Bash command to classify.
 tool_name="$(get_field '.tool_name')"
-t3_pr=0
+t3_pr=0 t3_merge=0
 case "$tool_name" in
   Bash) ;;
   mcp__t3-code__pull_request_create) t3_pr=1 ;;
+  mcp__t3-code__pull_request_merge) t3_merge=1 ;;
   *) exit 0 ;;
 esac
 cmd=""
-if (( t3_pr )); then
+if (( t3_pr || t3_merge )); then
   # With environmentId the tool acts in a thread on ANOTHER machine: that pull
   # request comes from that machine's checkout, not from the one holding this
   # ledger, even when both are clones of one repository.
@@ -117,9 +113,8 @@ if ! declare -F fi_emit_post_context >/dev/null 2>&1; then
 fi
 
 # ============ legacy fallback prompts (FOUND_ISSUES_AUTO_ANNOTATE=off) =====
-# Moved verbatim from the retired post-pr-create.sh / post-git-commit.sh
-# matching-scan + prompt bodies (same silent-exit guards, same
-# lib/parse-entries.sh sourcing). Only the variable plumbing changed
+# Adapted from the retired post-pr-create.sh / post-git-commit.sh
+# matching-scan + prompt bodies. The variable plumbing changed
 # (pr_num arrives as $1 / commit defaults to HEAD, since the shared block
 # above already resolved FI_BIN/lib_dir and the caller already extracted
 # pr_num). Guard clauses `return` (not `exit`) and the prompt body is
@@ -190,7 +185,8 @@ legacy_pr_prompt() {
   printf '%s' "## found-issues — PR #$pr_num touches files referenced by [open] entries
 
 $matching
-If your PR addresses any of these, run \`/found-issues:annotate-pr $pr_num\` now.
+If your PR addresses any of these, confirm those entries with:
+  found-issues annotate-pr $pr_num --pick <path:line>[,...]
 The format-enforcer hook will block bare \`PR #$pr_num\` references — only
 the canonical \`(PR: $repo_id#$pr_num)\` annotation is accepted."
 }
@@ -561,7 +557,7 @@ if [[ "$input" == *AUTOFIX-QUEUED* || "$input" == *AUTOFIX-SWEEP-DUE* ]] \
   fi
 fi
 
-# ============ route: gh pr merge/close/reopen → background sync ============
+# ============ route: PR state change → background sync ============
 # Evaluated LAST and non-exclusively (no early exit): this route produces no
 # ctx text of its own, so ordering it after the pr-create/git-commit routes
 # above doesn't change what gets emitted — it only changes WHEN the
@@ -579,8 +575,28 @@ fi
 # `gh pr create ... && gh pr merge N --auto` never reached the annotation
 # routes at all, since they sat below this one's exit. Moving this route
 # last and dropping its exit fixes that.
-if [[ "$cmd_unquoted" =~ (^|[[:space:];|&])gh[[:space:]]+pr[[:space:]]+(merge|close|reopen)([[:space:]]|$) ]]; then
-  if [[ "${FOUND_ISSUES_POST_PR_STATE:-on}" != "off" ]]; then
+# T3 returns state=open while waiting for checks and null when the result
+# couldn't be read back. Require a confirmed merge in this checkout's repo.
+t3_merge_confirmed() (
+  local origin_slug
+  [[ -f "$lib_dir/repo-id.sh" ]] || return 1
+  source "$lib_dir/repo-id.sh"
+  origin_slug="$(fi_repo_id)" || return 1
+  printf '%s' "$input" | jq -e --arg origin "$origin_slug" '
+    .tool_response
+    | if type == "string" then fromjson else . end
+    | if type == "object" then select(.isError != true) | .structuredContent // .content // . else . end
+    | if type == "array" then
+        select(length == 1) | .[0] | select(.type == "text") | .text | fromjson
+      else . end
+    | select(.host == "github.com" and .state == "merged")
+    | .repository | ascii_downcase == ($origin | ascii_downcase)
+  ' >/dev/null 2>&1
+)
+
+if [[ "${FOUND_ISSUES_POST_PR_STATE:-on}" != "off" ]]; then
+  if [[ "$cmd_unquoted" =~ (^|[[:space:];|&])gh[[:space:]]+pr[[:space:]]+(merge|close|reopen)([[:space:]]|$) ]] \
+    || { (( t3_merge )) && t3_merge_confirmed; }; then
     if [[ -n "${FOUND_ISSUES_AUTOSYNC_CMD:-}" ]]; then
       ( bash -c "$FOUND_ISSUES_AUTOSYNC_CMD" >/dev/null 2>&1 & ) >/dev/null 2>&1
     else

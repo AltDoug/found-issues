@@ -154,14 +154,28 @@ fix_it() { sed -i.bak 's/ - / + /' "$WT/src/calc.sh"; rm -f "$WT/src/calc.sh.bak
   run "$FI_BIN" autofix merge-when-green 7
   [ "$status" -eq 1 ]
   [[ "$output" == *"checks failed"* ]]
+  [ ! -e "$ST/merged/7" ]
   export GH_MOCK_PR_VIEW=$'7\t{"state":"OPEN","headRefOid":"abc123","statusCheckRollup":[{"conclusion":"SUCCESS"},{"state":"SUCCESS"}]}'
   export FOUND_ISSUES_AUTOFIX_MERGE_POLLS=3
   run "$FI_BIN" autofix merge-when-green 7
   [ "$status" -eq 0 ]
   grep -q '^pr merge 7 --squash --repo foo/bar --match-head-commit abc123$' "$GH_MOCK_TRACE"
+  [[ "$output" == *"merge unverified"* ]]
+  [ ! -e "$ST/merged/7" ]
+  export GH_MOCK_MERGE_STATE=MERGED
+  run "$FI_BIN" autofix merge-when-green 7
+  [ "$status" -eq 0 ]
+  [ "$(cat "$ST/merged/7")" = 'foo/bar#7' ]
+  unset GH_MOCK_MERGE_STATE
+  rm "$ST/merged/7"
+  export GH_MOCK_PR_VIEW=$'7\t{"state":"CLOSED","statusCheckRollup":[]}'
+  run "$FI_BIN" autofix merge-when-green 7
+  [ "$status" -eq 0 ]
+  [ ! -e "$ST/merged/7" ]
   export GH_MOCK_PR_VIEW=$'7\t{"state":"MERGED","statusCheckRollup":[]}'
   run "$FI_BIN" autofix merge-when-green 7
   [ "$status" -eq 0 ]
+  [ "$(cat "$ST/merged/7")" = 'foo/bar#7' ]
 }
 
 @test "autofix ship: a ledger the fixer deleted is restored, never shipped as a deletion" {
@@ -376,6 +390,8 @@ if [[ "$1 $2" == "pr view" && " $* " == *" autoMergeRequest "* ]]; then
   printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
   printf '%s\n' "${LOOK_AUTO:-true}"; exit 0
 fi
+# A state-only confirmation after merge is not another CI poll.
+if [[ "$1 $2" == "pr view" && " $* " == *" --json state --jq .state "* ]]; then echo MERGED; exit 0; fi
 if [[ "$1 $2" == "pr view" ]]; then
   printf '%s\n' "$*" >>"$GH_MOCK_TRACE"
   n=$(( $(cat "$LOOK_N" 2>/dev/null || echo 0) + 1 )); printf '%s' "$n" >"$LOOK_N"
@@ -793,6 +809,27 @@ refusal_keeps_waiting() {
   [ "$(grep -c '^merge_stop=' "$ST/done/$ID")" -eq 1 ]
   grep -q '^merge_stop=gh refused the merge: first line second line$' "$ST/done/$ID"
   ! grep -q '^second line' "$ST/done/$ID" || false
+}
+
+@test "merge note: a fast watcher never overwrites the running job's final result" {
+  fi_af_item_set "$ST/running/$ID" pr 7
+  # Let the run finish between the watcher's read and write. A write to
+  # running/ from an old snapshot would erase result and finished.
+  finish_run() {
+    printf 'result=shipped: PR #7, 2 fixed\nfinished=1234567890\n' >>"$ST/running/$ID"
+    command mv "$ST/running/$ID" "$ST/done/$ID"
+  }
+  sleep() { finish_run; }
+  mv() {
+    if [[ "$2" == "$ST/running/$ID" ]]; then finish_run; touch "$TMP/wrote-running"; fi
+    command mv "$@"
+  }
+  _fi_af_mwg_note 7 foo/bar "checks pending"
+  [ ! -e "$TMP/wrote-running" ]
+  [ ! -e "$ST/running/$ID" ]
+  grep -Fx 'result=shipped: PR #7, 2 fixed' "$ST/done/$ID"
+  grep -Fx 'finished=1234567890' "$ST/done/$ID"
+  grep -Fx 'merge_stop=checks pending' "$ST/done/$ID"
 }
 
 @test "merge note: an item that already finished is not recreated under running/" {

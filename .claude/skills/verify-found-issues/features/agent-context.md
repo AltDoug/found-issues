@@ -8,9 +8,9 @@ sources:
   - lib/rules-full.md
   - skills/rules/SKILL.md
 proven-with: hand-built hook payloads (no Claude Code or Codex)
-proven: 2026-11-27
-proven-hash: 63beb74e1127
-proven-sources: dd68e34ab295
+proven: 2026-12-20
+proven-hash: 2ffc45de90d9
+proven-sources: 8e5b6f52544c
 ---
 
 ## What it is
@@ -44,6 +44,7 @@ $F registered "$SB" SessionStart session-start
 $F run "$SB" "found-issues log --critical 'src/app.sh:3 — empty name'; found-issues log 'src/util.py:2 — no zero check'; found-issues log 'release/naming — two names'"
 $F hook "$SB" session-start '{"session_id":"s9","source":"startup","cwd":"__REPO__"}'
 $F has "$SB" '# found-issues — agent rules'
+$F has "$SB" 'Only Claude Code sends a next-prompt reminder.'
 $F has "$SB" '## found-issues — 1 critical · 2 other'
 $F has "$SB" 'src/app.sh:3 — empty name'
 $F has "$SB" 'release/naming — two names'

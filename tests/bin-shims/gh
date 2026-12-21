@@ -120,6 +120,7 @@ case "$cmd $sub" in
     # `--json autoMergeRequest` (the guard's "is auto-merge on?" look): on by
     # default, GH_MOCK_AUTO_MERGE=false for a PR without it.
     if [[ " $* " == *" autoMergeRequest "* ]]; then printf '%s\n' "${GH_MOCK_AUTO_MERGE:-true}"; exit 0; fi
+    if [[ "$jq_filter" == .state && -n "${GH_MOCK_MERGE_STATE:-}" ]]; then printf '%s\n' "$GH_MOCK_MERGE_STATE"; exit 0; fi
     pr_num="${filtered_args[2]:-}"
     if [[ -n "${GH_MOCK_PR_VIEW:-}" ]]; then
       while IFS=$'\t' read -r mock_num mock_json; do

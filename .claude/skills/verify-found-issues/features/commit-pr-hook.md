@@ -5,14 +5,14 @@ sources:
   - hooks/post-bash-dispatch.sh
   - lib/annotate.sh
 proven-with: hand-built hook payloads (no Claude Code or Codex), mock gh
-proven: 2026-11-27
-proven-hash: b99ba5e850f8
-proven-sources: 7e1352c57948
+proven: 2026-12-20
+proven-hash: 88509880930c
+proven-sources: 1cf70a75f40f
 ---
 
 ## What it is
 
-After the agent runs `git commit` or `gh pr create`, or opens a pull request with T3 Code's own tool (`mcp__t3-code__pull_request_create`), the hook looks at what changed. When exactly one open entry cites a touched file **and** the change hits that entry's cited line, it writes a non-closing suggestion on it. Otherwise it writes nothing and lists the candidates for the agent to judge. After `gh pr merge`, `close` or `reopen` it starts a background `sync`.
+After the agent runs `git commit` or `gh pr create`, or opens a pull request with T3 Code's own tool (`mcp__t3-code__pull_request_create`), the hook looks at what changed. When exactly one open entry cites a touched file **and** the change hits that entry's cited line, it writes a non-closing suggestion on it. Otherwise it writes nothing and lists the candidates for the agent to judge. After `gh pr merge`, `close` or `reopen` it starts a background `sync`. A confirmed merge from T3 Code also starts sync.
 
 ## Parts
 
@@ -23,13 +23,13 @@ After the agent runs `git commit` or `gh pr create`, or opens a pull request wit
 | The same two lines, with no Bash call at all | A pull request opened with T3 Code's tool | a payload with `tool_name` `mcp__t3-code__pull_request_create` and the tool's result in `tool_response` |
 | `needs annotation judgment`, `[shares a touched file with another entry]`, ledger unchanged | Two entries cite a touched file | log a second entry on the same file |
 | `[cited line not touched by this change]`, ledger unchanged | One entry, other lines changed | a diff that misses the cited line |
-| A prompt only, ledger unchanged. Commit: names `--pick`. PR: `PR #7 touches files referenced by [open] entries` | Suggestions switched off | `FOUND_ISSUES_AUTO_ANNOTATE=off` before the hook name |
+| A prompt with `--pick`, ledger unchanged | Suggestions switched off | `FOUND_ISSUES_AUTO_ANNOTATE=off` before the hook name |
 | **No output**, and a background `sync` runs | A PR changed state | command `gh pr merge 7`, `close` or `reopen` |
 | No output, no sync | That route switched off | `FOUND_ISSUES_POST_PR_STATE=off` before the hook name |
 
 ## How to get to it
 
-Claude Code or Codex fires it after every Bash tool call (PostToolUse). Claude Code also fires it after T3 Code's `pull_request_create` tool; that tool has no command, so only the PR route can run. To make a suggestion closing, the agent runs the printed `--pick` command (annotate.md); sync then closes it once it lands (sync.md).
+Claude Code or Codex fires it after every Bash tool call (PostToolUse). Claude Code also fires it after T3 Code's `pull_request_create` tool; that tool has no command, so only the PR route can run. Claude Code invokes the same hook after T3 Code’s `pull_request_merge` and only a confirmed local merge starts sync. To make a suggestion closing, the agent runs the printed `--pick` command (annotate.md); sync then closes it once it lands (sync.md).
 
 ## Driving it
 
@@ -138,6 +138,7 @@ $F snap "$SB" after-merge
 $F run "$SB" "found-issues log 'src/app.sh:3 — greets with an empty name' && git add -A && git commit -qm ledger && echo '# x' >> src/app.sh && git commit -qam change"
 $F hook "$SB" FOUND_ISSUES_AUTO_ANNOTATE=off "GH_MOCK_PR_VIEW="$'8\tsrc/app.sh' "GH_MOCK_PR_FILES="$'8\tsrc/app.sh' post-bash-dispatch '{"tool_name":"Bash","cwd":"__REPO__","session_id":"s3","tool_input":{"command":"gh pr create --fill"},"tool_response":{"stdout":"https://github.com/fi-sandbox/demo/pull/8"}}'
 $F has "$SB" 'PR #8 touches files referenced by [open] entries'
+$F has "$SB" 'found-issues annotate-pr 8 --pick'
 $F lacks "$SB" 'PR-auto' "$L"
 $F hook "$SB" FOUND_ISSUES_AUTO_ANNOTATE=off post-bash-dispatch '{"tool_name":"Bash","cwd":"__REPO__","session_id":"s2","tool_input":{"command":"git commit -am change"},"tool_response":{"stdout":"[main __HEAD__] change"}}'
 $F has "$SB" '--pick'
@@ -145,11 +146,34 @@ $F lacks "$SB" 'commit-auto' "$L"
 $F snap "$SB" annotate-off
 ```
 
+T3 merge route with pending auto-merge as the control. The mock always reports the PR as merged when queried, so the ledger would close before the second hook if a pending response launched sync.
+
+```bash
+set -eo pipefail
+F=.claude/skills/verify-found-issues/scripts/fi-sandbox.sh; export FOUND_ISSUES_AUTOFIX=off
+eval "$($F new t3-merge-hook --github)"; trap '$F rm "$SB"' EXIT
+L=docs/found-issues.md
+MERGED=$'7\t{"state":"MERGED","baseRefName":"main","mergedAt":"2026-01-01T12:00:00Z","isDraft":false}'
+PAY='{"tool_name":"mcp__t3-code__pull_request_merge","cwd":"__REPO__","session_id":"s1","tool_input":{"number":7,"auto":true},"tool_response":{"host":"github.com","repository":"fi-sandbox/demo","number":7,"state":"open"}}'
+$F registered "$SB" PostToolUse post-bash-dispatch mcp__t3-code__pull_request_merge
+$F run "$SB" "found-issues log 'src/util.py:2 — divide has no zero check' && GH_MOCK_PR_VIEW=\$'7\\tsrc/util.py' GH_MOCK_PR_FILES=\$'7\\tsrc/util.py' found-issues annotate-pr 7 --pick src/util.py:2"
+$F hook "$SB" "GH_MOCK_PR_VIEW=$MERGED" post-bash-dispatch "$PAY"
+$F silent "$SB"
+sleep 3
+$F count "$SB" 1 '- [open] ' "$L"
+$F snap "$SB" before-merge
+$F hook "$SB" "GH_MOCK_PR_VIEW=$MERGED" post-bash-dispatch "${PAY/\"open\"/\"merged\"}"
+$F silent "$SB"
+$F run "$SB" 'for i in $(seq 1 40); do grep -q "^- \[fixed\]" docs/found-issues.md && break; sleep 0.25; done'
+$F match "$SB" '^- \[fixed\] .*\(PR: fi-sandbox/demo#7\)' "$L"
+$F snap "$SB" after-merge
+```
+
 ## What proves it works
 
 - Commit block: the first call prints JSON naming `(commit-auto: SHA)` and the `--pick` command, and the entry is still `[open]`; the repeat prints nothing; sync closes nothing; `--pick` turns the suggestion into `(commit: SHA)`; a bad sha exits 1.
 - PR block: only the single-entry, line-hit case writes `(PR-auto: ...)`. The other two print `needs annotation judgment` with the reason and write nothing. The T3 Code payload gives the same suggestion and `--pick` line with no Bash command in it; a pull request in another repository and a failed create print nothing and write nothing; `hooks/hooks.json` registers the hook for that tool.
-- Merge block: with the route off the entry stays open; with it on it becomes `[fixed] ... (PR: fi-sandbox/demo#7)`. With suggestions off, both routes print a prompt and write nothing.
+- Merge block: with the route off the entry stays open; with it on it becomes `[fixed] ... (PR: fi-sandbox/demo#7)`. With suggestions off, both routes print the `--pick` command and write nothing. T3 starts sync only after a confirmed local merge.
 - The first block also checks that `hooks/hooks.json` registers the hook for Bash: a hook nobody registers never fires.
 
 ## Gotchas
@@ -159,6 +183,5 @@ $F snap "$SB" annotate-off
 - Two entries citing one file are never auto-suggested.
 - A pull request opened with T3 Code's tool on another machine (`environmentId` in the tool input) is skipped: it comes from that machine's checkout. Covered by `tests/post-bash-dispatch.bats`, not by the blocks here.
 - The merge-route mock answers MERGED whatever the command was, so a `close` or `reopen` payload would show that a sync starts, not how a really closed PR is handled.
-- Broken: with `FOUND_ISSUES_AUTO_ANNOTATE=off` the PR prompt says to run `/found-issues:annotate-pr N` without `--pick` (`hooks/post-bash-dispatch.sh:172`), and without it only a non-closing suggestion is written. The commit prompt names `--pick`. Logged in `docs/found-issues.md` on 2026-11-27.
 - The PR candidate message gives the `--pick` / `--all` instructions twice. Cosmetic, and not logged.
 - Not driven: `close` and `reopen`, and the auto-fix launch markers (auto-fix stays off). The `hooks.json` lines are read, not fired: only a real session shows the host calling the hook, and for T3 Code's tool only a real T3 thread shows which shape `tool_response` arrives in (the hook reads the JSON text, the object and content blocks alike; `tests/post-bash-dispatch.bats` has one test per shape).

@@ -14,6 +14,9 @@ _fi_af_usage() {
 Usage: found-issues autofix <command>
   on | off                    Clear or set the kill switch (all repos)
   status                      Queue, running, today's count, recent results
+  report [--all] [--days N] [--check-prs]
+                              Outcomes and usage (default 30 days, local only)
+                              --check-prs looks up unverified PRs on GitHub
   summary [--peek]            What finished since the last interactive session
   ready                       Test command, measured base run, run limit, verdict
   cancel <id>                 Stop a queued or running item (and its background run);
@@ -132,7 +135,10 @@ _fi_af_end() {
 # touches a file of an earlier batch's PR) and FI_AF_OUTCOME_TEXT; on approved
 # the worktree holds the verified change and FI_AF_TREE its staged tree.
 _fi_af_fix_loop() {
-  local id="$1" engine="$2" n feedback="" why="" tlog ref p
+  local id="$1" engine="$2" n feedback="" why="" tlog ref p test_rc
+  local FI_AF_RECHECK_TEST_SPOT="" FI_AF_TEST_SKIPPED=""
+  # shellcheck disable=SC2034,SC2154  # The test guard and item reader are sourced.
+  [[ "$AFI_kind" != spot ]] || FI_AF_RECHECK_TEST_SPOT=1
   ref="${AFI_base_sha:-origin/$AFI_base}"
   FI_AF_OUTCOME="" FI_AF_OUTCOME_TEXT=""
   # Read once, before any fixer of this loop has run, like the test command:
@@ -141,6 +147,9 @@ _fi_af_fix_loop() {
   FI_AF_FIXCMD="$(fi_af_fixer_test_command "$AFI_wt" 2>/dev/null)" || FI_AF_FIXCMD=""
   for n in 1 2; do
     touch "$FI_AF_ST/lock" 2>/dev/null || true
+    if [[ "$AFI_kind" == spot ]] && ! fi_af_local_eligible; then
+      FI_AF_OUTCOME=stale FI_AF_OUTCOME_TEXT="$FI_AF_WHY"; return 0
+    fi
     if ! fi_af_run_budget_left "$engine"; then
       why="$(fi_af_spent_text "$engine")"; break
     fi
@@ -173,7 +182,12 @@ _fi_af_fix_loop() {
       return 0
     fi
     tlog="$FI_AF_RUNS/$id.tests$n.log"
-    if ! fi_af_tests_pass "$AFI_wt" "$FI_AF_TESTCMD" "$tlog"; then
+    test_rc=0
+    fi_af_tests_pass "$AFI_wt" "$FI_AF_TESTCMD" "$tlog" || test_rc=$?
+    if ! fi_af_test_spot_eligible; then
+      FI_AF_OUTCOME=stale FI_AF_OUTCOME_TEXT="$FI_AF_TEST_SKIPPED"; return 0
+    fi
+    if (( test_rc != 0 )); then
       why="tests fail"; feedback="The test command failed."$'\n'"$(fi_af_test_report "$tlog" 20)"
       continue
     fi
@@ -271,6 +285,7 @@ _fi_af_next_queued() {
   for f in "$FI_AF_ST"/queue/*; do
     [[ -f "$f" ]] || continue
     [[ "${f##*/}" == "${1:-}" ]] && continue
+    if [[ "${2:-0}" == 3 && "$(_fi_af_field "$f" kind)" != sweep ]]; then continue; fi
     n="$(_fi_af_field "$f" wait_next 2>/dev/null || true)"
     [[ "$n" =~ ^[0-9]+$ ]] && (( n > now )) && continue
     printf '%s' "${f##*/}"; return 0
@@ -288,7 +303,7 @@ _fi_af_on_signal() {
 
 # Launcher A: run <id>, then drain the queue while claims succeed.
 _fi_af_run() {
-  local id="$1" engine_opt="$2" rc next tried=" "
+  local id="$1" engine_opt="$2" rc next tried=" " capped=0
   export FI_AF_PID=$$
   trap _fi_af_on_signal INT TERM HUP
   # A mistyped id must not silently drain everything else (operator
@@ -304,16 +319,16 @@ _fi_af_run() {
     rc=0
     _fi_af_run_one "$id" "$engine_opt" || rc=$?
     case $rc in
-      # The capped marker tells the Stop-hook fallback not to relaunch today.
+      # Keep draining sweeps under their own limit. Stop skips capped spots too.
       3) : >"$FI_AF_ST/day/$(fi_today).capped" 2>/dev/null || true
-         printf 'Auto-fix: daily cap reached; %s waits for tomorrow.\n' "$id"; return 3 ;;
+         printf 'Auto-fix: daily cap reached; %s waits for tomorrow.\n' "$id"; capped=3 ;;
       4) printf 'Auto-fix: another run holds this repo; %s stays queued.\n' "$id"; return 4 ;;
       7) printf 'Auto-fix: engine error (%s); %s stays queued.\n' "$FI_AF_WHY" "$id"; return 7 ;;
       # A waiting item stays queued; the loop moves on to the next one.
       8) printf 'Auto-fix: %s waits (%s).\n' "$id" "$FI_AF_WHY" ;;
     esac
     [[ -f "$FI_AF_ST/done/$id" ]] && { fi_af_item_read "$FI_AF_ST/done/$id"; printf '%s: %s\n' "$id" "$AFI_result"; }
-    next="$(_fi_af_next_queued "$id" || true)"
+    next="$(_fi_af_next_queued "$id" "$capped" || true)"
     # An item the claim could not move (rc 1 with its file still queued)
     # must not come back round: stop rather than spin. The queue helper skips
     # only the current id, so remember every id this drain has attempted.
@@ -321,6 +336,7 @@ _fi_af_run() {
     [[ "$tried" == *" $next "* ]] && break
     id="$next"
   done
+  return "$capped"
 }
 
 cmd_autofix() {
@@ -509,6 +525,8 @@ cmd_autofix() {
     status)
       fi_af_context || return 1
       fi_af_status ;;
+    report)
+      fi_af_report "$@" ;;
     ready)
       fi_af_ready_report ;;
     ""|-h|--help|help) _fi_af_usage ;;

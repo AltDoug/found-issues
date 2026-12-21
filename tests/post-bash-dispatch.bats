@@ -84,7 +84,7 @@ run_hook_raw() { # $1=raw json
   export GH_MOCK_PR_VIEW=$'7\tsrc/foo.py'
   run run_hook 'gh pr create' 'https://github.com/org/repo/pull/7'
   [ "$status" -eq 0 ]
-  [[ "$output" == *"/found-issues:annotate-pr 7"* ]]
+  [[ "$output" == *"found-issues annotate-pr 7 --pick <path:line>[,...]"* ]]
   run grep -q '(PR:' docs/found-issues.md
   [ "$status" -ne 0 ]
 }
@@ -97,7 +97,7 @@ run_hook_raw() { # $1=raw json
   run run_hook 'gh pr create' 'https://github.com/org/repo/pull/7'
   [ "$status" -eq 0 ]
   [[ "$output" == *"src/target.py:42"* ]]
-  [[ "$output" == *"/found-issues:annotate-pr 7"* ]]
+  [[ "$output" == *"found-issues annotate-pr 7 --pick <path:line>[,...]"* ]]
 }
 
 @test "pr create: an incomplete PR file list is surfaced to the agent" {
@@ -116,7 +116,7 @@ run_hook_raw() { # $1=raw json
   export GH_MOCK_PR_VIEW=$'7\t'"$(fi_pr_file_list 100 50)"
   run run_hook 'gh pr create' 'https://github.com/org/repo/pull/7'
   [ "$status" -eq 0 ]
-  [[ "$output" == *"/found-issues:annotate-pr 7"* ]]
+  [[ "$output" == *"found-issues annotate-pr 7 --pick <path:line>[,...]"* ]]
   [[ "$output" == *"not checked"* ]]
 }
 
@@ -228,7 +228,7 @@ run_t3_hook() { # $1=tool_response as raw JSON, $2=tool name (optional)
   export GH_MOCK_PR_VIEW=$'7\tsrc/foo.py'
   run run_t3_hook "$T3_OK"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"/found-issues:annotate-pr 7"* ]]
+  [[ "$output" == *"found-issues annotate-pr 7 --pick <path:line>[,...]"* ]]
   run grep -q '(PR' docs/found-issues.md
   [ "$status" -ne 0 ]
 }
@@ -628,6 +628,52 @@ _make_other_repo() {
 }
 
 # --- ported from the retired tests/post-pr-state.bats ---
+
+run_t3_merge() {
+  run_hook_raw "$(jq -nc --argjson response "$1" --arg env "${2:-}" \
+    '{hook_event_name:"PostToolUse", tool_name:"mcp__t3-code__pull_request_merge",
+      tool_input:{number:7, auto:true, environmentId:$env}, tool_response:$response}')"
+}
+
+@test "t3 pr merge: a confirmed local merge starts background sync" {
+  marker="$TMP/sync-marker"
+  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
+  merge='{"host":"github.com","repository":"org/repo","number":7,"state":"merged"}'
+  for shape in "$merge" "$(jq -nc --argjson m "$merge" '{structuredContent:$m}')" \
+    "$(jq -nc --arg m "$merge" '[{type:"text",text:$m}]')" "$(jq -nc --arg m "$merge" '$m')"; do
+    run run_t3_merge "$shape"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    for i in 1 2 3 4 5; do [ -f "$marker" ] && break; sleep 1; done
+    [ -f "$marker" ]
+    rm "$marker"
+  done
+}
+
+@test "t3 pr merge: pending, unread, failed, or unrelated events do not sync" {
+  marker="$TMP/sync-marker"
+  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
+  merge='{"host":"github.com","repository":"org/repo","number":7,"state":"merged"}'
+  for shape in "${merge/merged/open}" "${merge/merged/closed}" \
+    "${merge/\"merged\"/null}" "${merge/org\/repo/other\/repo}" \
+    "${merge/github.com/git.example}" \
+    "$(jq -nc --argjson m "$merge" '{isError:true, structuredContent:$m}')"; do
+    run run_t3_merge "$shape"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
+  run run_t3_merge "$merge" remote-machine
+  [ "$status" -eq 0 ]
+  FOUND_ISSUES_POST_PR_STATE=off run run_t3_merge "$merge"
+  [ "$status" -eq 0 ]
+  sleep 1
+  [ ! -e "$marker" ]
+}
+
+@test "t3 pr merge: Claude PostToolUse registers the dispatcher" {
+  jq -e '.hooks.PostToolUse[] | select(.matcher == "mcp__t3-code__pull_request_merge")
+    | .hooks[].command | contains("post-bash-dispatch.sh")' "$TEST_REPO_ROOT/hooks/hooks.json"
+}
 
 @test "post-pr-state: fires sync on 'gh pr merge'" {
   marker="$TMP/sync-marker"

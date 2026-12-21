@@ -383,7 +383,8 @@ fi_af_inflight_check() {
 }
 
 # Spec §5.1: still [open], fixable now, no fix reference, never failed.
-fi_af_eligible() {
+# Keep this local check cheap enough to repeat at test and model boundaries.
+fi_af_local_eligible() {
   FI_AF_WHY=""
   fi_af_find_entry || { FI_AF_WHY="entry is no longer [open]"; return 1; }
   if fi_af_inflight_check "$AFI_key"; then
@@ -405,6 +406,11 @@ fi_af_eligible() {
   if [[ -z "$fixable" ]]; then
     FI_AF_WHY="entry is not fixable now (fix: ${FE_fixtag:-none})"; return 1
   fi
+  return 0
+}
+
+fi_af_eligible() {
+  fi_af_local_eligible || return 1
   # Last: it is network I/O, and its key compare re-parses FE_*.
   if fi_af_open_pr_fixing; then
     FI_AF_WHY="fix in flight in PR #$FI_AF_DUP_PR"; return 1
@@ -662,11 +668,19 @@ fi_af_redmemo_path() { # <landing branch>
   else printf '%s/base-red.nobase' "$FI_AF_ST"; fi
 }
 
-# Ledger lib/autofix-queue.sh:621: a memo goes only when its branch later runs
-# green, so a deleted or abandoned branch kept its file forever. Each memo
-# written prunes the ones nobody wrote or read (the known-red path touches
-# them) for FI_AF_REDMEMO_DAYS days, default 14; a branch still red after that
-# pays one extra suite run.
+# Infrastructure can recover with no new commit. Both queue paths read the
+# same memo for 24 hours from the failed run. Hits never extend its life.
+fi_af_redmemo_read() {
+  local file stamp now
+  file="$(fi_af_redmemo_path "$1")"
+  [[ -f "$file" ]] || return 1
+  stamp="$(fi_file_mtime "$file")" || return 1
+  now="$(date +%s)" || return 1
+  [[ "$stamp" =~ ^[0-9]+$ ]] && (( stamp <= now && now - stamp < 86400 )) || return 1
+  cat "$file" 2>/dev/null
+}
+
+# Prune abandoned branches' memos on write, after 14 days by default.
 fi_af_redmemo_prune() {
   local days="${FI_AF_REDMEMO_DAYS:-14}"
   [[ "$days" =~ ^[0-9]+$ ]] || days=14
@@ -710,18 +724,28 @@ _fi_af_base_red_why() { # <test command>
 # worktree is reset after, so nothing the tests left reaches a fixer's diff.
 fi_af_base_tests() {
   local id="$1" t rc=0 log="$FI_AF_RUNS/$1.base-tests.log" red key=""
+  local FI_AF_RECHECK_TEST_SPOT="" FI_AF_TEST_SKIPPED=""
+  [[ "$AFI_kind" != spot ]] || FI_AF_RECHECK_TEST_SPOT=1
   red="$(fi_af_redmemo_path "${AFI_base:-}")"
   FI_AF_BASE_WHY="" FI_AF_BASE_MEMO="" FI_AF_BASE_FLAKY=""
-  t="$(fi_af_test_command "$AFI_wt" 2>/dev/null)" || return 0
+  if ! fi_af_test_spot_eligible; then
+    FI_AF_BASE_WHY="$FI_AF_TEST_SKIPPED"
+    return 1
+  fi
+  if ! t="$(fi_af_test_command "$AFI_wt" 2>/dev/null)"; then
+    [[ "$AFI_kind" != spot ]] || fi_af_cap_take spot "$id"
+    return 0
+  fi
   # 3.6.0: a base found red is remembered by commit and test command, so the
   # next item on the same base retires without running the suite again.
   [[ -n "${AFI_base_sha:-}" ]] && key="$AFI_base_sha $t"
-  if [[ -n "$key" && -f "$red" && "$(cat "$red" 2>/dev/null)" == "$key" ]]; then
+  if [[ -n "$key" && "$(fi_af_redmemo_read "${AFI_base:-}")" == "$key" ]]; then
     FI_AF_BASE_WHY="$(_fi_af_base_red_why "$t")" FI_AF_BASE_MEMO=1
-    touch "$red" 2>/dev/null || true
     fi_af_log "$id" "tests fail at base: known red at ${AFI_base_sha:0:7} ($t), not re-run"
     return 1
   fi
+  # fi_af_run_tests charges once, only after the slot wait and recheck.
+  [[ "$AFI_kind" != spot ]] || FI_AF_RECHECK_TEST_SPOT=first
   # A red base is re-run once (fi_af_tests_pass): a flake is not red.
   local took
   FI_AF_LAST_RUN_START="$(date +%s)"
@@ -730,6 +754,10 @@ fi_af_base_tests() {
   # readiness record and no red-base memo.
   if [[ -n "${FI_AF_SLOT_ABORTED:-}" ]]; then
     FI_AF_BASE_WHY="finished while waiting for the test slot"
+    return 1
+  fi
+  if ! fi_af_test_spot_eligible; then
+    FI_AF_BASE_WHY="$FI_AF_TEST_SKIPPED"
     return 1
   fi
   # 3.9.0: the repo's readiness record (lib/autofix-ready.sh), timed on the
@@ -1047,7 +1075,6 @@ fi_af_claim() {
     fi_af_finish "$id" failed "$FI_AF_WHY"
     return 6
   fi
-  fi_af_cap_take spot "$id"
   fi_af_item_set "$r" wt_retries ""
   fi_af_item_set "$r" wt "$AFI_wt"
   fi_af_item_set "$r" branch "$AFI_branch"

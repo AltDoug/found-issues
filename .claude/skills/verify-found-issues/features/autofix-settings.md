@@ -1,13 +1,14 @@
 ---
 feature: Auto-fix settings and status
-also-called: config, autofix status, autofix ready
+also-called: config, autofix status, autofix ready, autofix report
 sources:
   - lib/autofix-config.sh
   - lib/autofix-status.sh
   - lib/autofix-ready.sh
-proven: 2026-11-28
-proven-hash: 198b5059965c
-proven-sources: db8005763fb1
+  - lib/autofix-report.sh
+proven: 2026-12-20
+proven-hash: bf4d0e57cde5
+proven-sources: 61a63f0c50aa
 ---
 
 ## What it is
@@ -22,6 +23,7 @@ Reads and sets auto-fix options in git config, and says whether this repo is abl
 | `Set found-issues.autofix.dailyFixes = 3 (local)` | Sets one, validated | `config autofix.dailyFixes 3` |
 | `takes a whole number of 1 or more` (exit 2) | Refuses a bad value | `config autofix.dailyFixes abc` |
 | A `verdict:` line | Why auto-fix can or cannot run here | `found-issues autofix ready` |
+| Completed outcomes and recorded usage | Reads local job history | `autofix report --all --days 7` |
 | Queued, running, done today | The queue | `autofix status`, in a GitHub repo |
 | A switch for every repo | Stops and resumes auto-fix | `autofix off`, `autofix on` |
 
@@ -49,9 +51,32 @@ $F is "$SB" '3'
 $F run "$SB" 'found-issues autofix ready'
 $F has "$SB" 'auto-fix: off (FOUND_ISSUES_AUTOFIX=off)'
 $F has "$SB" 'verdict: waiting: no test command'
+$F run "$SB" 'found-issues autofix report --all --days 7'
+$F is "$SB" 'No completed auto-fix runs in the last 7 days.'
 $F run "$SB" 'found-issues autofix status' || true
 $F rc "$SB" 1
 $F has "$SB" 'autofix: not in a GitHub repo'
+```
+
+Compare offline results with a GitHub lookup using the sandbox's mock. An
+old watcher log is insufficient evidence even when its text says merged.
+
+```bash
+set -eo pipefail
+F=.claude/skills/verify-found-issues/scripts/fi-sandbox.sh; export FOUND_ISSUES_AUTOFIX=off
+eval "$($F new report-history --github)"; trap '$F rm "$SB"' EXIT
+state="$SB/home/.claude/found-issues/autofix/fi-sandbox__demo/done"
+logs="$SB/home/.cache/found-issues/autofix/fi-sandbox__demo/runs"
+mkdir -p "$state" "$logs"
+printf 'id=abc\nslug=fi-sandbox/demo\nkind=sweep\nfixed=3\nresult=shipped: PR #7, merge auto\nfinished=%s\n' "$(date +%s)" >"$state/abc"
+echo 'merged PR #7' >"$logs/spawn.log"
+$F run "$SB" 'found-issues autofix report'
+$F has "$SB" '1 completed, 0 merged, 1 unverified'
+$F gone "$SB" "$SB/gh-calls.log"
+$F run "$SB" "GH_MOCK_PR_VIEW=\$'7\\t{\"state\":\"MERGED\"}' found-issues autofix report --check-prs"
+$F has "$SB" '1 completed, 1 merged, 0 unverified'
+$F has "$SB" '3 fixes in merged PRs'
+$F count "$SB" 1 'pr view 7 --repo fi-sandbox/demo' "$SB/gh-calls.log"
 ```
 
 ## What proves it works

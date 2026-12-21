@@ -134,13 +134,31 @@ fi_af_diff() {
 # fi_af_child starts the watchdog's clock, so a wait never counts against it.
 fi_af_run_tests() {
   local rc=0
-  FI_AF_CHILD_TIMEDOUT=""
+  FI_AF_CHILD_TIMEDOUT="" FI_AF_TEST_SKIPPED=""
   fi_af_slot_acquire "$1" "$3" || return 75
+  if ! fi_af_test_spot_eligible; then
+    fi_af_slot_release
+    return 75
+  fi
+  if [[ "${FI_AF_RECHECK_TEST_SPOT:-}" == first ]]; then
+    fi_af_cap_take spot "$AFI_id"
+    FI_AF_RECHECK_TEST_SPOT=1
+  fi
   # The measured base time (fi_af_base_tests) leaves the wait out too.
   FI_AF_LAST_RUN_START="$(date +%s)"
   fi_af_child "$3" "$3.err" "$1" bash -c "unset FOUND_ISSUES_AUTOFIX_CHILD FOUND_ISSUES_AUTOFIX_TIMEOUT_SECS FI_AF_CALLER_PATH; PATH=$(printf '%q' "${FI_AF_CALLER_PATH:-$PATH}"); $2" || rc=$?
   fi_af_slot_release
   return "$rc"
+}
+
+# Spot baselines and verification opt in. A stale entry is a skipped test,
+# separate from a failing test or cancellation while waiting for the slot.
+fi_af_test_spot_eligible() {
+  [[ -n "${FI_AF_RECHECK_TEST_SPOT:-}" ]] || return 0
+  [[ -z "${FI_AF_TEST_SKIPPED:-}" ]] || return 1
+  fi_af_local_eligible && return 0
+  FI_AF_TEST_SKIPPED="$FI_AF_WHY"
+  return 1
 }
 
 # 3.4.3: a red suite after a change is re-run once before it counts. A flaky
@@ -153,7 +171,8 @@ fi_af_tests_pass() {
   # is timed on its own.
   fi_af_run_tests "$wt" "$cmd" "$log" || rc=$?
   (( rc == 0 )) && return 0
-  [[ -z "${FI_AF_CHILD_TIMEDOUT:-}" && -z "${FI_AF_SLOT_ABORTED:-}" ]] || return "$rc"
+  [[ -z "${FI_AF_CHILD_TIMEDOUT:-}" && -z "${FI_AF_SLOT_ABORTED:-}" && -z "${FI_AF_TEST_SKIPPED:-}" ]] || return "$rc"
+  fi_af_test_spot_eligible || return 75
   first="$(fi_af_test_failures "$log" | head -n 1)"
   mv -f "$log" "${log%.log}.first.log" 2>/dev/null || true
   fi_af_log "$AFI_id" "tests failed (${first:-exit $rc}); re-running once"
@@ -523,7 +542,7 @@ fi_af_merge_when_green() {
   fi
   local lrc landed=0 ci_wait=0 greens=0 green_sha="" settled
   for (( i = 0; i < polls; i++ )); do
-    v="$(gh pr view "$n" --repo "$slug" --json state,statusCheckRollup,mergeable,baseRefName,headRefName,headRefOid --jq "$jqf" 2>/dev/null || true)"
+    v="$(gh pr view "$n" --repo "$slug" --json state,statusCheckRollup,mergeable,baseRefName,headRefName,headRefOid --jq "$jqf" 2>/dev/null)" || v=""
     IFS='|' read -r st ck mg ho br hr <<<"$v" || true
     [[ "$st $ck" == "OPEN fail" && "$mg" != CONFLICTING ]] || red_sha=""
     [[ "$st $ck" == "OPEN green" ]] || { greens=0 green_sha=""; }
@@ -548,7 +567,9 @@ fi_af_merge_when_green() {
       nones=0 greens=0 green_sha=""; sleep "$pause"; continue
     fi
     case "$st $ck" in
-      MERGED*|CLOSED*) printf 'PR #%s is already %s\n' "$n" "$st"; return 0 ;;
+      "MERGED "*|"CLOSED "*)
+        [[ "$st" != MERGED ]] || _fi_af_mwg_receipt "$n" "$slug"
+        printf 'PR #%s is already %s\n' "$n" "$st"; return 0 ;;
       "OPEN none")
         nones=$((nones + 1))
         # An empty list is green only for a repo with no CI that would report
@@ -636,7 +657,7 @@ _fi_af_is_watcher() {
   [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 1
   cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
   cmd="$(printf '%s ' "$cmd" | tr '[:upper:]' '[:lower:]')"
-  [[ "$cmd" =~ merge-when-green[[:space:]]+$n[[:space:]] ]] || return 1
+  [[ "$cmd" =~ merge-when-green[[:space:]]+${n}[[:space:]] ]] || return 1
   slug="$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')"
   if [[ "$cmd" == *"--repo "* && -n "$slug" ]]; then
     [[ "$cmd" == *"--repo $slug "* ]] || return 1
@@ -738,13 +759,35 @@ _fi_af_mwg_disarm() {
   fi
 }
 
+# Best-effort evidence for autofix report, independent of run log rotation.
+_fi_af_mwg_receipt() {
+  local n="$1" slug="$2" dir tmp
+  [[ "$n" =~ ^[1-9][0-9]*$ && "$slug" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 0
+  fi_af_root
+  dir="$FI_AF_ROOT/${slug//\//__}/merged"
+  [[ ! -L "${dir%/*}" && ! -L "$dir" && ! -d "$dir/$n" ]] || return 0
+  mkdir -p "$dir" 2>/dev/null || return 0
+  tmp="$(mktemp "$dir/.receipt.XXXXXX" 2>/dev/null)" || return 0
+  printf '%s#%s\n' "$slug" "$n" >"$tmp" && mv -f "$tmp" "$dir/$n" || rm -f "$tmp"
+  return 0
+}
+
 # Squash-merge <N>; a refusal's message is kept in FI_AF_MWG_ERR. With a head
 # sha, GitHub refuses the merge when the head has moved since it was read.
 _fi_af_mwg_merge() {
   local n="$1" slug="$2" sha="${3:-}" extra=()
   [[ "$sha" =~ ^[0-9a-f]+$ ]] && extra=(--match-head-commit "$sha")
   if FI_AF_MWG_ERR="$(gh pr merge "$n" --squash --repo "$slug" ${extra[@]+"${extra[@]}"} 2>&1 >/dev/null)"; then
-    printf 'merged PR #%s\n' "$n"; return 0
+    # A successful request can put a PR in a merge queue. Only a confirmed
+    # state gets a receipt or the exact line older logs used for a merge.
+    local state
+    if state="$(gh pr view "$n" --repo "$slug" --json state --jq .state 2>/dev/null)" && [[ "$state" == MERGED ]]; then
+      _fi_af_mwg_receipt "$n" "$slug"
+      printf 'merged PR #%s\n' "$n"
+    else
+      printf 'requested merge of PR #%s (merge unverified)\n' "$n"
+    fi
+    return 0
   fi
   [[ -z "$FI_AF_MWG_ERR" ]] || printf '%s\n' "$FI_AF_MWG_ERR" >&2
   return 1
@@ -1034,42 +1077,31 @@ _fi_af_mwg_ledger() {
   git -C "$wt" add -- "$p"
 }
 
-# Record on the item whose PR is <N> why its merge watcher stopped, so
-# `autofix status` shows it beyond spawn.log (merge_stop=<text>); an empty
-# <why> clears a stop reason an earlier watcher left (the PR got merged).
-# No item found (a PR from before items, or another repo's) = nothing
-# recorded. Item writers other than the run lock holder write lock-free (the
-# hooks do too), so this relies on fi_af_item_set's own guards: it never
-# recreates a file that moved away, and its temp file is dot-named in the same
-# folder, so no done/* or running/* glob can see it. done/ is looked at first
-# (a finished item no longer moves); a running/ file that a finish moved to
-# done/ meanwhile is not left behind as a second copy.
-_fi_af_mwg_note() {
-  local n="$1" slug="${2:-}" why="$3" f pr res id d
+# Only write a finished item. A fast watcher rewriting running/ can replace
+# the run's final result or timestamp with its earlier snapshot. Give an
+# in-progress finish five seconds, then leave the reason in the log alone.
+_fi_af_mwg_note() (
+  local n="$1" slug="${2:-}" why="$3" f i
   [[ -n "$slug" ]] || slug="$(fi_repo_id 2>/dev/null || true)"
   [[ -n "$slug" ]] || return 0
   fi_af_dirs "$slug" 2>/dev/null || return 0
   why="${why//$'\n'/ }"; why="${why//$'\r'/ }"
-  for d in done running; do
-    for f in "$FI_AF_ST/$d"/*; do
-      [[ -f "$f" ]] || continue
-      pr="$(_fi_af_field "$f" pr)" || pr=""
-      res="$(_fi_af_field "$f" result)" || res=""
-      if [[ "$pr" == "$n" || "$res" == *"PR #$n" || "$res" == *"PR #$n "* ]]; then
-        if [[ -z "$why" ]]; then
-          [[ -n "$(_fi_af_field "$f" merge_stop)" ]] || continue
-        fi
-        fi_af_item_set "$f" merge_stop "$why" || true
-        id="${f##*/}"
-        if [[ "$d" == running && -f "$FI_AF_ST/done/$id" ]]; then
-          rm -f "$f"
-          fi_af_item_set "$FI_AF_ST/done/$id" merge_stop "$why" || true
-        fi
-      fi
+  for f in "$FI_AF_ST"/running/*; do
+    [[ -f "$f" && "$(_fi_af_field "$f" pr)" == "$n" ]] || continue
+    for (( i=0; i<20; i++ )); do
+      [[ -f "$f" && ! -f "$FI_AF_ST/done/${f##*/}" ]] || break
+      sleep 0.25
     done
   done
+  for f in "$FI_AF_ST"/done/*; do
+    [[ -f "$f" ]] && fi_af_item_read "$f" || continue
+    if [[ "$AFI_pr" == "$n" || "$AFI_result" == *"PR #$n" || "$AFI_result" == *"PR #$n "* ]]; then
+      [[ -n "$why$AFI_merge_stop" ]] || continue
+      fi_af_item_set "$f" merge_stop "$why" || true
+    fi
+  done
   return 0
-}
+)
 
 # `autofix disarm-auto [--apply]`: this repo's open auto-fix PRs that still
 # have GitHub auto-merge on (armed by a version before 3.13.1). Lists them;

@@ -46,6 +46,12 @@ unset XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME
 # A suite run from a Claude Code hook inherits CLAUDE_PROJECT_DIR, which the
 # CLI prefers over the test's cwd, so list/status read the real ledger.
 unset FOUND_ISSUES_AUTOFIX_CHILD FI_AF_PID CLAUDE_PROJECT_DIR
+# Tests needing a particular interactive or headless entrypoint set it themselves.
+unset CLAUDE_CODE_ENTRYPOINT
+# Auto engine detection sees any CODEX_* variable as a Codex session.
+# Keep inherited host settings out of the fixture, including CODEX_HOME.
+for fi_var in "${!CODEX_@}"; do unset "$fi_var"; done
+unset fi_var
 # a shell that exports either would turn the Stop block on in every test
 unset FOUND_ISSUES_STOP_REMINDER FOUND_ISSUES_STOP_REMINDER_EVERY_TURN
 # 3.13.0: a suite run by auto-fix inherits the held test slot and the applied
