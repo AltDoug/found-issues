@@ -20,7 +20,7 @@ fn variants(dir: &Path, name: &str) -> io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn in_dir(dir: &Path) -> io::Result<Option<PathBuf>> {
+pub fn in_dir(dir: &Path) -> io::Result<Option<PathBuf>> {
     let exact = dir.join("docs/found-issues.md");
     if exact.is_file() {
         return Ok(Some(exact));
@@ -38,7 +38,7 @@ fn in_dir(dir: &Path) -> io::Result<Option<PathBuf>> {
     Ok(dotfile.is_file().then_some(dotfile))
 }
 
-fn find(start: &Path, confined: bool) -> io::Result<Option<PathBuf>> {
+pub fn find(start: &Path, confined: bool) -> io::Result<Option<PathBuf>> {
     let root = match start.canonicalize() {
         Ok(root) if root.is_dir() => root,
         Ok(_) => return Ok(None),
@@ -79,42 +79,84 @@ impl Warnings {
     }
 }
 
-pub fn entries(data: &str, filter: Option<Status>) -> (Vec<Entry<'_>>, Warnings) {
-    let mut result = Vec::new();
+// Keep a single parsed record at a time, including for a full JSON export.
+pub fn write_json(out: impl io::Write, data: &str, filter: Option<Status>) -> io::Result<()> {
+    use serde::Serializer;
     let mut warnings = Warnings::default();
-    let mut conflict = false;
-    for (index, line) in data.lines().enumerate() {
-        if line.starts_with("<<<<<<< ") {
-            conflict = true;
+    serde_json::Serializer::new(out).collect_seq(scan(data, filter, &mut warnings))?;
+    Ok(())
+}
+
+pub fn visit<'a>(
+    data: &'a str,
+    filter: Option<Status>,
+    use_entry: impl FnMut(Entry<'a>),
+) -> Warnings {
+    let mut warnings = Warnings::default();
+    scan(data, filter, &mut warnings).for_each(use_entry);
+    warnings
+}
+
+// Git permits short conflict-marker-size values. Match complete tokens so
+// Markdown tags and block quotes outside a conflict stay ordinary text.
+fn marker(line: &str, ch: char) -> usize {
+    let rest = line.trim_start_matches(ch);
+    let width = line.len() - rest.len();
+    if width >= 7 || rest.is_empty() || rest.starts_with(' ') {
+        width
+    } else {
+        0
+    }
+}
+
+fn scan<'a: 'w, 'w>(
+    data: &'a str,
+    filter: Option<Status>,
+    warnings: &'w mut Warnings,
+) -> impl Iterator<Item = Entry<'a>> + 'w {
+    let mut depth = 0usize;
+    let mut width = 0;
+    data.lines().enumerate().filter_map(move |(index, line)| {
+        let start = marker(line, '<');
+        if start > 0 {
+            if depth == 0 {
+                width = start;
+            }
+            depth += 1;
             warnings.conflicts += 1;
-        } else if line.starts_with(">>>>>>> ") {
-            conflict = false;
-        } else if !conflict {
+        } else if depth > 0 && marker(line, '>') == width {
+            depth -= 1;
+        } else if depth == 0 && line.starts_with(">>>>>>>") {
+            warnings.conflicts += 1;
+        } else if depth == 0 {
             if let Some(entry) = parse(index + 1, line) {
                 if filter.is_none() || filter == Some(entry.status) {
-                    result.push(entry);
+                    return Some(entry);
                 }
             } else if line.starts_with("- [") && line.contains(']') {
                 warnings.unknown_statuses += 1;
             }
         }
-    }
-    (result, warnings)
+        None
+    })
 }
 
 pub fn read(start: &Path, confined: bool) -> io::Result<String> {
     let Some(path) = find(start, confined)? else {
         return Ok(String::new());
     };
-    let data = fs::read_to_string(path)?;
+    Ok(normalize(fs::read_to_string(path)?))
+}
+
+pub fn normalize(data: String) -> String {
     let control = |c: char| c.is_ascii_control() && !matches!(c, '\n' | '\t');
     if !data.contains(control) {
-        return Ok(data);
+        return data;
     }
     // The last line may end in CR without the LF that followed other lines.
     let data = data.strip_suffix('\r').unwrap_or(&data);
     // Dropping a control could turn "P<ESC>R" into a confirmed reference.
-    Ok(data.replace("\r\n", "\n").replace(control, "�"))
+    data.replace("\r\n", "\n").replace(control, "�")
 }
 
 #[cfg(test)]
@@ -124,7 +166,8 @@ mod tests {
     #[test]
     fn an_unclosed_conflict_never_returns_either_side() {
         let data = "- [open] 2026-12-21 a — x\r\n<<<<<<< HEAD\n- [fixed] 2026-12-21 b — y\n=======\n- [open] 2026-12-21 c — z";
-        let (rows, warnings) = entries(data, None);
+        let mut rows = vec![];
+        let warnings = visit(data, None, |row| rows.push(row));
         assert_eq!(warnings.conflicts, 1);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].path, Some("a"));

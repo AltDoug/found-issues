@@ -85,6 +85,7 @@ jobs:
       # the job built to validate it.
       meta: ${{ steps.filter.outputs.meta || steps.force.outputs.meta }}
       reader: ${{ steps.filter.outputs.reader }}
+      preview: ${{ steps.filter.outputs.preview }}
       # Two-tier OS matrix (2026-07-20 CI-cost work): PR iterations run the
       # suite on ubuntu only (1x rate); the full macos+ubuntu matrix runs on
       # push-to-main, the weekly canary, and manual dispatch. macOS bills
@@ -153,6 +154,8 @@ jobs:
               - 'CHANGELOG.md'
             reader:
               - 'evals/reader/**'
+            preview:
+              - 'v4/**'
 
   bats:
     needs: changes
@@ -202,6 +205,12 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/reader-build
         run: bash evals/reader/check.bash
+
+      - name: Check local tracking and the three preview packages
+        if: (needs.changes.outputs.preview == 'true' || needs.changes.outputs.reader == 'true') && runner.os != 'Windows'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/reader-build
+        run: bash v4/check.bash
 
       - name: Configure git identity (required for tests that commit)
         run: |

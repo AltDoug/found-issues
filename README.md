@@ -14,7 +14,7 @@
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-orange.svg)](https://docs.claude.com/en/docs/claude-code/plugins)
 [![Codex plugin](https://img.shields.io/badge/Codex-plugin-black.svg)](AGENTS.md#installing-for-codex)
 
-**7 lifecycle hooks · 14 slash commands · 2224 tests on Linux/macOS · zero manual bookkeeping**
+**7 lifecycle hooks · 14 slash commands · 2226 tests on Linux/macOS · zero manual bookkeeping**
 
 ![demo](hero.gif)
 
@@ -39,49 +39,55 @@ line merges.
 
 ## Install
 
-Run these in Claude Code, then start a new session:
+For the current 3.x plugin, check that Bash, Git and `jq` are on your PATH.
+Run `jq --version` first. If it fails, install jq before setup. GitHub PR
+features also need an authenticated `gh`. The [4.0 development preview](v4/README.md)
+is separate and does not replace this installation.
+
+### Claude Code
+
+Run these in Claude Code, then start a new session.
 
 ```
 /plugin marketplace add AltDoug/claude-plugins
 /plugin install found-issues
 ```
 
-Zero config — logging starts working immediately. One recommended step:
+The plugin starts tracking in the new session. Run setup once to choose
+how to see open issues.
 
 ```
 /found-issues:setup
 ```
 
-That wires the statusline counter (so open issues stay visible at a
-glance), the optional `/fi` shortcut, and the optional git pre-commit
-hook. SSH install errors and update/uninstall details: [footnotes below](#install-notes).
+Setup offers a statusline counter, a `/fi` shortcut and a Git pre-commit
+hook. See [install notes](#install-notes) for SSH errors, updates and removal.
 
 ### Codex
 
-found-issues is dual-harness — the same plugin installs into OpenAI
-Codex:
+Run this block in Bash or zsh. It uses the path returned by Codex, so it
+works before `found-issues` is on your PATH. Tested with Codex CLI 0.179.0.
 
+```bash
+jq --version &&
+codex plugin marketplace add AltDoug/claude-plugins &&
+fi_install=$(codex plugin add found-issues@altdoug-plugins --json) &&
+fi_root=$(jq -ers 'select(length == 1) | .[0]
+  | select(.pluginId == "found-issues@altdoug-plugins")
+  | .installedPath | select(startswith("/") and length > 1)' <<<"$fi_install") &&
+fi_cli="$fi_root/bin/found-issues" &&
+"$fi_cli" install-codex-hooks --codex-home "${CODEX_HOME:-$HOME/.codex}"
 ```
-codex plugin marketplace add AltDoug/claude-plugins
-codex plugin add found-issues
-found-issues install-codex-hooks
-```
 
-`install-codex-hooks` is a required one-time step (its entries survive
-`codex plugin update` since 2.10.3; re-run it when a release adds a
-hook): Codex 0.144.5 removed plugin-bundled hooks, so
-found-issues wires SessionStart / format-enforcer / branch-guard /
-annotator / first-touch into Codex's own `$CODEX_HOME/hooks.json` instead. Then start a
-new Codex session. The ledger (`docs/found-issues.md`) is shared across
-harnesses with no migration or sync step — a repo worked on from both
-Claude Code and Codex is just one ledger. Skills are available as
-`$fi-log`, `$fi-sync`, `$fi-status`, etc. Run `/hooks` once in Codex to
-trust the new hook entries; `found-issues doctor` checks the wiring. Details
-and the one gap (no statusline on Codex): [`AGENTS.md`](AGENTS.md#installing-for-codex).
+Start a fresh Codex session and open `/hooks`. For 3.x, review the **user**
+entries that start with `env FOUND_ISSUES_HARNESS=codex`. These include
+Codex patch handling. Leave the duplicate plugin entries off. Trust only
+commands you recognize. Use `$fi-status` to check the shared Markdown ledger.
 
-**Upgrading to 3.16** — rerun `found-issues install-codex-hooks` and
-review the new entries in `/hooks`. These add T3 PR creation, confirmed
-merges and a quiet reminder on the next prompt after a successful patch.
+To check wiring and trust from the same terminal, run
+`FOUND_ISSUES_CODEX_HOME="${CODEX_HOME:-$HOME/.codex}" "$fi_cli" doctor`.
+When upgrading to 3.16, rerun the block and review the prompt and T3 entries.
+See [Codex installation and removal](AGENTS.md#installing-for-codex).
 
 ### Gemini via Antigravity CLI
 
@@ -100,16 +106,21 @@ This targets Google's `agy` CLI, not the older standalone `gemini` executable.
 
 ## Quick start
 
-Just work normally — Claude logs out-of-scope findings on its own. To
-poke the system:
+**Keep sensitive details out of the ledger.** Anyone who can read a commit
+can read its `docs/found-issues.md`. Entries can enter your agent's context.
+If you use model-assisted fixes or review, your provider can also receive
+source code, diffs and test output. Omit secrets, customer data and private
+security disclosures. Use a private reporting channel for sensitive bugs.
+
+Try asking your agent in an open project.
 
 > *"What's open in found-issues?"* · *"Show me the critical ones"* ·
-> *"Run /found-issues:fix"*
+> *"What evidence do we have for the first one?"*
 
-At the start of each new session the hook loads the agent rules plus a short
-ledger summary (the critical entries and a status line); a file's own open
-entries appear when you first read or edit it. Plain-English queries work
-without any command, and `found-issues list` shows everything.
+At the start of each new session the hook loads the agent rules and a short
+ledger summary. Claude Code shows a file's open issues when you first read or edit
+it. The Codex user hook checks successful patches. You can ask in plain
+English or run `found-issues list` for the open issues.
 
 ## What it does
 

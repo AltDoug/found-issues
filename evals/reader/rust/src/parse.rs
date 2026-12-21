@@ -158,14 +158,47 @@ fn append(field: &mut Option<String>, value: &str) {
 }
 
 fn recognized(key: &str, value: &str) -> bool {
-    match key {
-        "fix" => matches!(value, "small" | "medium" | "large"),
-        "PR" | "PR-auto" | "PR-closed" | "commit" | "commit-auto" | "commit-stale" | "verified"
-        | "fixed" | "closure" | "renamed-from" | "touched" | "defer-cycle" | "reason"
-        | "mute-until" | "suggested" | "decide" | "decided" | "manual" | "until"
-        | "autofix-failed" | "hold" => true,
-        _ => false,
+    if key == "fix" {
+        return matches!(value, "small" | "medium" | "large");
     }
+    annotation_key(key)
+}
+
+fn annotation_key(key: &str) -> bool {
+    matches!(
+        key,
+        "fix"
+            | "PR"
+            | "PR-auto"
+            | "PR-closed"
+            | "commit"
+            | "commit-auto"
+            | "commit-stale"
+            | "verified"
+            | "fixed"
+            | "closure"
+            | "renamed-from"
+            | "touched"
+            | "defer-cycle"
+            | "reason"
+            | "mute-until"
+            | "suggested"
+            | "decide"
+            | "decided"
+            | "manual"
+            | "until"
+            | "autofix-failed"
+            | "hold"
+    )
+}
+
+// A new observation cannot carry 3.x control tags, even in the middle
+// of the description. Some older tools search the whole record.
+pub fn contains_annotation(text: &str) -> bool {
+    text.split('(').skip(1).any(|s| {
+        s.split_once(':')
+            .is_some_and(|(key, _)| annotation_key(key.trim()))
+    })
 }
 
 impl<'a> Entry<'a> {

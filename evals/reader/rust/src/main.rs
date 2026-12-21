@@ -1,6 +1,4 @@
-mod ledger;
-mod parse;
-mod summary;
+use found_issues_reader::{ledger, parse, summary};
 
 use parse::Status;
 use std::env;
@@ -85,15 +83,14 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
 
 fn run(opts: Options) -> io::Result<()> {
     let data = ledger::read(&opts.start, opts.summary)?;
-    let (rows, warnings) = ledger::entries(&data, opts.filter);
     let mut output = io::BufWriter::new(io::stdout().lock());
     if opts.summary {
         serde_json::to_writer(
             &mut output,
-            &summary::select(&rows, opts.path.as_deref(), warnings),
+            &summary::page(&data, opts.path.as_deref(), 1, |_| None),
         )?;
     } else {
-        serde_json::to_writer(&mut output, &rows)?;
+        ledger::write_json(&mut output, &data, opts.filter)?;
     }
     output.write_all(b"\n")?;
     output.flush()

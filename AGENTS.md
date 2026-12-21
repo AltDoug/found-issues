@@ -5,9 +5,11 @@ follow these instructions exactly. **Do not improvise.**
 
 ## How to install
 
-This is a dual-harness plugin for Claude Code and OpenAI Codex. Install
-via the plugin marketplace, then start a new session before running
-setup (the plugin's hooks load at session boundary):
+These instructions cover the released 3.x plugin. Verify Bash, Git and
+`jq` are available before installation. If `jq --version` fails, stop
+and report the missing prerequisite. GitHub PR features also require
+authenticated `gh`. For Codex use [the Codex steps](#installing-for-codex)
+instead. In Claude Code, install through the marketplace.
 
 ```
 /plugin marketplace add AltDoug/claude-plugins
@@ -34,7 +36,7 @@ The plugin handles:
 
 - File copying into the user's plugin cache
 - Hook registration into their settings
-- CLI binary placement onto PATH
+- The bundled CLI in the plugin cache. Check PATH separately in a terminal.
 - Injecting the agent rules into context every session (SessionStart hook)
 
 **Do NOT**:
@@ -66,15 +68,38 @@ is sloppy UX — one italic line is the compromise (v0.1.10).
 
 ## Installing for Codex
 
-found-issues is dual-harness: the same plugin installs into OpenAI Codex.
+Use Bash or zsh and the intended Codex profile. The following block was
+tested with Codex CLI 0.179.0. It checks the installation result and uses
+the bundled CLI without changing PATH. Stop if any step fails.
 
-```
-codex plugin marketplace add AltDoug/claude-plugins
-codex plugin add found-issues
+```bash
+jq --version &&
+codex plugin marketplace add AltDoug/claude-plugins &&
+fi_install=$(codex plugin add found-issues@altdoug-plugins --json) &&
+fi_root=$(jq -ers 'select(length == 1) | .[0]
+  | select(.pluginId == "found-issues@altdoug-plugins")
+  | .installedPath | select(startswith("/") and length > 1)' <<<"$fi_install") &&
+fi_cli="$fi_root/bin/found-issues" &&
+"$fi_cli" install-codex-hooks --codex-home "${CODEX_HOME:-$HOME/.codex}"
 ```
 
-(Codex CLI subcommands are `add` / `list` / `marketplace` / `remove` — there
-is no `install` / `uninstall`.)
+The explicit home matters on 3.x. The hook installer otherwise uses
+`FOUND_ISSUES_CODEX_HOME` or `~/.codex`. It writes stable shims under
+`found-issues/hooks/` and registers them in that profile's `hooks.json`.
+Rerunning setup is safe. When upgrading to 3.16, review the new prompt
+and T3 PR entries.
+
+Start a new interactive Codex session and open `/hooks`. In 0.179.0 a clean
+3.16.1 profile lists nine user hooks and nine plugin hooks. Review **user**
+commands beginning with `env FOUND_ISSUES_HARNESS=codex`. These handle
+`apply_patch` and the Codex T3 names. Leave the duplicate plugin commands
+off. Never approve trust on the user's behalf. Untrusted hooks can be
+skipped. Check the installation from the same terminal with
+`FOUND_ISSUES_CODEX_HOME="${CODEX_HOME:-$HOME/.codex}" "$fi_cli" doctor`.
+
+The `$fi-status` skill reads the same project ledger as Claude Code.
+Codex has no Found Issues statusline counter. The blocking Stop reminder
+is opt-in. Set `FOUND_ISSUES_STOP_REMINDER=block` to request it.
 
 **Local checkout installs** (not the published marketplace) need a
 `.agents/plugins/marketplace.json` manifest alongside the checkout:
@@ -94,48 +119,6 @@ is no `install` / `uninstall`.)
 
 `source.path` is relative to the marketplace root, which must contain
 `<name>/.codex-plugin/plugin.json`.
-
-Codex CLI 0.144.5 removed the `plugin_hooks` feature — a plugin's own
-`hooks.json` manifest pointer never loads there (verified; see
-`docs/found-issues.md`). Skills still load automatically; hooks do not.
-**Run this once, right after `codex plugin add`, to wire hooks into
-Codex's stable user-level hooks file:**
-
-```
-found-issues install-codex-hooks
-```
-
-This installs SessionStart (rules + ledger injection), the format
-enforcer, the branch-delete guard, the PostToolUse annotator, the
-first-touch file hook and the Stop nudge into `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`;
-override with `--codex-home <path>` or `FOUND_ISSUES_CODEX_HOME`). It's
-idempotent — safe to re-run. Since 2.10.3 each entry runs a stable shim
-under `$CODEX_HOME/found-issues/hooks/` that picks the newest found-issues
-in Codex's plugin cache at run time, so the entries stay byte-identical
-across `codex plugin` updates: no re-run, and no new `/hooks` review, per
-release. (Before 2.10.3 the entries pointed into the versioned cache dir
-and had to be re-installed — and re-trusted — after every update.)
-
-Then start a new Codex session. The SessionStart hook injects the agent
-rules and any open ledger entries; skills are available as `fi-log`,
-`fi-sync`, `fi-status`, etc. (explicitly via `$fi-log` mentions or
-implicitly by description match).
-
-The ledger is the same committed `docs/found-issues.md` in either harness —
-a repo worked on from both Claude Code and Codex shares one ledger with no
-migration or sync step. Known limitation on Codex: no statusline counter
-(Codex has no statusline surface). The Stop-hook marker nudge is off on Codex
-by default, as in Claude Code; `FOUND_ISSUES_STOP_REMINDER=block` turns it on
-(once per session, on a turn that used a tool, read from
-`last_assistant_message`). Since 3.16 a successful patch can arm one quiet reminder on the next
-user prompt. When upgrading from earlier versions, rerun
-`found-issues install-codex-hooks` and review the new prompt and T3 PR
-entries in `/hooks`.
-
-**After installing, trust the hooks:** Codex silently skips new
-`hooks.json` entries until someone reviews them — open an interactive
-Codex session and run `/hooks` once. `found-issues doctor` reports whether
-the Codex hooks are wired, current and trusted.
 
 ## Other agents (Cursor, Aider, plain API)
 
@@ -189,14 +172,16 @@ uninstall, or plugin-private state will be orphaned in `~/.claude/`.
 /plugin marketplace remove altdoug-plugins         # 3. (only if also removing the marketplace)
 ```
 
-On Codex the same order applies, via the `fi-uninstall` skill before the
-platform uninstall:
+On Codex, run the `$fi-uninstall` skill in Codex first. Then run the
+following in the same terminal as setup. In a new terminal, set `fi_cli`
+to the absolute path of `bin/found-issues` under the installed plugin
+root first. Keep the marketplace if other plugins depend on it.
 
-```
-$fi-uninstall                                       # 1. plugin's own cleanup
-found-issues uninstall-codex-hooks                  # 2. remove hooks.json entries
-codex plugin remove found-issues                    # 3. platform uninstall
-codex plugin marketplace remove altdoug-plugins     # 4. (only if also removing the marketplace)
+```bash
+"$fi_cli" uninstall-codex-hooks --codex-home "${CODEX_HOME:-$HOME/.codex}" &&
+codex plugin remove found-issues@altdoug-plugins
+# Optional, only when removing the entire marketplace
+# codex plugin marketplace remove altdoug-plugins
 ```
 
 Why the order: `/plugin uninstall` (Claude Code's built-in command) only
