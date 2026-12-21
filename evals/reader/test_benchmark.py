@@ -68,3 +68,11 @@ class Benchmark(unittest.TestCase):
         values = sorted(range(1, 21), reverse=True)
         self.assertEqual(summarize(values)["median_ms"], 10.5)
         self.assertEqual(summarize(values)["p95_ms"], 19)
+
+    def test_large_mixed_keeps_absolute_line_numbers(self):
+        from fixtures import mixed
+        data, rows = mixed(repetitions=200)
+        self.assertEqual(len(rows), 1000)
+        self.assertEqual(rows[5]["line_no"], 17)
+        self.assertEqual(rows[-1]["line_no"], 2800)
+        self.assertEqual(data.splitlines()[-1].decode(), rows[-1]["raw"])

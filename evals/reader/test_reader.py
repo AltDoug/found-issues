@@ -121,6 +121,33 @@ class Reader(unittest.TestCase):
         validate(self.invoke(), [expected(i, raw, "a", s, line=3)
                                 for i, (raw, s) in enumerate(entries, 1)])
 
+    def test_alternating_plain_and_tagged_records(self):
+        lines = [
+            "- [open] 2026-12-21 file.txt:1 — wait (hold: check)",
+            '- [fixed] [!] 2026-12-21 src/f.py:00-08 — "quoted" — after 2027-01-01  ',
+            "- [deferred] 2026-12-21 topic — later",
+            "- [open] 2026-12-21 a.sh:012 func ~20 — parse() returns",
+            "- [open] 2026-12-21 b.sh fn ~305 — other (fix: intention)",
+            "- [open] 2026-12-21 file.txt:2 — 0",
+        ]
+        self.seed("\n".join(lines).encode())
+        validate(self.invoke("--status=all"), [
+            expected(1, lines[0], "file.txt", "wait", line=1, hold="check"),
+            expected(2, lines[1], "src/f.py", '"quoted" — after 2027-01-01',
+                     critical=True, line=0, line_end=8, status="fixed"),
+            expected(3, lines[2], "topic", "later", status="deferred"),
+            expected(4, lines[3], "a.sh", "parse() returns", line=12),
+            expected(5, lines[4], "b.sh", "other (fix: intention)"),
+            expected(6, lines[5], "file.txt", "0", line=2),
+        ])
+
+    @unittest.skipUnless(os.environ.get("FI_CHECK_V4"), "3.16.1 truncates locations at spaces")
+    def test_path_with_spaces_and_numeric_suffix(self):
+        raw = "- [open] 2026-12-21 src/my file.py:004-008 — keep the full path"
+        self.seed(raw.encode())
+        validate(self.invoke(), [expected(1, raw, "src/my file.py", "keep the full path",
+                                         line=4, line_end=8)])
+
 
 class Oracle(unittest.TestCase):
     def test_rejects_truncation_missing_fields_types_and_order(self):

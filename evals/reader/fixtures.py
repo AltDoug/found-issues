@@ -35,7 +35,7 @@ def simple(count):
     return ("\n".join(lines) + "\n").encode() if count else b"", rows
 
 
-def mixed():
+def mixed(repetitions=1):
     first = ('- [open] [!] 2026-12-21 src/a.py:007-012 — démo "quoted" '
              '(PR-auto: a/b#1) (hold: investigate)')
     later = ("- [deferred] 2026-12-21 src/b.py:4 — wait (reason: blocked) "
@@ -51,7 +51,7 @@ def mixed():
     lines = ["# found-issues", "", first, "- [future] 2026-12-21 not-known — ignore",
              later, "<<<<<<< HEAD", hidden, "=======", hidden, ">>>>>>> remote",
              done, "  a note", bug, other]
-    return "\n".join(lines).encode(), [
+    rows = [
         expected(3, first, "src/a.py", 'démo "quoted"', critical=True, line=7,
                  line_end=12, prs_auto="a/b#1", hold="investigate"),
         expected(5, later, "src/b.py", "wait", status="deferred", line=4,
@@ -63,6 +63,10 @@ def mixed():
         expected(13, bug, "src/x", "parse() returns \tC:\\tmp", line=1, fix_tag="medium"),
         expected(14, other, "src/x", "parse() raises", line=1, decide="keep?",
                  decided="yes", autofix_failed="proof missing"),
+    ]
+    return "\n".join(lines * repetitions).encode(), [
+        dict(row, line_no=row["line_no"] + i * len(lines))
+        for i in range(repetitions) for row in rows
     ]
 
 

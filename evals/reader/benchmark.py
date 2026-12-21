@@ -15,7 +15,7 @@ from time import perf_counter_ns
 
 from fixtures import environment, mixed, simple, validate
 
-CASES = ("0", "1", "200", "1000", "mixed")
+CASES = ("0", "1", "200", "1000", "mixed", "mixed1000")
 
 
 def digest(path):
@@ -77,8 +77,12 @@ def measure(cmd, home, repo):
 
 
 def batch(selected, case, profile, samples):
-    data, expected = mixed() if case == "mixed" else simple(int(case))
-    args = ["list", "--json"] + (["--status=all"] if case == "mixed" else [])
+    args = ["list", "--json"]
+    if case in ("mixed", "mixed1000"):
+        data, expected = mixed(200 if case == "mixed1000" else 1)
+        args.append("--status=all")
+    else:
+        data, expected = simple(int(case))
     times = {name: [] for name in selected}
     peak = dict.fromkeys(selected, 0)
     names = list(selected)
