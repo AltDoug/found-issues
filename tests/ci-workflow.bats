@@ -3,7 +3,7 @@
 #
 # The workflow is the only thing standing between a broken commit and main, and
 # nothing else in the suite asserts on it. These are cheap structural checks of
-# the two properties that, when wrong, fail SILENTLY -- CI stays green and the
+# properties that, when wrong, fail SILENTLY -- CI stays green and the
 # absence of verification is what goes unnoticed.
 
 load 'helpers'
@@ -13,6 +13,33 @@ WORKFLOW="$REPO_ROOT/.github/workflows/test.yml"
 
 @test "ci-workflow: the tests workflow exists" {
   [ -f "$WORKFLOW" ]
+}
+
+@test "ci-workflow: either reader tree selects the trial without losing code exclusions" {
+  # PR #322 changed v4/reader, but 'every' required the same file to also
+  # match evals/reader. Plain 'some' would ignore the exclusions under code.
+  grep -Eq '^[[:space:]]*predicate-quantifier: some-with-excludes$' "$WORKFLOW"
+  local paths
+  paths="$(awk '$1 == "reader:" && NF == 1 { show=1; next }
+    show && $1 != "-" { exit }
+    show { print $2 }' "$WORKFLOW")"
+  grep -Fxq "'evals/reader/**'" <<<"$paths"
+  grep -Fxq "'v4/reader/**'" <<<"$paths"
+  grep -Fxq "'.github/workflows/test.yml'" <<<"$paths"
+}
+
+@test "ci-workflow: reader changes exercise both the trial and the integrated preview" {
+  local steps
+  steps="$(awk '$1 == "-" { gate="" }
+    $1 == "if:" { gate=substr($0, index($0, "if:")) }
+    $1 == "run:" && $2 == "bash" { print $3, gate }' "$WORKFLOW")"
+  grep -Fq "evals/reader/check.bash if: needs.changes.outputs.reader == 'true'" <<<"$steps"
+  grep -Fq "v4/check.bash if: (needs.changes.outputs.preview == 'true' || needs.changes.outputs.reader == 'true')" <<<"$steps"
+}
+
+@test "ci-workflow: manual and scheduled full runs include both 4.0 checks" {
+  grep -Fq 'reader: ${{ steps.filter.outputs.reader || steps.force.outputs.code }}' "$WORKFLOW"
+  grep -Fq 'preview: ${{ steps.filter.outputs.preview || steps.force.outputs.code }}' "$WORKFLOW"
 }
 
 @test "ci-workflow: push-to-main runs are never cancelled by a later push" {
