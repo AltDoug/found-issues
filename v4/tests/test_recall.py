@@ -44,6 +44,63 @@ class Routing(Checkout):
             return message["injectSteps"][0]["systemMessage"]["systemMessage"]
         return message["hookSpecificOutput"]["additionalContext"]
 
+    def test_case_aliases_follow_git_policy_across_lookup_and_reminders(self):
+        self.exe = BIN
+        old = "".join(f"- [open] 2026-12-21 ./READER.PY:4 — case {i}\n" for i in range(7))
+        self.write_ledger(old.encode())
+        for mode in ("false", "true"):
+            self.git("config", "core.ignorecase", mode)
+            for host in HOSTS:
+                with self.subTest(host=host, mode=mode):
+                    message = self.notice(host, "reader.py")
+                    if mode == "true":
+                        self.assertIn("· 7 open ", message)
+                    else:
+                        self.assertIsNone(message)
+                    self.assertIsNone(self.notice(host, "reader.py"))
+            view = json.loads(self.cli("list", "--summary", "--path", "reader.py"))
+            self.assertEqual(7 if mode == "true" else 0, view["open"])
+        second = json.loads(self.cli("list", "--summary", "--path", "reader.py", "--page", "2"))
+        self.assertEqual([6, 7], [row["line_no"] for row in second["items"]])
+        self.assertEqual("./READER.PY", json.loads(self.cli("list", "--json"))[0]["path"])
+        self.assertEqual(old.encode(), self.ledger.read_bytes())
+
+    def test_exact_matches_and_unrelated_names_do_not_invoke_git(self):
+        self.exe = BIN
+        self.write_ledger(b"- [open] 2026-12-21 reader.py:4 \xe2\x80\x94 sample\n")
+        shim = self.base / "git"
+        marker = self.base / "invoked"
+        shim.write_text('#!/bin/sh\n: > "$HOME/invoked"\nexit 1\n')
+        shim.chmod(0o700)
+        self.env["PATH"] = str(self.base)
+        for name, count in (("display.py", 0), ("reader.py", 1)):
+            self.assertEqual(count, json.loads(self.cli("list", "--summary", "--path", name))["open"])
+            self.assertEqual(bool(count), bool(self.notice("claude", name)))
+        self.assertFalse(marker.exists())
+
+    def test_case_aliases_share_one_reminder_even_with_mixed_ledger_spelling(self):
+        self.exe = BIN
+        self.git("config", "core.ignorecase", "true")
+        # On Linux both names can survive canonicalization. Never modify
+        # the original file on a case-insensitive volume.
+        if not (self.root / "READER.PY").exists():
+            (self.root / "READER.PY").write_text("second spelling\n")
+        data = ("- [open] 2026-12-21 reader.py:1 — first\n"
+                "- [open] 2026-12-21 READER.PY:2 — second\n")
+        self.write_ledger(data.encode())
+        for host in HOSTS:
+            self.assertIn("· 2 open ", self.notice(host, "READER.PY"))
+            self.assertIsNone(self.notice(host, "reader.py"))
+
+    def test_non_ascii_legacy_names_are_kept_in_case_alias_lookup(self):
+        self.exe = BIN
+        self.git("config", "core.ignorecase", "true")
+        for opened, old in (("k.py", "K.PY"), ("λ.py", "Λ.PY")):
+            (self.root / opened).write_text("sample\n")
+            self.write_ledger(f"- [open] 2026-12-21 {old}:1 — sample\n".encode())
+            self.assertIn("· 1 open ", self.notice("claude", opened))
+            self.assertEqual(1, json.loads(self.cli("list", "--summary", "--path", opened))["open"])
+
     def test_each_host_exact_hits_misses_and_replays(self):
         fixtures = []
         rows = []

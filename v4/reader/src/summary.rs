@@ -67,8 +67,17 @@ pub fn page(
     number: usize,
     reason: fn(&Entry) -> Option<&'static str>,
 ) -> Summary {
-    let mut result = Summary::default();
     let path = path.map(crate::parse::project_path);
+    matching(data, number, reason, |name| path.is_none() || path == name)
+}
+
+pub fn matching(
+    data: &str,
+    number: usize,
+    reason: fn(&Entry) -> Option<&'static str>,
+    matches: impl Fn(Option<&str>) -> bool,
+) -> Summary {
+    let mut result = Summary::default();
     let offset = number.saturating_sub(1).saturating_mul(LIMIT);
     let rank = |row: &Entry, blocked: bool| {
         let paused = row.hold.is_some() || waiting(row) || blocked;
@@ -80,7 +89,7 @@ pub fn page(
     let mut skip = [0usize; 4];
     if offset != 0 {
         ledger::visit(data, Some(Status::Open), |row| {
-            if path.is_none() || row.summary_path == path {
+            if matches(row.summary_path) {
                 skip[rank(&row, reason(&row).is_some())] += 1;
             }
         });
@@ -93,7 +102,7 @@ pub fn page(
 
     let mut groups: [Vec<_>; 4] = Default::default();
     result.warnings = ledger::visit(data, Some(Status::Open), |row| {
-        if path.is_some() && row.summary_path != path {
+        if !matches(row.summary_path) {
             return;
         }
         result.open += 1;

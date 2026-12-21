@@ -157,8 +157,8 @@ fn list(view: View, mut out: impl Write) -> io::Result<()> {
         "all" => None,
         value => Some(Status::from_name(value).ok_or_else(invalid)?),
     };
-    let data = storage::Ledger::locate(Path::new("."), None)?.read()?;
-    let mut data = ledger::normalize(data);
+    let store = storage::Ledger::locate(Path::new("."), None)?;
+    let mut data = ledger::normalize(store.read()?);
     if !view.json && data.contains(project::unsafe_character) {
         data = data.replace(project::unsafe_character, "�");
     }
@@ -166,7 +166,11 @@ fn list(view: View, mut out: impl Write) -> io::Result<()> {
         ledger::write_json(&mut out, &data, filter)?;
     } else {
         let page = view.page.unwrap_or(1);
-        let result = summary::page(&data, view.file, page, review::reason);
+        let matches = project::path_matcher(&store.base);
+        let result = summary::matching(&data, page, review::reason, |name| {
+            view.file
+                .is_none_or(|file| name.is_some_and(|path| matches(path, file)))
+        });
         if page > 1 && result.items.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

@@ -263,6 +263,23 @@ pub fn path_key(name: &str, ignore_case: bool) -> Cow<'_, str> {
     }
 }
 
+// Lookups work without Git. Only ask it about possible case aliases,
+// once per invocation, and keep exact matching if the policy is unavailable.
+pub fn path_matcher(dir: &Path) -> impl Fn(&str, &str) -> bool + '_ {
+    let policy = std::cell::OnceCell::new();
+    move |a, b| {
+        if a == b {
+            return true;
+        }
+        let alias = if a.is_ascii() && b.is_ascii() {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            path_key(a, true) == path_key(b, true)
+        };
+        alias && *policy.get_or_init(|| flag(dir, "core.ignorecase").unwrap_or(false))
+    }
+}
+
 pub fn relative(s: &str) -> bool {
     !s.is_empty()
         && !s.contains(['\\', ':'])
