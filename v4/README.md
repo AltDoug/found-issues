@@ -130,6 +130,33 @@ sandbox for isolation. Never take a test command from the ledger.
   these checks on this commit. It cannot establish broader correctness,
   usage, merge state or a permanent fix. Normal review and CI still apply.
 
+### When the failing test is missing
+
+Review and approve one new test before running it. Save that exact UTF-8
+file (up to 64 KiB) and the edit in a private folder you own outside Git
+(mode 0700, as created by `mktemp -d`). Use `--regression /absolute/test.py`
+with a case such as `--case test_fi_regression.Rows.test_last`, or
+`--regression /absolute/test.bats` with the exact Bats name. Give only
+passing, committed controls after `--`. Each stage runs those first, then
+runs the new test alone in a fresh copy as `test_fi_regression.py` or
+`fi-regression.bats`. The timeout applies to each invocation.
+
+For Python controls, use a top-level module or a package with committed
+`__init__.py` files. For a new Bats case, print the expected message once
+on the failing line. For example, with `--expect 'wrong output'`, use
+`[[ "$output" == ok ]] || { echo "wrong output"; return 1; }`. A message
+from setup alone can be misleading. Keep it out of fixture logs.
+
+After `reproduced`, copy the returned `proof` value into the edit JSON
+alongside `old` and `new`. Repeat the same check with `--edit`. The value
+identifies the ticket, approved test bytes, expected failure, check
+options and discovered test names. The edit itself is checked separately.
+Changing the runner path or executable metadata also invalidates this
+proof. Dependencies and the operating system are still trusted. The proof
+grants no permissions. The CLI rechecks the original before trying the
+edit. Review the new test separately and include it when landing the
+source patch if appropriate.
+
 ## Local plugin checks
 
 The optional [host test](tests/hosts.py) uses real local plugin managers

@@ -99,7 +99,7 @@ class Profile:
         self.host = host
         self.home = root / "test home"
         self.market = root / "local market"
-        self.home.mkdir()
+        self.home.mkdir(mode=0o700)
         self.market.mkdir()
         self.source = catalog(host, self.market)
         (root / "tmp").mkdir()
@@ -243,6 +243,35 @@ class Profile:
         assert self.run("python3", "-IB", oracle, cwd=copy) == b"additional inputs passed 21845\n"
         print(self.host, "proof 1/4 failed -> 4/4 passed, patch applies", flush=True)
         print(self.host, "independent replay passed 21845 inputs", flush=True)
+        self.prove_new_test(cli, ticket, change, copy, patch)
+
+    def prove_new_test(self, cli, ticket, change, copy, patch):
+        extra = self.home / "additional case.py"
+        extra.write_text(r'''import unittest
+from reader import rows
+
+class Missing(unittest.TestCase):
+    def test_return(self):
+        if rows("A\rB") != ["A\rB"]:
+            self.fail("carriage return was lost")
+''')
+        start = ["fix", ticket, "--regression", extra, "--case", "test_fi_regression.Missing.test_return",
+                 "--expect", "carriage return was lost"]
+        suite = ["--", "python3", "-B", "-m", "unittest", "-v",
+                 "test_rows.Rows.test_terminated_rows", "test_rows.Rows.test_empty_record"]
+        probe = json.loads(cli(*start, *suite))
+        assert probe["status"] == "reproduced" and probe["attempts"] == 0, probe
+        assert (probe["before"]["failed"], probe["before"]["total"]) == (1, 3)
+        edit = self.home / "approved edit.json"
+        edit.write_text(json.dumps(dict(change, proof=probe["proof"])))
+        result = json.loads(cli(*start, "--edit", edit, *suite))
+        assert result["status"] == "checks_passed" and result["attempts"] == 1, result
+        assert (result["after"]["failed"], result["after"]["total"]) == (0, 3)
+        assert result["proof"] == probe["proof"] and result["patch"].encode() == patch
+        assert not (self.repo / "test_fi_regression.py").exists()
+        shutil.copyfile(extra, copy / "test_fi_regression.py")
+        self.run(*suite[1:], "test_fi_regression", cwd=copy)
+        print(self.host, "missing regression verified, independent copy passed", flush=True)
 
     def codex_transition(self, legacy):
         # Use the actual old installer only inside this disposable profile.

@@ -16,8 +16,9 @@ const OUTPUT_LIMIT: u64 = 512 * 1024;
 
 pub struct Suite<'a> {
     pub format: Format,
-    executable: PathBuf,
-    args: &'a [String],
+    pub(super) executable: PathBuf,
+    pub(super) flags: &'a [String],
+    pub(super) targets: &'a [String],
 }
 
 impl<'a> Suite<'a> {
@@ -64,7 +65,8 @@ impl<'a> Suite<'a> {
         Some(Self {
             format,
             executable,
-            args,
+            flags: &args[..args.len() - targets.len()],
+            targets,
         })
     }
 
@@ -85,7 +87,7 @@ impl<'a> Suite<'a> {
                 .is_ok_and(|m| m.dev() == meta.dev() && m.ino() == meta.ino())
         };
         let overlaps = match self.format {
-            Format::Tap => self.args[1..].iter().any(|name| {
+            Format::Tap => self.targets.iter().any(|name| {
                 let file = dir.join(name);
                 !file.is_file() || same(&file)
             }),
@@ -104,7 +106,7 @@ impl<'a> Suite<'a> {
                     }
                     false
                 };
-                self.args[4..].iter().any(|s| module(s)) || cases.into_iter().any(module)
+                self.targets.iter().any(|s| module(s)) || cases.into_iter().any(module)
             }
         };
         if overlaps {
@@ -119,6 +121,8 @@ impl<'a> Suite<'a> {
         checkout: &Path,
         dir: &Path,
         timeout: Duration,
+        regression: Option<&str>,
+        isolate_cache: bool,
     ) -> Result<(i32, String), &'static str> {
         let bin = self
             .executable
@@ -128,10 +132,17 @@ impl<'a> Suite<'a> {
             return Err("Choose an installed test runner outside the checkout.");
         }
         let mut cmd = Command::new(&self.executable);
+        cmd.args(self.flags);
+        if let Some(file) = regression {
+            // Keep the approved interpreter and flags. Run the additional
+            // file alone, never in the process running the existing controls.
+            cmd.arg(file);
+        } else {
+            cmd.args(self.targets);
+        }
         let home = dir.parent().unwrap().join("profile");
         std::fs::create_dir(&home).map_err(|_| "Cannot create the test profile.")?;
         cmd.current_dir(dir)
-            .args(self.args)
             .env_clear()
             .env(
                 "PATH",
@@ -148,6 +159,11 @@ impl<'a> Suite<'a> {
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .process_group(0);
+        // -B permits reads of tracked bytecode. In a clean snapshot without
+        // a cache, keep the interpreter's own standard-library cache fast.
+        if isolate_cache {
+            cmd.env("PYTHONPYCACHEPREFIX", home.join("pycache"));
+        }
         execute(cmd, timeout).map_err(|e| match e.kind() {
             io::ErrorKind::TimedOut => "The test suite timed out.",
             io::ErrorKind::InvalidData => "Invalid test output or output above 512 KiB.",

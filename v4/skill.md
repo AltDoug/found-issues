@@ -11,8 +11,10 @@ Keep the current model and settings. No delegation, background work, retries, pu
 - **Record** a proven defect once with `log 'file:line — expected behavior and observed result'`. Quote the argument safely. Use a current line. No tags, guesses, secrets or private data. Never edit the ledger by hand. Check the result.
 - **Prepare a fix** only on request. Use `review N` for a specific ledger line or `review next` when asked to choose. Match the location and symptom. Stop on a mismatch, warning, block or missing ticket. Get human review for sensitive or broad work.
 
-Read `fix --help`. Agree on one attempt, the exact failing case, expected diagnostic and passing controls. Tests run with the user's access. Only run approved checks on trusted code. Without a supported suite, explain the gap and stop.
+Read `fix --help`. Agree on one attempt, the case, diagnostic and passing controls. Tests run as the user. Use only approved checks on trusted code. Stop if unsupported.
 
-Run `fix` without an edit first. Only on `reproduced`, use file tools to write one small JSON edit in a private temporary file outside Git. Keep tests unchanged. Repeat the same command with `--edit` before `--`. Remove only your temporary file. Never change the original checkout.
+Use file tools in a private folder (0700) outside Git. If a test is missing, show it for explicit approval. Save exactly the approved test. Use it with `--regression` and committed controls on both runs. Share its path for review.
+
+Run the approved `fix` command without `--edit` first. Only on `reproduced`, write one small JSON edit including any returned `proof`. Repeat with identical inputs and `--edit` before `--`. Remove only your edit file. Never change the checkout or tests.
 
 Only `checks_passed` supports a patch for human review. Show the returned diff, before/after evidence, risks and usage if reported. Report denials, flakes and missing proof as unverified. Leave the issue open.

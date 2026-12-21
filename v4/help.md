@@ -50,6 +50,12 @@ The CLI replays the patch in scratch space, checks the original again and
 tests the edit on a fresh copy. It returns a patch only if all the same
 tests pass. Your checkout stays unchanged and the issue stays open.
 
+If the project lacks a test for the bug, ask to see one first. After you
+approve its code, the agent can use `--regression` to run it separately.
+The selected project checks must pass before and after the edit without
+that file. Review the new test alongside the patch and decide whether to
+keep both. Only the source change appears in the patch.
+
 Review what the tests actually cover. Missing or skipped tests, broad work,
 uncertain results and unsupported runners need human attention. Keep normal
 review and full project CI before shipping.

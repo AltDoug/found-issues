@@ -50,21 +50,29 @@ pub fn ticket(ledger: &Path, head: &str, line: usize, raw: &str) -> io::Result<S
         Some(1) if branch.stdout.is_empty() => b"HEAD\n",
         _ => return Err(io::Error::other("cannot identify branch")),
     };
+    let key = fingerprint(root, |input| {
+        input.write_all(ledger.as_os_str().as_encoded_bytes())?;
+        input.write_all(b"\0")?;
+        input.write_all(reference)?;
+        write!(input, "{head}\0{line}\0{raw}")
+    })?;
+    Ok(format!("{line}-{key}"))
+}
+
+// Git computes the comparison key without storing the input in the repository.
+pub fn fingerprint(
+    root: &Path,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<String> {
     let mut child = command(root, &["hash-object", "--no-filters", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
-    let written = (|| {
-        let mut input = child.stdin.take().unwrap();
-        input.write_all(ledger.as_os_str().as_encoded_bytes())?;
-        input.write_all(b"\0")?;
-        input.write_all(reference)?;
-        write!(input, "{head}\0{line}\0{raw}")
-    })();
+    let written = write(&mut child.stdin.take().unwrap());
     let out = child.wait_with_output()?;
     written?;
-    Ok(format!("{line}-{}", object_id(out)?))
+    object_id(out)
 }
 
 // Compare bytes, not only index flags. Do not invoke repository filters.

@@ -12,20 +12,43 @@ pub struct Report {
     pub failed: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Run {
+    Combined,
+    Controls,
+    Regression,
+}
+
 pub fn parse(
     format: Format,
+    run: Run,
     text: &str,
     code: i32,
     case: &str,
     expect: &str,
 ) -> Result<Report, &'static str> {
     let report = match format {
-        Format::Tap => tap(text, case, expect),
+        Format::Tap => tap(text, case, expect, run == Run::Regression),
         Format::Unittest => unittest(text, case, expect),
     }
-    .ok_or("Unexpected failure, skipped test or incomplete result. Inspect the approved suite.")?;
+    .ok_or(match run {
+        Run::Controls => {
+            "A committed control failed, was skipped or returned an incomplete result."
+        }
+        Run::Regression => {
+            "Check the new test's name, assertion and diagnostic. It must run alone."
+        }
+        Run::Combined => {
+            "Unexpected failure, skipped test or incomplete result. Inspect the approved suite."
+        }
+    })?;
     let names: HashSet<_> = report.cases.iter().map(String::as_str).collect();
-    if names.len() < 2 || names.len() != report.cases.len() || !names.contains(case) {
+    let complete = match run {
+        Run::Combined => names.len() >= 2 && names.contains(case),
+        Run::Controls => !names.is_empty() && !names.contains(case) && !report.failed,
+        Run::Regression => names.len() == 1 && names.contains(case),
+    };
+    if !complete || names.len() != report.cases.len() {
         return Err("Run the exact named regression and at least one distinct control test.");
     }
     if code != i32::from(report.failed) {
@@ -36,7 +59,7 @@ pub fn parse(
 
 // Bats ends the trace with the test body or with a named fixture such
 // as setup. Accept helpers only if the caller was the test body.
-fn test_frame(lines: &mut std::str::Lines<'_>) -> Option<()> {
+fn test_frame(lines: &mut std::str::Lines<'_>, diagnostic: Option<&str>) -> Option<()> {
     let mut frame = lines.next()?.strip_prefix("# (")?;
     while frame.ends_with(',') && frame.starts_with("from function ") {
         frame = lines.next()?.strip_prefix("#  ")?;
@@ -45,10 +68,23 @@ fn test_frame(lines: &mut std::str::Lines<'_>) -> Option<()> {
         .strip_prefix("in test file ")?
         .rsplit_once(", line ")?;
     number.strip_suffix(')')?.parse::<usize>().ok()?;
+    if let Some(message) = diagnostic {
+        // Bats mixes passing fixture output with body output. For a new
+        // assertion require both the failing command and a separate,
+        // exact diagnostic below. Neither on its own is sufficient.
+        let command = lines
+            .next()?
+            .strip_prefix("#   `")?
+            .rsplit_once("' failed")?
+            .0;
+        if !command.contains(message) {
+            return None;
+        }
+    }
     Some(())
 }
 
-fn tap(text: &str, case: &str, expect: &str) -> Option<Report> {
+fn tap(text: &str, case: &str, expect: &str, standalone: bool) -> Option<Report> {
     let mut lines = text.lines();
     let count: usize = lines.next()?.strip_prefix("1..")?.parse().ok()?;
     let mut cases = Vec::new();
@@ -59,7 +95,12 @@ fn tap(text: &str, case: &str, expect: &str) -> Option<Report> {
             // when the assertion itself failed for a different reason.
             // Buffered fixture logs can mention an assertion too. Require
             // the entire, unindented diagnostic supplied by the caller.
-            matched |= target && comment.strip_prefix(' ') == Some(expect);
+            if target && comment.strip_prefix(' ') == Some(expect) {
+                if standalone && matched {
+                    return None;
+                }
+                matched = true;
+            }
             continue;
         }
         target = line.starts_with("not ok ");
@@ -77,7 +118,7 @@ fn tap(text: &str, case: &str, expect: &str) -> Option<Report> {
             if failed || name != case {
                 return None;
             }
-            test_frame(&mut lines)?;
+            test_frame(&mut lines, standalone.then_some(expect))?;
         }
         failed |= target;
         cases.push(name.to_owned());
@@ -154,7 +195,12 @@ fn unittest(text: &str, case: &str, expect: &str) -> Option<Report> {
         return None;
     }
     let timing = lines.next()?.strip_prefix("Ran ")?;
-    let (total, time) = timing.split_once(" tests in ")?;
+    let separator = if cases.len() == 1 {
+        " test in "
+    } else {
+        " tests in "
+    };
+    let (total, time) = timing.split_once(separator)?;
     if total != cases.len().to_string()
         || !time.strip_suffix('s')?.parse::<f64>().ok()?.is_finite()
         || !lines.next()?.is_empty()
@@ -173,7 +219,16 @@ mod tests {
     #[test]
     fn tap_requires_one_specific_failure_with_a_complete_unchanged_plan() {
         let original = "1..2\nnot ok 1 final row\n# (in test file rows.bats, line 4)\n# expected three\nok 2 control\n";
-        let run = |s: &str| parse(Format::Tap, s, 1, "final row", "expected three");
+        let run = |s: &str| {
+            parse(
+                Format::Tap,
+                Run::Combined,
+                s,
+                1,
+                "final row",
+                "expected three",
+            )
+        };
         assert!(run(original).unwrap().failed);
         for invalid in [
             original.replace("1..2", "1..3"),
@@ -190,6 +245,14 @@ mod tests {
         ] {
             assert!(run(&invalid).is_err(), "{invalid}");
         }
-        assert!(parse(Format::Tap, original, 0, "final row", "expected three").is_err());
+        assert!(parse(
+            Format::Tap,
+            Run::Combined,
+            original,
+            0,
+            "final row",
+            "expected three"
+        )
+        .is_err());
     }
 }
