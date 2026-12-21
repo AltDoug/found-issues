@@ -120,11 +120,23 @@ class Distribution(unittest.TestCase):
             output = subprocess.check_output([cli, "list", "--json"], cwd=root, timeout=10,
                                              env={"HOME": str(root), "PATH": "/none"})
             self.assertEqual([], json.loads(output))
-            demo = (root / "INSTALL.md").read_text().split("~~~sh\n")[1].split("~~~")[0]
-            run = subprocess.run(["bash", "-eu", "-c", demo], cwd=root,
+            guide = (root / "INSTALL.md").read_text(encoding="utf-8")
+            demo = guide.split("~~~sh\n")[1].split("~~~")[0]
+            run = subprocess.run(["bash", "-eu"], input=demo.encode("utf-8"), cwd=root,
                                  env={"HOME": str(self.root), "TMPDIR": str(self.root),
                                       "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"},
                                  check=True, capture_output=True, timeout=20)
             self.assertIn(b"Recorded. No fix scheduled.", run.stdout)
             self.assertIn(b"1 open", run.stdout)
+            printed, = [line.removeprefix("Demo folder: ") for line in run.stdout.decode().splitlines()
+                        if line.startswith("Demo folder: ")]
+            folder = Path(printed)
+            self.assertTrue(folder.resolve().is_relative_to(self.root.resolve()))
+            # Start a new process with no PATH or prior shell state.
+            restored = subprocess.check_output([cli, "list", "--path", "reader.py"], cwd=folder,
+                                              env={"HOME": str(self.root), "PATH": "/none"}, timeout=5)
+            self.assertIn(b"expected two rows without a final LF, got one", restored)
+            self.assertIn('cd "$demo"', guide.split("## Add one plugin")[1])
+            if host != "agy":
+                self.assertIn(f"{host} plugin marketplace remove found-issues-local", guide)
         self.assertEqual({"claude", "codex", "agy"}, seen)

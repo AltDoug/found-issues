@@ -25,7 +25,7 @@ Neither failing preview run saved an issue. The 3.x Antigravity denial was a
 test permission mistake. On the preview, a macOS developer-tool cache warning
 interfered with an otherwise valid Git result. Replaying the recording after
 the fix saved exactly one issue and respected read-only mode. The skill now
-requests standalone commands. Those changes have offline coverage only.
+requests standalone commands. See the repeat capture results below.
 
 **Recall.** Select the one open issue for `reader.py` with 101 unrelated open
 issues, a fixed entry and a deferred entry. Check the line, failed test,
@@ -92,7 +92,9 @@ test and one-attempt limit. It returned the same patch in 168.16 seconds
 and passed the independent replay again. This turn added 64,543 input,
 384,862 cache-read and 7,588 output tokens as reported by the host.
 Across all 12 turns, six patches passed independent replay and four
-were saved directly for review. These are repeated trials of one bug.
+were saved directly for review. The six successful proposals contained
+two distinct edits. On a later offline run the verifier reproduced all
+six patches byte for byte. These are repeated trials of one bug.
 
 ## Local archive checks
 
@@ -100,8 +102,9 @@ The three local archives each passed a fresh install and an upgrade from
 3.16.1 followed by rollback on Apple silicon macOS and emulated x86-64
 Debian and Ubuntu. Each scenario ended with unregistration, for 18 paths
 in total. On macOS and Debian we checked recording, recall, verification
-and independent patch replay in linked worktrees. Claude kept cached
-files after unregistration. In Ubuntu the extracted CLI matched the
+and independent patch replay in linked worktrees. We removed the dedicated
+Claude and Codex catalogs and verified their absence on all three systems.
+Claude kept cached files after unregistration. In Ubuntu the extracted CLI matched the
 expected JSON without Git, jq, Python or Rust and declined to log without
 Git. We corrected a test harness path that first pointed Antigravity at
 the directory above the plugin and repeated its Ubuntu checks.

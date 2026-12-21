@@ -158,9 +158,18 @@ class Profile:
             data = json.loads(self.plugin("list", "--json"))
         return [r for r in data if r.get("id", r.get("name")) in (NAME, "found-issues")]
 
+    def local_catalogs(self):
+        data = json.loads(self.plugin("marketplace", "list", "--json"))
+        if self.host == "codex":
+            data = data["marketplaces"]
+        return [Path(r["root" if self.host == "codex" else "path"]).resolve()
+                for r in data if r["name"] == MARKET]
+
     def install(self, version, first):
         if first and self.host != "agy":
+            assert self.local_catalogs() == []
             self.plugin("marketplace", "add", self.market)
+            assert self.local_catalogs() == [self.market]
         if self.host == "claude":
             self.plugin("install" if first else "update", NAME)
         elif self.host == "codex":
@@ -329,6 +338,11 @@ class Missing(unittest.TestCase):
         self.plugin("remove" if self.host == "codex" else "uninstall",
                     "found-issues" if self.host == "agy" else NAME)
         assert self.records() == []
+        if self.host != "agy":
+            assert self.local_catalogs() == [self.market]
+            self.plugin("marketplace", "remove", MARKET)
+            assert self.local_catalogs() == [] and self.source.is_dir()
+            print(self.host, "test catalog removed", flush=True)
         self.unchanged()
         print(self.host, "unregistered, retained cache", dest.exists(), flush=True)
 

@@ -98,7 +98,9 @@ def stage(host, binary, approved, destination):
             path = package / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
-        for source, dest in (("LICENSE", "LICENSE"), ("v4/help.md", "README.md"),
+        (package / "LICENSE").write_bytes((ROOT.parent / "LICENSE").read_bytes() + b"\n"
+                                          + (ROOT / "THIRD-PARTY.md").read_bytes())
+        for source, dest in (("v4/help.md", "README.md"),
                              ("assets/brand/logo-icon-512.png", "assets/icon.png")):
             path = package / dest
             path.parent.mkdir(parents=True, exist_ok=True)

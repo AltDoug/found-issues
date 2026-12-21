@@ -23,9 +23,17 @@ INSTALL = {
 def guide(host):
     install, entry, remove = INSTALL[host]
     plugin = "found-issues" if host == "agy" else "plugins/found-issues"
+    title = {"claude": "Claude Code", "codex": "Codex", "agy": "Gemini via Antigravity"}[host]
+    cleanup = ""
+    preflight = ""
+    if host != "agy":
+        preflight = f"Check `{host} plugin marketplace list` first. If `{MARKET}` exists, use a fresh profile. "
+        cleanup = (f"If you added `{MARKET}` for this test, confirm the path with "
+                   f"`{host} plugin marketplace list`. Only for this dedicated test catalog, "
+                   f"run `{host} plugin marketplace remove {MARKET}` and check the list again. ")
     extra = ("Check /hooks in a fresh session. You decide which bundled hooks to trust. "
              "The explicit command works without hooks. " if host == "codex" else "")
-    return f"""# Found Issues {VERSION} for {host}
+    return f"""# Found Issues {VERSION} for {title}
 
 Use a disposable project and a separate test account or profile. This
 preview never starts paid jobs or merges. Existing 3.x workers can still
@@ -41,7 +49,7 @@ package manager, model, GitHub account or PATH change is needed.
 bundle="$(pwd -P)"
 fi_cli="$bundle/{plugin}/bin/found-issues"
 "$fi_cli" --version
-demo="$(mktemp -d)" && (
+demo="$(mktemp -d "${{TMPDIR:-/tmp}}/found-issues-demo.XXXXXXXX")" && (
   set -eu
   cd "$demo"
   git init -q
@@ -49,32 +57,35 @@ demo="$(mktemp -d)" && (
   "$fi_cli" doctor
   "$fi_cli" log 'reader.py:1 — expected two rows without a final LF, got one'
   "$fi_cli" list --path reader.py
+  printf 'Demo folder: %s\\n' "$(pwd -P)"
 )
 ~~~
 
-Expect one open issue. Run the list again inside the demo to recall it.
+Expect one open issue. Keep the printed folder path for a fresh session.
 Use the CLI alone or try the optional plugin. In a checkout used by 3.x,
 run "$fi_cli" upgrade to check for earlier jobs before requesting a patch.
 
 ## Add one plugin
 
 With your test profile active, run these commands from the same shell.
-Stop if the host reports a conflict or an error.
+{preflight}Stop if the host reports a conflict or an error.
 
 ~~~sh
 {install}
 ~~~
 
-Open a new host session inside the demo. {extra}Use {entry} and ask
+In the same shell, run `cd "$demo"`. Open a fresh {title} session there.
+The conversation uses your host's allowance. {extra}Use `{entry}` and ask
 “What’s still open in reader.py?” Expect the one issue from the CLI.
 The sample file is uncommitted, so it is ineligible for automatic edits.
 Read [{plugin}/README.md]({plugin}/README.md) before asking for a patch.
 
 ## Remove it
 
-From the same test profile, run `{remove}`. Keep your project and
-its Markdown. Verify plugin removal in that profile before removing
-the extracted folder. Host caches and local catalog registrations may
+From the same test profile, run `{remove}`. Check `{host} plugin list`
+to confirm removal. {cleanup}Keep the project and its Markdown.
+Run `"$fi_cli" list --path reader.py` in the demo to confirm the issue
+survived. Then you can remove the extracted folder. Host caches may
 remain. Use a fresh test profile to repeat the trial. Do not switch an
 active 3.x installation without checking its existing jobs and merge
 permissions.

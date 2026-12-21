@@ -252,7 +252,8 @@ target platform. No download or global settings edit occurs during staging.
 | Codex | `fi` | Session start and successful patches, subject to trust in `/hooks` |
 | Gemini through Antigravity CLI | `found-issues` | Session start, file tools and the next invocation |
 
-See [the installed help](help.md) and [test evidence](TRIALS.md). Do not
+See [the installed help](help.md), [test evidence](TRIALS.md) and
+[private beta checklist](BETA.md). Do not
 replace an active 3.x profile. Legacy Codex user hooks can outlive the
 version they point to. Check with `doctor --codex`. Existing workers and
 already armed merges can continue outside this preview. A 3.x rollback can
