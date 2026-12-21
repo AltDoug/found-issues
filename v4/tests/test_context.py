@@ -64,6 +64,16 @@ class Context(Checkout):
         self.hook(self.event)
         self.assertFalse(cache.exists())
 
+    def test_cache_suffix_cannot_overlap_a_checkout(self):
+        self.env["XDG_CACHE_HOME"] = str(self.base)
+        for name in ("found-issues", "found-issues/v4"):
+            checkout = self.base / name
+            checkout.mkdir()
+            self.git("init", "-q", cwd=checkout)
+            self.git("config", "found-issues.readonly", "true", cwd=checkout)
+            self.hook(dict(self.event, cwd=str(checkout), hook_event_name="SessionStart"))
+            self.assertEqual(b"", self.git("status", "--porcelain", cwd=checkout))
+
     def test_mixed_patches_count_only_changed_files(self):
         self.write_ledger(self.data + b"- [open] 2026-12-21 display.py:2 \xe2\x80\x94 another problem\n")
         self.assertIn("2 open", str(self.hook(self.event)))

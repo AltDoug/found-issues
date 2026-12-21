@@ -97,21 +97,37 @@ pub fn visit<'a>(
     warnings
 }
 
+// Git permits short conflict-marker-size values. Match complete tokens so
+// Markdown tags and block quotes outside a conflict stay ordinary text.
+fn marker(line: &str, ch: char) -> usize {
+    let rest = line.trim_start_matches(ch);
+    let width = line.len() - rest.len();
+    if width >= 7 || rest.is_empty() || rest.starts_with(' ') {
+        width
+    } else {
+        0
+    }
+}
+
 fn scan<'a: 'w, 'w>(
     data: &'a str,
     filter: Option<Status>,
     warnings: &'w mut Warnings,
 ) -> impl Iterator<Item = Entry<'a>> + 'w {
     let mut depth = 0usize;
+    let mut width = 0;
     data.lines().enumerate().filter_map(move |(index, line)| {
-        if line.starts_with("<<<<<<<") {
+        let start = marker(line, '<');
+        if start > 0 {
+            if depth == 0 {
+                width = start;
+            }
             depth += 1;
             warnings.conflicts += 1;
-        } else if line.starts_with(">>>>>>>") {
-            if depth == 0 {
-                warnings.conflicts += 1;
-            }
-            depth = depth.saturating_sub(1);
+        } else if depth > 0 && marker(line, '>') == width {
+            depth -= 1;
+        } else if depth == 0 && line.starts_with(">>>>>>>") {
+            warnings.conflicts += 1;
         } else if depth == 0 {
             if let Some(entry) = parse(index + 1, line) {
                 if filter.is_none() || filter == Some(entry.status) {

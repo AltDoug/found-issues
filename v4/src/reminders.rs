@@ -84,7 +84,9 @@ fn directory(cwd: &Path, create: bool) -> io::Result<File> {
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .filter(|p| p.is_absolute() && !p.components().any(|c| c == Component::ParentDir))
         .ok_or_else(invalid)?;
-    let ancestor = base
+    // A checkout may itself be named found-issues under the cache base.
+    let destination = base.join("found-issues/v4");
+    let ancestor = destination
         .ancestors()
         .find(|dir| dir.exists())
         .ok_or_else(invalid)?;

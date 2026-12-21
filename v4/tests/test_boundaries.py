@@ -133,15 +133,21 @@ class Boundaries(Checkout):
         self.assertFalse(self.ledger.exists())
 
     def test_nonstandard_merge_markers_and_unresolved_index_block_work(self):
-        conflict = "<<<<<<<<<<<< HEAD\n" + SEEDED + "============\nother\n>>>>>>>>>>>> topic\n"
-        self.write_ledger(conflict.encode())
-        result = json.loads(self.cli("list", "--summary"))
-        self.assertEqual(0, result["open"])
-        self.assertEqual(1, result["warnings"]["conflicts"])
-        self.reject("log", ISSUE)
-        self.assertEqual("blocked", json.loads(self.cli("review", "4"))["status"])
-        # Even after resolving the text, the three index stages are still unmerged.
-        self.ledger.write_text(SEEDED)
+        for width in (12, 3, 1):
+            conflict = ("<" * width + " HEAD\n" + SEEDED + "=" * width
+                        + "\n" + SEEDED + ">" * width + " topic\n")
+            self.write_ledger(conflict.encode())
+            self.git("add", "docs/found-issues.md")
+            result = json.loads(self.cli("list", "--summary"))
+            self.assertEqual(0, result["open"])
+            self.assertEqual(1, result["warnings"]["conflicts"])
+            self.reject("log", ISSUE)
+            self.assertEqual("blocked", json.loads(self.cli("review", "4"))["status"])
+        self.write_ledger(("> Markdown quote\n<details>\n" + SEEDED).encode())
+        self.assertEqual("candidate", json.loads(self.cli("review", "5"))["status"])
+
+    def test_unmerged_index_blocks_work_even_after_resolving_the_text(self):
+        self.write_ledger(SEEDED.encode())
         obj = self.git("hash-object", "-w", "docs/found-issues.md").decode().strip()
         stages = "".join(f"100644 {obj} {n}\tdocs/found-issues.md\n" for n in (1, 2, 3))
         self.git("update-index", "--index-info", stdin=stages.encode())
