@@ -4,6 +4,7 @@ mod queue;
 
 use crate::project;
 use std::io::{self, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 pub use queue::Jobs;
@@ -54,6 +55,12 @@ fn scope(root: &Path) -> io::Result<Option<String>> {
     }
     let common = one(root, &["rev-parse", "--git-common-dir"], false)?.ok_or_else(unknown)?;
     let dir = root.join(common).canonicalize()?;
+    // Git follows config symlinks on write. Only acknowledge this clone
+    // when the shared worktree config is a single local regular file.
+    let config = dir.join("config").symlink_metadata()?;
+    if !config.is_file() || config.nlink() != 1 || config.permissions().readonly() {
+        return Err(unknown());
+    }
     let push = one(
         root,
         &["remote", "get-url", "--push", "--all", "origin"],

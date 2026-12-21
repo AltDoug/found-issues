@@ -1,13 +1,12 @@
 //! Rebuild independent copies of the reviewed commit without checkout hooks,
 //! repository filters, credentials, the index, untracked files or a .git dir.
+use super::workspace::Scratch;
 use crate::{project, review::Candidate, storage};
-use rustix::fs::{mkdirat, open, openat, Mode, OFlags};
-use rustix::io::Errno;
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{symlink, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::process::{Command, Stdio};
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -15,83 +14,6 @@ const MAX_FILES: usize = 10000;
 
 fn invalid() -> io::Error {
     io::Error::other("unsupported snapshot")
-}
-
-pub struct Scratch(pub PathBuf, pub(super) File);
-
-pub(super) fn same_file(handle: &File, path: &Path) -> io::Result<()> {
-    let a = handle.metadata()?;
-    let b = path.symlink_metadata()?;
-    if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
-        return Err(invalid());
-    }
-    Ok(())
-}
-
-const DIRECTORY: OFlags = OFlags::DIRECTORY
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::CLOEXEC);
-
-impl Scratch {
-    pub fn new(requested: Option<&Path>) -> Result<Self, &'static str> {
-        Self::create(requested).map_err(|_| {
-            "Cannot create a private copy. Use --scratch with an existing writable directory you own (0700) outside Git."
-        })
-    }
-
-    pub(super) fn parent(requested: Option<&Path>) -> io::Result<(PathBuf, File)> {
-        let parent = requested
-            .map(Path::to_owned)
-            .unwrap_or_else(env::temp_dir)
-            .canonicalize()?;
-        let handle = File::from(open(&parent, DIRECTORY, Mode::empty())?);
-        if let Some(dir) = requested {
-            same_file(&handle, dir)?;
-            let info = handle.metadata()?;
-            if info.uid() != rustix::process::geteuid().as_raw() || info.mode() & 0o7777 != 0o700 {
-                return Err(invalid());
-            }
-        }
-        if storage::boundary(&parent)?.is_some() {
-            return Err(invalid());
-        }
-        // A bare or separate Git directory has no enclosing .git marker.
-        for dir in parent.ancestors() {
-            if dir.join("HEAD").try_exists()?
-                && (dir.join("objects").try_exists()? || dir.join("commondir").try_exists()?)
-            {
-                return Err(invalid());
-            }
-        }
-        same_file(&handle, &parent)?;
-        Ok((parent, handle))
-    }
-
-    pub(super) fn create(requested: Option<&Path>) -> io::Result<Self> {
-        let (parent, handle) = Self::parent(requested)?;
-        for index in 0..64 {
-            let name = format!("found-issues-{}-{index}", std::process::id());
-            match mkdirat(&handle, &name, Mode::from_raw_mode(0o700)) {
-                Ok(()) => {
-                    let child = openat(&handle, &name, DIRECTORY, Mode::empty())?;
-                    let tmp = Self(parent.join(name), child.into());
-                    same_file(&tmp.1, &tmp.0)?;
-                    return Ok(tmp);
-                }
-                Err(Errno::EXIST) => (),
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Err(invalid())
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if same_file(&self.1, &self.0).is_ok() {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 }
 
 // A cooperating process in any linked worktree must finish first. The lock

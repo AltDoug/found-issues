@@ -239,6 +239,32 @@ class Upgrade(Checkout):
         self.assertEqual(before, config.read_bytes())
         self.assertNotIn("target", self.cli("upgrade"))
 
+    def test_acknowledgement_never_follows_a_shared_config_link(self):
+        linked = self.base / "worktree"
+        self.git("worktree", "add", "--detach", "-q", str(linked), "HEAD")
+        config = self.root / ".git/config"
+        external = self.base / "external-config"
+        config.rename(external)
+        config.symlink_to(external)
+        before = external.read_bytes()
+        for cwd in (self.root, linked):
+            self.assertNotIn("--track-only", self.cli("upgrade", cwd=cwd))
+            self.reject("upgrade", "--track-only", cwd=cwd)
+            self.assertTrue(config.is_symlink())
+            self.assertEqual(before, external.read_bytes())
+
+    def test_queue_and_open_pr_guards_respect_git_path_case_policy(self):
+        item = self.add_job(location="READER.PY:4")
+        for folder in ("queue", "inflight"):
+            if folder == "inflight":
+                item.unlink()
+                ref = self.bucket / "inflight/245"
+                ref.parent.mkdir()
+                ref.write_text(f"key=READER.PY:4:old\npr=245\nts={int(time.time())}\n")
+            for value, allowed in (("false", True), ("true", False)):
+                self.git("config", "core.ignorecase", value)
+                self.assertEqual(allowed, "ticket" in json.loads(self.cli("review", "3")))
+
 
 class ConcurrentUpgrade(ProofFixture):
     def test_legacy_work_arriving_after_a_ticket_blocks_an_attempt(self):

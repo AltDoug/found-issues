@@ -4,16 +4,18 @@ mod handoff;
 mod regression;
 mod runner;
 mod snapshot;
+mod workspace;
 
 use crate::{invalid, project, review};
 use checks::{Format, Report, Run};
 use regression::Regression;
 use runner::Suite;
 use serde_json::{json, Value};
-use snapshot::{Scratch, Snapshot};
+use snapshot::Snapshot;
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use workspace::Workspace;
 
 pub const HELP: &str = "found-issues fix TICKET --case NAME --expect TEXT [--edit /absolute/file]
   [--regression /absolute/test] [--scratch /absolute/dir] [--timeout SECONDS]
@@ -69,7 +71,7 @@ struct Project<'a> {
     path: &'a str,
     snapshot: Snapshot,
     regression: Option<Regression>,
-    scratch: Option<&'a Path>,
+    workspace: &'a Workspace,
 }
 
 struct Proposal {
@@ -94,7 +96,7 @@ impl Project<'_> {
                 return Err("Use the proof from an identical approved regression probe.");
             }
         }
-        let tmp = Scratch::new(self.scratch)?;
+        let tmp = self.workspace.create()?;
         let patch = self
             .snapshot
             .patch(issue, patch_path, &data, &tmp)
@@ -187,7 +189,7 @@ impl<'a> Request<'a> {
         change: Option<&[u8]>,
         run: Run,
     ) -> Result<Report, &'static str> {
-        let space = Scratch::new(project.scratch)?;
+        let space = project.workspace.create()?;
         let dir = space.0.join("project");
         let change = change.map(|data| (project.path, data));
         project
@@ -221,6 +223,7 @@ impl<'a> Request<'a> {
         if let Some(test) = &project.regression {
             test.check_inputs(project.checkout, &self.suite.executable)?;
         }
+        project.workspace.unchanged()?;
         let (code, text) = self.suite.run(
             project.checkout,
             &dir,
@@ -228,6 +231,7 @@ impl<'a> Request<'a> {
             extra.map(|x| x.file),
             project.snapshot.has_python_cache(),
         )?;
+        project.workspace.unchanged()?;
         project
             .snapshot
             .check_files(&dir, change)
@@ -286,10 +290,10 @@ impl<'a> Request<'a> {
             .ok_or("Cannot identify the selected file in this checkout.")?;
         let _lock = snapshot::lock(&checkout)
             .map_err(|_| "Another check is active or cannot be ruled out.")?;
+        let workspace = Workspace::pin(self.scratch)?;
         let output = self
             .patch
-            .zip(self.scratch)
-            .map(|(file, dir)| handoff::Destination::prepare(file, dir))
+            .map(|file| handoff::Destination::prepare(file, &workspace))
             .transpose()
             .map_err(|_| {
                 "Choose a new .patch file directly inside the private --scratch directory."
@@ -298,7 +302,7 @@ impl<'a> Request<'a> {
             .map_err(|_| "Need a complete local project without sensitive files or submodules (10,000 files, 64 MiB).")?;
         let regression = self
             .regression
-            .map(|path| Regression::load(self, path, &checkout))
+            .map(|path| Regression::load(self, path, &checkout, &workspace))
             .transpose()
             .map_err(|_| "Use one approved .py or .bats test in a private folder outside Git. See fix --help.")?;
         let project = Project {
@@ -306,7 +310,7 @@ impl<'a> Request<'a> {
             path: &original.path,
             snapshot,
             regression,
-            scratch: self.scratch,
+            workspace: &workspace,
         };
         result["revision"] = json!(original.head);
         result["path"] = json!(patch_path);
@@ -348,6 +352,7 @@ impl<'a> Request<'a> {
             return Err("The regression still fails or the suite changed.");
         }
         self.fresh()?;
+        workspace.unchanged()?;
         if let Some(output) = output {
             output.publish(patch.as_bytes()).map_err(|_| {
                 "Could not save the patch. Check the private folder and use a new filename."

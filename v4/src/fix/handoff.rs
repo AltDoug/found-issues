@@ -1,6 +1,6 @@
 //! Put the exact replayed bytes in a new private file, never a model's
 //! transcription of a diff. A failed check must not leave a proposed patch.
-use super::snapshot::{same_file, Scratch};
+use super::workspace::{same_file, Workspace};
 use crate::project;
 use rustix::fs::{linkat, openat, statat, AtFlags, Mode, OFlags};
 use rustix::io::Errno;
@@ -10,11 +10,11 @@ use std::path::Path;
 
 pub(super) struct Destination<'a> {
     pub path: &'a Path,
-    parent: File,
+    workspace: &'a Workspace,
 }
 
 impl<'a> Destination<'a> {
-    pub fn prepare(path: &'a Path, scratch: &Path) -> io::Result<Self> {
+    pub fn prepare(path: &'a Path, workspace: &'a Workspace) -> io::Result<Self> {
         let bad = io::ErrorKind::InvalidInput;
         let name = path.file_name().ok_or(bad)?;
         if path
@@ -31,21 +31,22 @@ impl<'a> Destination<'a> {
         {
             return Err(bad.into());
         }
-        let (_, parent) = Scratch::parent(Some(scratch))?;
-        same_file(&parent, path.parent().ok_or(bad)?)?;
+        let parent = &workspace.handle;
+        same_file(parent, path.parent().ok_or(bad)?)?;
         if !matches!(
-            statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW),
+            statat(parent, name, AtFlags::SYMLINK_NOFOLLOW),
             Err(Errno::NOENT)
         ) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        Ok(Self { path, parent })
+        Ok(Self { path, workspace })
     }
 
     pub fn publish(&self, bytes: &[u8]) -> io::Result<()> {
         let dir = self.path.parent().unwrap();
-        same_file(&self.parent, dir)?;
-        let scratch = Scratch::create(Some(dir))?;
+        let parent = &self.workspace.handle;
+        same_file(parent, dir)?;
+        let scratch = self.workspace.create().map_err(io::Error::other)?;
         let mut tmp = File::from(openat(
             &scratch.1,
             "verified",
@@ -54,17 +55,17 @@ impl<'a> Destination<'a> {
         )?);
         tmp.write_all(bytes)?;
         tmp.sync_all()?;
-        same_file(&self.parent, dir)?;
+        same_file(parent, dir)?;
         // One atomic link in the original directory. Even a file created by
         // the tests after preflight wins. Never truncate or follow it.
         linkat(
             &scratch.1,
             "verified",
-            &self.parent,
+            parent,
             self.path.file_name().unwrap(),
             AtFlags::empty(),
         )?;
-        same_file(&self.parent, dir)?;
+        same_file(parent, dir)?;
         same_file(&tmp, self.path)
     }
 }

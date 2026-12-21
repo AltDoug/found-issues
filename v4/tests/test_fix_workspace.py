@@ -37,7 +37,7 @@ for folder in (Path.cwd(), Path(os.environ['HOME']), Path(os.environ['TMPDIR']))
         open_dir.mkdir()
         open_dir.chmod(0o755)
         for directory in (self.root, self.root / ".git", self.base / "missing", link,
-                          open_dir, self.proposal):
+                          f"{link}/", f"{link}/.", f"{link}/./", open_dir, self.proposal):
             with self.subTest(directory=directory):
                 result = self.proof("--scratch", str(directory), candidate=False)
                 self.assertEqual(("blocked", 0), (result["status"], result["attempts"]))
@@ -49,6 +49,16 @@ for folder in (Path.cwd(), Path(os.environ['HOME']), Path(os.environ['TMPDIR']))
     def test_rejects_duplicate_or_relative_directory_options(self):
         for args in (["--scratch", ".."], self.options * 2):
             self.reject("fix", self.ticket, "--case", CASE, "--expect", EXPECT, *args, "--", *CHECK)
+
+    def test_parent_components_use_the_real_approved_directory(self):
+        child = self.base / "child"
+        child.mkdir()
+        directory = child / ".." / self.allowed.name
+        out = self.allowed / "review.patch"
+        result = self.proof("--scratch", str(directory), "--patch", str(out))
+        self.assertEqual("checks_passed", result["status"], result)
+        self.git("apply", "--check", str(out))
+        self.untouched()
 
     def test_no_writes_inside_external_git_metadata_or_bare_projects(self):
         separate = self.base / "metadata"
@@ -115,6 +125,27 @@ for folder in (Path.cwd(), Path(os.environ['HOME']), Path(os.environ['TMPDIR']))
         self.assertEqual("checks_passed", result["status"], result)
         self.assertEqual(str(out), result["patch_file"])
         self.git("apply", "--check", str(out))
+
+    def test_repointed_ancestor_cannot_move_the_next_test_to_an_unapproved_directory(self):
+        first, second = self.base / "first", self.base / "second"
+        for parent in first, second:
+            (parent / "room").mkdir(parents=True, mode=0o700)
+        alias = self.base / "current"
+        alias.symlink_to(first, target_is_directory=True)
+        log = self.base / "locations"
+        self.instrument(f"""from pathlib import Path
+with Path({str(log)!r}).open('a') as log:
+    print(Path.cwd(), file=log)
+active = Path({str(alias)!r})
+if active.resolve() == Path({str(first)!r}):
+    active.unlink()
+    active.symlink_to({str(second)!r}, target_is_directory=True)""")
+        verdict = self.proof("--scratch", str(alias / "room"))
+        self.assertEqual(second, alias.resolve())
+        self.assertNotIn(str(second), log.read_text())
+        self.assertEqual(("blocked", 0), (verdict["status"], verdict["attempts"]))
+        self.assertNotIn("patch_file", verdict)
+        self.untouched()
 
     def test_separate_test_preserves_inputs_and_binds_the_requested_location(self):
         (self.root / "test_rows.py").write_text(CONTROL)

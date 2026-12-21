@@ -17,6 +17,7 @@ pub struct Jobs {
     prs: usize,
     worktrees: usize,
     files: HashSet<String>,
+    ignore_case: bool,
     sweep: bool,
 }
 
@@ -122,6 +123,7 @@ impl Jobs {
         if stamp(&bucket)?.is_none() {
             return Ok(jobs);
         }
+        jobs.ignore_case = project::flag(root, "core.ignorecase")?;
         let folders = ["queue", "running", "inflight"];
         let snapshot = || {
             folders
@@ -177,7 +179,11 @@ impl Jobs {
         if !project::relative(path) {
             return Err(unknown());
         }
-        self.files.insert(path.to_owned());
+        self.files.insert(if self.ignore_case {
+            path.to_lowercase()
+        } else {
+            path.to_owned()
+        });
         Ok(())
     }
 
@@ -235,12 +241,21 @@ impl Jobs {
     }
 
     pub fn covers(&self, base: &Path, path: &str) -> bool {
-        if self.sweep || base.as_os_str().is_empty() {
-            return self.sweep || self.files.contains(path);
+        if self.sweep || self.files.is_empty() {
+            return self.sweep;
         }
-        base.join(path)
-            .to_str()
-            .is_none_or(|p| self.files.contains(p))
+        let matches = |name: &str| {
+            if self.ignore_case {
+                self.files.contains(&name.to_lowercase())
+            } else {
+                self.files.contains(name)
+            }
+        };
+        if base.as_os_str().is_empty() {
+            matches(path)
+        } else {
+            base.join(path).to_str().is_none_or(matches)
+        }
     }
 
     pub fn describe(&self, out: &mut impl Write) -> io::Result<()> {
