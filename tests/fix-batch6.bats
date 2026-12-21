@@ -96,7 +96,10 @@ binless_hook() {
   git add -A && git commit -q -m fix
   run run_hook 'git commit -m fix' ''
   [ "$status" -eq 0 ]
-  [[ "$output" == *"/found-issues:annotate-commit"* ]]
+  local short_sha
+  short_sha="$(git rev-parse --short=7 HEAD)"
+  [[ "$output" == *"found-issues annotate-commit $short_sha --pick <path:line>"* ]] || false
+  [[ "$output" == *"found-issues sync"* ]] || false
   [[ "$output" == *"manual prompt follows"* ]]
   run grep -q '(commit' docs/found-issues.md
   [ "$status" -ne 0 ]
