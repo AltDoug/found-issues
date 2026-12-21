@@ -69,6 +69,8 @@ records() {
   local re_fixed='\(fixed: ([0-9]{4}-[0-9]{2}-[0-9]{2})\)' re_verified='\(verified: (ai|review)\)'
   local re_renamed='\(renamed-from: ([^)]+)\)'
   local re_space='^- \[[a-z]+\]( \[!\])? [0-9]{4}-[0-9]{2}-[0-9]{2} (.+ .+):([0-9]+)(-([0-9]+))?(,[0-9]+(-[0-9]+)?)*$'
+  local number=':[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*'
+  local pair="^(.+$number) [+] .+$number$"
   while IFS= read -r numbered || [[ -n "$numbered" ]]; do
     raw=${numbered#*:}
     # A canonical entry without annotations needs only the eight base fields
@@ -91,7 +93,9 @@ records() {
       fi_parse_entry_vars "$raw" || return 1
     fi
     # 3.16.1 discards the suffix of a path with spaces, even with a line number.
-    if [[ ${raw%% — *} != *": "* && ${raw%% — *} =~ $re_space ]]; then
+    prefix=${raw%% — *}
+    if [[ $prefix =~ $pair ]]; then prefix=${BASH_REMATCH[1]}; fi
+    if [[ $prefix != *": "* && $prefix =~ $re_space ]]; then
       FE_path=${BASH_REMATCH[2]}
       FE_line=${BASH_REMATCH[3]}
       FE_line_end=${BASH_REMATCH[5]}

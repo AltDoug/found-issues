@@ -92,6 +92,17 @@ class Reader(unittest.TestCase):
         self.seed((raw + "\n").encode())
         validate(self.invoke(), [expected(1, raw, "src/x", symptom, line=1)])
 
+    def test_literal_open_parenthesis_in_a_suggestion(self):
+        raw = "- [open] 2026-12-21 src/x:1 — fails (suggested: allow ( in text) (fix: small)"
+        self.seed(raw.encode())
+        validate(self.invoke(), [expected(1, raw, "src/x", "fails", line=1,
+                                          suggested="allow ( in text", fix_tag="small")])
+
+    def test_two_numbered_locations_keep_the_first_without_joining_filenames(self):
+        raw = "- [open] 2026-12-21 src/a:37 + src/b:134 — compare both"
+        self.seed(raw.encode())
+        validate(self.invoke(), [expected(1, raw, "src/a", "compare both", line=37)])
+
     def test_control_bytes_crlf_and_quotes(self):
         raw = '- [open] 2026-12-21 src/x — héllo "x"\\\t=β'
         self.seed((raw.replace('héllo', 'hé\x1bllo') + '\r\n').encode())
@@ -192,17 +203,22 @@ class Reader(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("FI_CHECK_V4"), "3.16.1 truncates locations at spaces")
     def test_path_with_spaces_and_numeric_suffix(self):
         raw = "- [open] 2026-12-21 src/my file.py:004-008 — keep the full path"
-        self.seed(raw.encode())
+        plus = "- [open] 2026-12-21 src/a + b.ts:9 — a single file"
+        self.seed((raw + "\n" + plus).encode())
         validate(self.invoke(), [expected(1, raw, "src/my file.py", "keep the full path",
-                                         line=4, line_end=8)])
+                                         line=4, line_end=8),
+                                 expected(2, plus, "src/a + b.ts", "a single file", line=9)])
 
     @unittest.skipUnless(os.environ.get("FI_CHECK_V4"), "3.16.1 promotes prose to metadata")
     def test_prose_is_not_verification_or_a_hold(self):
         text = ("Examples (verified: ai) (fixed: 2027-01-01) (hold: stop) "
                 "(mute-until: 2027-01-01) in a guide")
         raw = f"- [open] 2026-12-21 src/f:1 — {text}"
-        self.seed(raw.encode())
-        validate(self.invoke(), [expected(1, raw, "src/f", text, line=1)])
+        note = "old entry (verified: ai) (fixed: 2026-12-21 — see retry() note)"
+        archived = f"- [fixed] 2026-12-21 src/f:1 — {note}"
+        self.seed((raw + "\n" + archived).encode())
+        validate(self.invoke("--status=all"), [expected(1, raw, "src/f", text, line=1),
+                                               expected(2, archived, "src/f", note, line=1, status="fixed")])
 
     def test_an_abstract_topic_and_an_invalid_date_are_not_spaced_paths(self):
         raw = "- [open] 2026-12-21 dead code: lib/file.sh:34 — unused"

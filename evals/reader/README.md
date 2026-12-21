@@ -63,6 +63,11 @@ control-character test also pins the different expected text for each version.
 
 Tabs, line endings and a final CR after a missing LF are handled separately.
 The summary also distinguishes `src/a:13 file.py` from line 13 of `src/a`.
+For `src/a:37 + src/b:134`, the full JSON keeps the first location as in
+3.16.1. A file lookup won't guess which location to use. A literal `(`
+inside a suggestion stays out of the symptom used for duplicate checks.
+An old closure note containing explanatory prose and nested parentheses
+can leave verification unknown. The status and original text remain available.
 
 On the synthetic 1,000-open ledger, full JSON was 489,259 bytes. The summary
 was 689 bytes including `omitted: 995`. Asking for `src/p100.py` returned
@@ -140,6 +145,13 @@ They do not measure agent latency, token use or fixes.
 RSS is the highest per-command `wait4` result in the cell. Concurrent child
 process memory is not summed. The 3.16.1 size includes code for other
 commands. System tools and shared libraries are excluded throughout.
+
+After the location and suggestion fixes we repeated the six cases with
+20 samples per profile. Both candidates passed all 240 samples each.
+For 1,000 open entries the warm median / p95 was 100.61 / 113.39 ms for
+batched Bash and 6.53 / 8.18 ms for Rust. For 1,000 mixed entries it was
+888.12 / 945.82 ms and 3.95 / 4.39 ms respectively. The release was only
+timed in the original comparison above.
 
 ## Installation and host boundaries
 

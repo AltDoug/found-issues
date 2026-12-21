@@ -84,19 +84,24 @@ fn range(spec: &str) -> Option<(&str, Option<&str>)> {
     }
 }
 
-// Keep 3.x's first line/range for comma lists and "path symbol ~range".
-// A complete numeric suffix disambiguates a location containing spaces.
+fn numbered(text: &str) -> Option<(&str, &str, Option<&str>)> {
+    let (path, spec) = text.rsplit_once(':')?;
+    let mut specs = spec.split(',');
+    let (a, b) = range(specs.next()?)?;
+    (!path.is_empty() && !path.contains(": ") && specs.all(|s| range(s).is_some()))
+        .then_some((path, a, b))
+}
+
+// Keep 3.x's first location for "a:1 + b:2", comma lists and "path symbol ~range".
+// A plus in an ordinary spaced filename is not a separator.
 fn location(text: &str) -> (Option<&str>, Option<u64>, Option<u64>) {
     let token = text.split_ascii_whitespace().next().unwrap_or("");
-    for candidate in [text, token] {
-        if let Some((path, spec)) = candidate.rsplit_once(':') {
-            let mut specs = spec.split(',');
-            if let Some((a, b)) = specs.next().and_then(range) {
-                if !path.is_empty() && !path.contains(": ") && specs.all(|s| range(s).is_some()) {
-                    return (Some(path), a.parse().ok(), b.and_then(|n| n.parse().ok()));
-                }
-            }
-        }
+    let first = text.split_once(" + ").and_then(|(left, right)| {
+        numbered(right)?;
+        numbered(left)
+    });
+    if let Some((path, a, b)) = first.or_else(|| numbered(text)).or_else(|| numbered(token)) {
+        return (Some(path), a.parse().ok(), b.and_then(|n| n.parse().ok()));
     }
     match token.split_once(':') {
         Some((_, rest)) if !rest.contains(['/', '.']) => (None, None, None),
@@ -170,13 +175,18 @@ impl<'a> Entry<'a> {
         let mut rest = text.trim_ascii_end();
         let mut tail = Vec::new();
         while let Some(body) = rest.strip_suffix(')') {
-            let Some((left, group)) = body.rsplit_once('(') else {
+            // A suggestion can describe a literal opening parenthesis. Search
+            // only the current group, keeping each pass linear in its length.
+            let start = body.rfind(')').map_or(0, |p| p + 1);
+            let part = &body[start..];
+            let Some(pos) = part.find("(suggested: ").or_else(|| part.rfind('(')) else {
                 break;
             };
-            let Some((key, value)) = group.split_once(": ") else {
+            let (left, group) = body.split_at(start + pos);
+            let Some((key, value)) = group[1..].split_once(": ") else {
                 break;
             };
-            if value.contains(')') || !recognized(key, value) {
+            if !recognized(key, value) {
                 break;
             }
             tail.push((key, value));
