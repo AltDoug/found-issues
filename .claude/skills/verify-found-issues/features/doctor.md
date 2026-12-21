@@ -6,8 +6,9 @@ sources:
   - commands/doctor.md
   - codex-skills/fi-doctor/
 proven-with: mock gh and refusing stand-ins for claude and codex
-proven: 2026-11-27
+proven: 2026-12-20
 proven-hash: f80905e06103
+proven-sources: ba9071eb6282
 ---
 
 ## What it is

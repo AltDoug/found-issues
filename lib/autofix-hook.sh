@@ -36,7 +36,7 @@ fi_afh_launcher() {
   FI_AFH_LAUNCHER=none
   [[ "${FOUND_ISSUES_AUTOFIX_CHILD:-}" == "1" || -n "$agent" ]] && return 0
   FI_AFH_LAUNCHER=A
-  [[ "$harness" == "codex" || "${FOUND_ISSUES_AUTOFIX_LAUNCHER:-}" == "headless" ]] && return 0
+  [[ "$harness" != "claude" || "${FOUND_ISSUES_AUTOFIX_LAUNCHER:-}" == "headless" ]] && return 0
   case "$mode" in auto|bypassPermissions) FI_AFH_LAUNCHER=B ;; esac
   return 0
 }
@@ -119,15 +119,15 @@ fi_afh_launch_a() {
   local item="$1" engine="$2" bin="$3" log
   fi_af_item_read "$item" || return 1
   # An explicit engine recorded at queue time wins
-  # (found-issues.autofix.engine=codex or claude); an item queued under
+  # (found-issues.autofix.engine=codex, agy or claude); an item queued under
   # engine=auto records auto, so the harness draining it runs it, whichever
   # harness queued it (ledger lib/autofix-hook.sh:124).
   if [[ "${AFI_engine_q:-}" != auto ]]; then
-    case "$AFI_engine" in claude|codex) engine="$AFI_engine" ;; esac
+    case "$AFI_engine" in claude|codex|agy) engine="$AFI_engine" ;; esac
   fi
   fi_afh_root_resolve "$AFI_root" "${4:-$PWD}" "$item" || return 1
   log="${item%/queue/*}/spawn.log"
-  ( cd "$FI_AFH_ROOT" && nohup "$bin" autofix run "$AFI_id" --engine "$engine" \
+  ( cd "$FI_AFH_ROOT" && FI_AF_DRAIN_HARNESS="$2" nohup "$bin" autofix run "$AFI_id" --engine "$engine" \
       </dev/null >>"$log" 2>&1 3>&- & ) >/dev/null 2>&1
 }
 

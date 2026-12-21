@@ -14,7 +14,7 @@
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-orange.svg)](https://docs.claude.com/en/docs/claude-code/plugins)
 [![Codex plugin](https://img.shields.io/badge/Codex-plugin-black.svg)](AGENTS.md#installing-for-codex)
 
-**7 lifecycle hooks · 14 slash commands · 2180 tests on Linux/macOS · zero manual bookkeeping**
+**7 lifecycle hooks · 14 slash commands · 2215 tests on Linux/macOS · zero manual bookkeeping**
 
 ![demo](hero.gif)
 
@@ -78,6 +78,25 @@ Claude Code and Codex is just one ledger. Skills are available as
 `$fi-log`, `$fi-sync`, `$fi-status`, etc. Run `/hooks` once in Codex to
 trust the new hook entries; `found-issues doctor` checks the wiring. Details
 and the one gap (no statusline on Codex): [`AGENTS.md`](AGENTS.md#installing-for-codex).
+
+**Upgrading to 3.16** — rerun `found-issues install-codex-hooks` and
+review the new entries in `/hooks`. These add T3 PR creation, confirmed
+merges and a quiet reminder on the next prompt after a successful patch.
+
+### Gemini via Antigravity CLI
+
+With an authenticated `agy`, run `agy models` to check available Gemini IDs.
+Select `found-issues config autofix.engine agy` for an opted-in repository.
+The fixer edits in the worktree. The parent runs tests and a separate
+read-only Gemini call reviews each patch. Use `found-issues doctor` to
+check the engine, models and limits.
+
+In T3, an Antigravity plugin bridge that maps the native events to
+Claude-format hooks and sets `AGENT_HARNESS=antigravity` also supports
+automatic selection, ledger context and the `fi-*` skills from
+`codex-skills/`. The bridge is external to this plugin. Without it the
+CLI and explicit engine still work, but native hooks are not installed.
+This targets Google's `agy` CLI, not the older standalone `gemini` executable.
 
 ## Quick start
 
@@ -181,12 +200,17 @@ not always the default branch; a file with uncommitted or unpushed changes
 in your checkout waits until you push it.
 
 - **Fix PRs merge themselves** — no human approves them.
-- **Runs bill your Claude or Codex account, including in the background.**
+- **Runs bill your Claude, Codex or Gemini account, including in the background.**
   Default caps per repo: 5 spot fixes and 1 sweep a day. There is no dollar
   cap unless you set one (`found-issues config autofix.runBudget <usd>`,
   `autofix.sweepBudget <usd>`). Codex runs use pinned models (`gpt-6.1-sol`
   for fixing, `gpt-6-astra` for verifying; `inherit` keeps your own) and can
   stop at a token cap (`autofix.codexRunTokens`, `autofix.codexSweepTokens`).
+  For Gemini use `autofix.agyRunTokens` and `autofix.agySweepTokens`.
+- **Slow test suite?** Set `autofix.sweepTestCommand` to a trusted focused
+  check for each entry. A sweep still needs a passing full baseline and
+  a passing final suite before publication. Unset it to keep full checks
+  between every fix.
 - **Check outcomes** with `found-issues autofix report --days 7`. Add
   `--all` to include every repo with local runs. Add `--check-prs` to
   look up PRs without a local merge receipt on GitHub. The default report
@@ -256,11 +280,11 @@ and a Windows regression report is welcome.
 
 ## Status
 
-**v3.15.0** — opt-in auto-fix and auto-sweep on top of the ledger;
+**v3.16.0** — opt-in auto-fix and auto-sweep on top of the ledger;
 actively developed and dogfooded (this repo's own ledger is maintained by
 the plugin). End-to-end runtime probes exercise the generated statusline
 shims against synthetic Claude Code stdin on every CI run, and stand-in
-`claude`/`codex`/`gh` binaries drive the auto-fix flows in CI. Upgrading
+`claude`/`codex`/`agy`/`gh` binaries drive the auto-fix flows in CI. Upgrading
 from 2.x: [`docs/versioning.md`](docs/versioning.md#300--breaking-changes).
 
 Have a use case the plugin doesn't cover? [Open an issue](https://github.com/AltDoug/found-issues/issues/new).

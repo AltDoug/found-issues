@@ -131,7 +131,7 @@ _fi_af_loc_label() {
 # what was spent (spent today, the summary) stay on each item's own tokens.
 _fi_af_tokens_row() {
   local cap own="${AFI_tokens:-0}" total chain=""
-  [[ "${AFI_engine:-}" == codex ]] || return 0
+  [[ "${AFI_engine:-}" == codex || "${AFI_engine:-}" == agy ]] || return 0
   [[ "$own" =~ ^[0-9]+$ ]] || own=0
   total="$own"
   if [[ "${AFI_chain_tokens:-}" =~ ^[0-9]+$ ]]; then
@@ -423,7 +423,7 @@ fi_af_summary() {
         # stores a fixer's own words, which must not reach the directive.
         case "$r" in
           "verifier rejected"|"tests fail after 2 attempts"|"no change after 2 attempts"|ship|commit|crashed|\
-          "run budget spent"|"no claude on PATH"|"no codex on PATH"|"no claude or codex on PATH"|\
+          "run budget spent"|"no claude on PATH"|"no codex on PATH"|"no agy on PATH"|"no claude or codex on PATH"|\
           "git fetch failed"|"git worktree add failed") ;;
           *) r="see autofix status" ;;
         esac
@@ -509,7 +509,7 @@ fi_af_doctor() {
   [[ -z "$FI_CFG_VAL" ]] || printf '%s Local files copied into fix worktrees: %s (%s)\n' "$p" "$FI_CFG_VAL" "$FI_CFG_SRC"
   if [[ -n "$gh_user" ]]; then printf '%s gh authenticated as %s\n' "$p" "$gh_user"
   else printf '%s gh not authenticated — auto-fix cannot open PRs\n' "$x"; fi
-  for e in claude codex; do
+  for e in claude codex agy; do
     if command -v "$e" >/dev/null 2>&1; then
       v="$("$e" --version 2>/dev/null | head -n 1 || true)"
       printf '%s %s: %s (%s)\n' "$p" "$e" "$(command -v "$e")" "${v:-version unknown}"
@@ -524,6 +524,10 @@ fi_af_doctor() {
   fi
   printf '   Codex models: fixer %s, verifier %s, classifier %s\n' \
     "$(fi_af_codex_desc fixer)" "$(fi_af_codex_desc verifier)" "$(fi_af_codex_desc classifier)"
+  if [[ "$e" == agy ]] || command -v agy >/dev/null 2>&1; then
+    printf '   Gemini via agy: fixer/classifier %s, verifier %s (check with agy models)\n' \
+      "$(fi_af_agy_model fixer)" "$(fi_af_agy_model verifier)"
+  fi
   for r in fixer verifier classifier; do
     fi_af_codex_margs "$r"
     [[ -z "$FI_AF_MWARN" ]] || printf '%s %s\n' "$w" "$FI_AF_MWARN"
@@ -534,8 +538,13 @@ fi_af_doctor() {
     printf '   Fix: found-issues config autofix.codexModel <model> (or inherit); same for autofix.codexVerifierModel\n'
   fi
   rb="$(_fi_af_doctor_budget run)" sb="$(_fi_af_doctor_budget sweep)"
-  rt="$(fi_af_cap_int codexRunTokens)" st="$(fi_af_cap_int codexSweepTokens)"
-  [[ -n "$rt" ]] && rt="$rt Codex tokens per run" || rt="no token cap per run"
+  if [[ "$e" == agy ]]; then
+    rt="$(fi_af_cap_int agyRunTokens)" st="$(fi_af_cap_int agySweepTokens)"
+    [[ -n "$rt" ]] && rt="$rt Gemini tokens per run" || rt="no token cap per run"
+  else
+    rt="$(fi_af_cap_int codexRunTokens)" st="$(fi_af_cap_int codexSweepTokens)"
+    [[ -n "$rt" ]] && rt="$rt Codex tokens per run" || rt="no token cap per run"
+  fi
   [[ -n "$st" ]] && st="$st per sweep" || st="no token cap per sweep"
   printf '   Caps: %s spot fixes/day, %s sweep(s)/day (at %s fixable, %s fixes per PR), %s, %s, %s, %s, %s min per run\n' \
     "$(fi_af_int dailyFixes 5)" "$(fi_af_int dailySweeps 1)" "$(fi_af_int sweepThreshold 5)" \

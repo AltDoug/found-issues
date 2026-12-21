@@ -54,7 +54,7 @@ if [[ -f "$__fi_hook_dir/../lib/hook-gate.sh" ]] \
   fi_gate_has commit \
     || { fi_gate_has gh && fi_gate_has create merge close reopen; } \
     || [[ "$input" == *AUTOFIX-QUEUED* || "$input" == *AUTOFIX-SWEEP-DUE* ]] \
-    || [[ "$input" == *mcp__t3-code__pull_request_create* || "$input" == *mcp__t3-code__pull_request_merge* ]] \
+    || [[ "$input" == *mcp__t3[-_]code__pull_request_create* || "$input" == *mcp__t3[-_]code__pull_request_merge* ]] \
     || exit 0
 fi
 
@@ -64,13 +64,14 @@ get_field() {
   printf '%s' "$input" | jq -r "$1 // empty" 2>/dev/null || true
 }
 
-# The T3 pull-request tools have no Bash command to classify.
+# T3 tools have no Bash command to classify. Claude's namespace uses a
+# hyphen, and Codex's uses an underscore.
 tool_name="$(get_field '.tool_name')"
 t3_pr=0 t3_merge=0
 case "$tool_name" in
   Bash) ;;
-  mcp__t3-code__pull_request_create) t3_pr=1 ;;
-  mcp__t3-code__pull_request_merge) t3_merge=1 ;;
+  mcp__t3[-_]code__pull_request_create) t3_pr=1 ;;
+  mcp__t3[-_]code__pull_request_merge) t3_merge=1 ;;
   *) exit 0 ;;
 esac
 cmd=""
@@ -245,11 +246,11 @@ legacy_commit_prompt() {
 
 $matching
 If your commit fixes any of these, run
-\`/found-issues:annotate-commit $short_sha --pick <path:line>\` now for exactly
+\`found-issues annotate-commit $short_sha --pick <path:line>\` now for exactly
 those entries (without --pick it only writes a non-closing suggestion).
 
 When the commit lands on the default branch (or already has, for direct
-pushes), \`/found-issues:sync\` will auto-flip these to [fixed]."
+pushes), \`found-issues sync\` will auto-flip these to [fixed]."
 }
 
 # The routes below call the CLI with --hook-auto. rc 2 is a usage error, and
@@ -311,7 +312,9 @@ if (( t3_pr )) || [[ "$cmd" =~ (^|[[:space:];|&])gh[[:space:]]+pr[[:space:]]+cre
       | jq -r '.tool_response | if type == "string" then . else tojson end' 2>/dev/null || true)"
     stdout="${stdout//\\/}"
   else
-    stdout="$(get_field '.tool_response.stdout')"
+    # Codex Bash sends command output as plain text. Claude sends stdout
+    # in an object.
+    stdout="$(get_field '.tool_response | if type == "string" then . else .stdout end')"
   fi
   pr_num=""
   re_pr_url='github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([0-9]+)'
@@ -545,8 +548,14 @@ if [[ "$input" == *AUTOFIX-QUEUED* || "$input" == *AUTOFIX-SWEEP-DUE* ]] \
       __fi_first=""
       for __fi_id in "${FI_AFH_IDS[@]}"; do
         fi_afh_item "$__fi_id" || continue
-        fi_afh_mark "$FI_AFH_ITEM" "$FI_AFH_LAUNCHER" "$FI_AFH_NOW" || continue
-        if [[ "$FI_AFH_LAUNCHER" == B ]]; then
+        # Launcher B requests a Claude subagent. Only use it for Claude
+        # or auto items, even in a mixed batch of queue markers.
+        __fi_launcher="$FI_AFH_LAUNCHER"
+        if [[ "${AFI_engine_q:-}" != auto ]]; then
+          case "$AFI_engine" in codex|agy) __fi_launcher=A ;; esac
+        fi
+        fi_afh_mark "$FI_AFH_ITEM" "$__fi_launcher" "$FI_AFH_NOW" || continue
+        if [[ "$__fi_launcher" == B ]]; then
           ctx+="$(fi_afh_context_b "$__fi_id" "$FI_AFH_ITEM")"$'\n\n'
         elif [[ -z "$__fi_first" ]]; then
           __fi_first="$FI_AFH_ITEM"

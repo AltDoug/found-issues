@@ -235,6 +235,25 @@ seed_pre_first_touch() {
   [[ "$output" != *"partly wired"* ]]
 }
 
+@test "doctor: an older Codex install needs T3 PR hooks, preserving the existing entries on upgrade" {
+  seed_codex_plugin
+  fi_run install-codex-hooks --codex-home "$CODEX_HOME"
+  jq 'del(.hooks.PostToolUse[] | select(.matcher | startswith("mcp__t3_code__pull_request_")))' \
+    "$CODEX_HOME/hooks.json" > "$CODEX_HOME/old.json"
+  cp "$CODEX_HOME/old.json" "$CODEX_HOME/hooks.json"
+  fi_run doctor
+  [[ "$output" == *"partly wired"* ]]
+  [[ "$output" == *"T3"* ]]
+  fi_run install-codex-hooks --codex-home "$CODEX_HOME"
+  [ "$status" -eq 0 ]
+  jq -e --slurpfile old "$CODEX_HOME/old.json" '
+    .hooks.PostToolUse as $post
+    | $post[:2] == $old[0].hooks.PostToolUse
+    and ($post[2:] | map(.matcher) == ["mcp__t3_code__pull_request_create", "mcp__t3_code__pull_request_merge"])
+    and ($post[2:] | all(.hooks[0].command | endswith("/post-bash-dispatch.sh\u0027")))
+  ' "$CODEX_HOME/hooks.json"
+}
+
 @test "wiring state: incomplete when first-touch is missing, untrusted once it is back" {
   seed_pre_first_touch
   run bash -c ". '$TEST_REPO_ROOT/lib/codex-hooks.sh'; fi_codex_wiring_state '$CODEX_HOME'"
@@ -242,6 +261,20 @@ seed_pre_first_touch() {
   fi_run install-codex-hooks --codex-home "$CODEX_HOME"
   run bash -c ". '$TEST_REPO_ROOT/lib/codex-hooks.sh'; fi_codex_wiring_state '$CODEX_HOME'"
   [ "$output" = "untrusted" ]
+}
+
+@test "doctor: flags an older Codex installation that lacks the prompt reminder hook" {
+  seed_codex_plugin
+  fi_run install-codex-hooks --codex-home "$CODEX_HOME"
+  jq 'del(.hooks.UserPromptSubmit)' "$CODEX_HOME/hooks.json" > "$CODEX_HOME/h.tmp"
+  mv "$CODEX_HOME/h.tmp" "$CODEX_HOME/hooks.json"
+  fi_run doctor
+  [[ "$output" == *"partly wired"* ]]
+  [[ "$output" == *"prompt reminder"* ]]
+  fi_run install-codex-hooks --codex-home "$CODEX_HOME"
+  [ "$status" -eq 0 ]
+  fi_run doctor
+  [[ "$output" != *"partly wired"* ]]
 }
 
 @test "session-start (claude): once a day, says the Codex hooks are incomplete" {

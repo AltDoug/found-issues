@@ -23,6 +23,8 @@
 # shellcheck disable=SC2154  # AFI_*/FE_* come from autofix-queue.sh / parse-entries.sh
 
 FI_AF_PR="" FI_AF_MERGE="" FI_AF_TESTCMD="" FI_AF_VERDICT_REASON=""
+# shellcheck disable=SC2034 # Read by the sweep fixer in autofix.sh.
+FI_AF_SWEEP_TESTCMD="" FI_AF_SWEEP_FIXCMD=""
 FI_SELF="${FI_BIN_DIR:-}/found-issues"
 
 # The ledger a worktree annotates, relative to <wt>; rc 1 when it has none.
@@ -180,6 +182,13 @@ fi_af_tests_pass() {
   fi_af_log "$AFI_id" "tests passed on the re-run: the first failure was flaky"
 }
 
+_fi_af_sweep_test_key() {
+  local key
+  key="$(printf '%s\0' "$@" | git hash-object --stdin)" || return 1
+  [[ "$key" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 1
+  printf '%s' "$key"
+}
+
 # The failing tests in a test log, at most 80 lines: TAP "not ok" lines with
 # their "#" diagnostics, and the failure lines of pytest, go test and jest.
 # A tail alone hid them: a full bats run printed its failures hundreds of
@@ -290,9 +299,18 @@ fi_af_spawn() {
 
 # 3.3.0: a Codex run's PR body names the model each role ran on.
 _fi_af_pr_models() {
+  if [[ "${AFI_engine:-}" == agy ]]; then
+    printf ' — Gemini models: fixer %s, verifier %s' "$(fi_af_agy_model fixer)" "$(fi_af_agy_model verifier)"
+    return 0
+  fi
   [[ "${AFI_engine:-}" == codex ]] || return 0
   printf ' \xe2\x80\x94 codex models: fixer %s, verifier %s' \
     "$(fi_af_codex_margs fixer; printf '%s' "$FI_AF_MDESC")" "$(fi_af_codex_margs verifier; printf '%s' "$FI_AF_MDESC")"
+}
+
+_fi_af_pr_cost() {
+  if [[ "${AFI_engine:-}" == agy ]]; then printf 'Run usage: %s tokens (agy)' "$2"
+  else printf 'Run cost: $%s (claude), %s tokens (codex)' "$1" "$2"; fi
 }
 
 _fi_af_pr_body() {
@@ -302,7 +320,7 @@ _fi_af_pr_body() {
   printf 'Tests: `%s` passed. Last lines:\n\n' "$FI_AF_TESTCMD"
   tail -n 15 "$tlog" 2>/dev/null | sed 's/^/    /'
   printf '\nVerifier: approved — %s\n' "${FI_AF_VERDICT_REASON:-n/a}"
-  printf 'Run cost: $%s (claude), %s tokens (codex)' "${FI_AF_COST:-0}" "${FI_AF_TOKENS:-0}"
+  _fi_af_pr_cost "${FI_AF_COST:-0}" "${FI_AF_TOKENS:-0}"
   _fi_af_pr_models
   printf '\n\n'
   printf 'This PR merges itself when its checks pass (found-issues auto-fix policy).\n'
@@ -350,6 +368,7 @@ fi_af_ship() {
 # create to report. A failed retarget leaves the branch where it was.
 _fi_af_retarget() {
   local old="$AFI_base" runlog="$FI_AF_RUNS/$AFI_id.log" rc=0 new cut was r="$FI_AF_ST/running/$AFI_id"
+  local rebased
   FI_AF_RETARGETED=""
   git -C "$AFI_wt" ls-remote --exit-code origin "refs/heads/$old" >/dev/null 2>&1 || rc=$?
   (( rc == 2 )) || return 0
@@ -372,9 +391,14 @@ _fi_af_retarget() {
     git -C "$AFI_wt" reset -q --hard "$was" >/dev/null 2>&1 || true
     FI_AF_WHY="landing branch $old was deleted on origin (merged into $new); the fix is already on $new"; return 1
   fi
+  rebased="$(git -C "$AFI_wt" rev-parse HEAD)" || return 1
   if ! fi_af_tests_pass "$AFI_wt" "$FI_AF_TESTCMD" "$FI_AF_RUNS/$AFI_id.retarget-tests.log"; then
     git -C "$AFI_wt" reset -q --hard "$was" >/dev/null 2>&1 || true
     FI_AF_WHY="landing branch $old was deleted on origin (merged into $new); tests fail after rebasing onto origin/$new"; return 1
+  fi
+  if [[ -n "${FI_AF_SWEEP_TESTCMD:-}" && "$(git -C "$AFI_wt" rev-parse HEAD)" != "$rebased" ]]; then
+    git -C "$AFI_wt" reset -q --hard "$was" >/dev/null 2>&1 || true
+    FI_AF_WHY="the sweep's commit changed during retarget tests"; return 1
   fi
   git -C "$AFI_wt" reset -q --hard HEAD >/dev/null 2>&1 || true
   git -C "$AFI_wt" clean -qfd >/dev/null 2>&1 || true
@@ -875,6 +899,7 @@ _fi_af_mwg_refused() {
 # done and nothing is counted. At most 3 updates per watch.
 _fi_af_mwg_unconflict() {
   local n="$1" slug="$2" base="$3" head="$4" root tmp rc=0 own
+  local sweep_full_key=""
   if [[ -z "$base" || -z "$head" ]]; then
     fi_err "autofix: PR #$n has merge conflicts and gh did not name its branches — not merging"; return 1
   fi
@@ -894,6 +919,7 @@ _fi_af_mwg_unconflict() {
     fi_err "autofix: PR #$n still conflicts with $base after 3 updates — not merging"; return 1
   fi
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/fi-mwg.XXXXXX")" || { fi_err "autofix: PR #$n: no temp dir — not merging"; return 1; }
+  sweep_full_key="$(_fi_af_mwg_sweep_test_key "$slug" "$head" "$n")"
   if git -C "$root" worktree add -q --detach "$tmp/wt" "refs/remotes/origin/$head" >/dev/null 2>&1; then
     local sq=0
     _fi_af_mwg_squashed "$n" "$slug" "$tmp/wt" "$base" "$head" || sq=$?
@@ -908,6 +934,40 @@ _fi_af_mwg_unconflict() {
   fi
   rm -rf "$tmp"
   return "$rc"
+}
+
+# The sweep branch encodes its item's date and suffix. The watcher recovers the full
+# command's fingerprint after restart, without executing data from a job file.
+_fi_af_mwg_sweep_test_key() (
+  local slug="$1" head="$2" pr="$3" id pin phase item
+  [[ "$head" =~ ^fi/sweep/[0-9]{8}-[0-9]{5}$ ]] || return 0
+  id="${head#fi/sweep/}"
+  fi_af_dirs "$slug" || return 0
+  for phase in running done; do
+    for item in "$FI_AF_ST/$phase/${id%-*}"-*"-${id#*-}"; do
+      [[ "$(_fi_af_field "$item" pr)" == "$pr" ]] || continue
+      pin="$(_fi_af_field "$item" sweep_test_key)" || continue
+      if [[ "$pin" == *:* ]]; then printf '%s' "${pin%%:*}"; fi
+      return 0
+    done
+  done
+)
+
+_fi_af_mwg_test_rebuild() {
+  local wt="$1" tlog="$2" why="$3" cmd before
+  before="$(git -C "$wt" rev-parse HEAD)" || return 1
+  if ! cmd="$(fi_af_test_command "$wt")"; then
+    fi_err "$why, and no test command is set to check the rebuild; it needs a person — not merging"; return 1
+  fi
+  if [[ -n "${sweep_full_key:-}" && "$(_fi_af_sweep_test_key "$cmd")" != "$sweep_full_key" ]]; then
+    fi_err "$why, and the full sweep test command changed — not merging"; return 1
+  fi
+  if ! fi_af_run_tests "$wt" "$cmd" "$tlog" && ! fi_af_run_tests "$wt" "$cmd" "$tlog"; then
+    fi_err "$why, and the tests fail on the rebuild; it needs a person — not merging"; return 1
+  fi
+  if [[ -n "${sweep_full_key:-}" && "$(git -C "$wt" rev-parse HEAD)" != "$before" ]]; then
+    fi_err "$why, and the sweep's commit changed during tests — not merging"; return 1
+  fi
 }
 
 # 3.10.1 (#164): the docs ledger may be spelled Docs/Found-Issues.md; the
@@ -932,7 +992,7 @@ _fi_af_is_ledger() {
 # rc 0 = rebuilt and pushed; rc 1 = not that case (the ordinary merge
 # applies); rc 2 = that case, but it needs a person.
 _fi_af_mwg_squashed() {
-  local n="$1" slug="$2" wt="$3" base="$4" head="$5" ev old m oid cut was why f lrc subj cmd
+  local n="$1" slug="$2" wt="$3" base="$4" head="$5" ev old m oid cut was why f lrc subj
   local ann="(PR: $slug#$n)" code=() ledgers=() tlog="${3%/*}/rebuild-tests.log"
   local q='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){timelineItems(itemTypes:[AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT,BASE_REF_CHANGED_EVENT],last:1){nodes{... on AutomaticBaseChangeSucceededEvent{oldBase newBase} ... on BaseRefChangedEvent{previousRefName currentRefName}}}}}}'
   ev="$(gh api graphql -f query="$q" -f o="${slug%%/*}" -f r="${slug#*/}" -F n="$n" \
@@ -985,12 +1045,7 @@ _fi_af_mwg_squashed() {
   fi
   # The rebuilt tree was never tested (the fix was verified on the old
   # branch), and a repo without checks would merge it on the next poll.
-  if ! cmd="$(fi_af_test_command "$wt")"; then
-    fi_err "$why, and no test command is set to check the rebuild; it needs a person — not merging"; return 2
-  fi
-  if ! fi_af_run_tests "$wt" "$cmd" "$tlog" && ! fi_af_run_tests "$wt" "$cmd" "$tlog"; then
-    fi_err "$why, and the tests fail on the rebuild; it needs a person — not merging"; return 2
-  fi
+  _fi_af_mwg_test_rebuild "$wt" "$tlog" "$why" || return 2
   if ! git -C "$wt" push -q --force-with-lease="refs/heads/$head:$was" origin "HEAD:refs/heads/$head" >/dev/null 2>&1; then
     fi_err "$why, and pushing its rebuilt change failed — not merging"; return 2
   fi
@@ -1031,6 +1086,9 @@ _fi_af_mwg_update() {
       git -C "$wt" merge --abort >/dev/null 2>&1 || true
       fi_err "autofix: PR #$n: the merge commit of $base was refused: ${out##*$'\n'} — not merging"; return 1
     fi
+  fi
+  if [[ -n "${sweep_full_key:-}" ]]; then
+    _fi_af_mwg_test_rebuild "$wt" "${wt%/*}/update-tests.log" "autofix: PR #$n: merging $base into $head" || return 1
   fi
   if ! git -C "$wt" push -q origin "HEAD:refs/heads/$head" >/dev/null 2>&1; then
     fi_err "autofix: PR #$n: pushing $base merged into $head failed — not merging"; return 1

@@ -5,8 +5,9 @@ sources:
   - lib/list-status.sh
   - commands/status.md
   - codex-skills/fi-status/
-proven: 2026-11-27
+proven: 2026-12-20
 proven-hash: 8f704cbdfd35
+proven-sources: dce4aea2547f
 ---
 
 ## What it is

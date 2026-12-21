@@ -8,7 +8,7 @@
 # must never be used as discriminators. Unknown environments behave as
 # claude (plain-text output — the legacy contract).
 #
-# FOUND_ISSUES_HARNESS (claude|codex) overrides both signals — set by the
+# FOUND_ISSUES_HARNESS (claude|codex|agy) overrides both signals — set by the
 # hook commands `found-issues install-codex-hooks` writes into Codex's
 # user-level $CODEX_HOME/hooks.json (Task 11b: plugin_hooks was removed
 # in Codex 0.144.5, so hooks installed that way never receive PLUGIN_DATA
@@ -28,14 +28,18 @@
 # hook-trust wall), so fi_emit_session_context below is the same
 # best-effort mirror.
 
+# Antigravity's bridge runs Claude-format handlers with AGENT_HARNESS
+# set explicitly. It expects plain SessionStart and nested tool context.
 fi_detect_harness() {
   case "${FOUND_ISSUES_HARNESS:-}" in
-    claude|codex)
+    claude|codex|agy)
       printf '%s' "$FOUND_ISSUES_HARNESS"
       return
       ;;
   esac
-  if [[ -n "${CLAUDE_CODE_ENTRYPOINT:-}" ]]; then
+  if [[ "${AGENT_HARNESS:-}" == antigravity ]]; then
+    printf agy
+  elif [[ -n "${CLAUDE_CODE_ENTRYPOINT:-}" ]]; then
     printf 'claude'
   elif [[ -n "${PLUGIN_DATA:-}" ]]; then
     printf 'codex'

@@ -106,7 +106,7 @@ fi_shell_quote() {
 # found-issues at run time, so the entries never change.
 fi_codex_shim_dir() { printf '%s/found-issues/hooks' "$1"; }
 
-# fi_codex_write_shims <codex_home> — (re)write the six shims. Content may
+# fi_codex_write_shims <codex_home> — (re)write the seven shims. Content may
 # change freely: trust pins the hooks.json entry, not the script it runs.
 fi_codex_write_shims() {
   local home="$1" dir root h q_home q_root
@@ -118,7 +118,7 @@ fi_codex_write_shims() {
   root="$(cd "$FI_BIN_DIR/.." && pwd -P)"
   q_home="$(fi_shell_quote "$home")"
   q_root="$(fi_shell_quote "$root")"
-  for h in session-start format-enforcer pre-branch-delete post-bash-dispatch first-touch stop-reminder; do
+  for h in session-start format-enforcer pre-branch-delete post-bash-dispatch first-touch stop-reminder prompt-nudge; do
     cat > "$dir/$h.sh.tmp" <<EOF || return 1
 #!/usr/bin/env bash
 # found-issues stable Codex hook shim — written by \`found-issues install-codex-hooks\`.
@@ -160,7 +160,7 @@ EOF
   done
 }
 
-# Build the JSON object of found-issues' own hook entries (4 events, 6
+# Build the JSON object of found-issues' own hook entries (5 events, 9
 # command entries), commands resolved to the current install
 # root. Each script path is single-quoted (fi_shell_quote) so the
 # generated command string is safe if the install root ever contains a
@@ -168,13 +168,14 @@ EOF
 fi_codex_hooks_new_entries_json() {
   local hooks_dir
   hooks_dir="$(fi_codex_shim_dir "$1")"
-  local q_session q_fmt q_preb q_postb q_stop q_ft
+  local q_session q_fmt q_preb q_postb q_stop q_ft q_prompt
   q_session="$(fi_shell_quote "$hooks_dir/session-start.sh")"
   q_fmt="$(fi_shell_quote "$hooks_dir/format-enforcer.sh")"
   q_preb="$(fi_shell_quote "$hooks_dir/pre-branch-delete.sh")"
   q_postb="$(fi_shell_quote "$hooks_dir/post-bash-dispatch.sh")"
   q_stop="$(fi_shell_quote "$hooks_dir/stop-reminder.sh")"
   q_ft="$(fi_shell_quote "$hooks_dir/first-touch.sh")"
+  q_prompt="$(fi_shell_quote "$hooks_dir/prompt-nudge.sh")"
   jq -n \
     --arg session_cmd "env FOUND_ISSUES_HARNESS=codex $q_session" \
     --arg fmt_cmd "env FOUND_ISSUES_HARNESS=codex $q_fmt" \
@@ -182,6 +183,7 @@ fi_codex_hooks_new_entries_json() {
     --arg postb_cmd "env FOUND_ISSUES_HARNESS=codex $q_postb" \
     --arg stop_cmd "env FOUND_ISSUES_HARNESS=codex $q_stop" \
     --arg ft_cmd "env FOUND_ISSUES_HARNESS=codex $q_ft" \
+    --arg prompt_cmd "env FOUND_ISSUES_HARNESS=codex $q_prompt" \
     '{
       SessionStart: [ { hooks: [ { type: "command", command: $session_cmd } ] } ],
       PreToolUse: [
@@ -190,9 +192,12 @@ fi_codex_hooks_new_entries_json() {
       ],
       PostToolUse: [
         { matcher: "Bash", hooks: [ { type: "command", command: $postb_cmd } ] },
-        { matcher: "apply_patch", hooks: [ { type: "command", command: $ft_cmd } ] }
+        { matcher: "apply_patch", hooks: [ { type: "command", command: $ft_cmd } ] },
+        { matcher: "mcp__t3_code__pull_request_create", hooks: [ { type: "command", command: $postb_cmd } ] },
+        { matcher: "mcp__t3_code__pull_request_merge", hooks: [ { type: "command", command: $postb_cmd } ] }
       ],
-      Stop: [ { hooks: [ { type: "command", command: $stop_cmd } ] } ]
+      Stop: [ { hooks: [ { type: "command", command: $stop_cmd } ] } ],
+      UserPromptSubmit: [ { hooks: [ { type: "command", command: $prompt_cmd } ] } ]
     }'
 }
 
@@ -277,7 +282,7 @@ cmd_install_codex_hooks() {
   # partial checkout would otherwise be reported as a successful install.
   local fi_h fi_hroot
   fi_hroot="$(cd "$FI_BIN_DIR/.." && pwd -P)/hooks"
-  for fi_h in session-start format-enforcer pre-branch-delete post-bash-dispatch first-touch stop-reminder; do
+  for fi_h in session-start format-enforcer pre-branch-delete post-bash-dispatch first-touch stop-reminder prompt-nudge; do
     if [[ ! -f "$fi_hroot/$fi_h.sh" ]]; then
       fi_err "install-codex-hooks: hook script missing: $fi_hroot/$fi_h.sh — reinstall found-issues, then re-run."
       return 1
@@ -297,6 +302,7 @@ cmd_install_codex_hooks() {
     | .hooks.PreToolUse   = ((.hooks.PreToolUse   // []) + (\$new.PreToolUse   // []))
     | .hooks.PostToolUse  = ((.hooks.PostToolUse  // []) + (\$new.PostToolUse  // []))
     | .hooks.Stop         = ((.hooks.Stop         // []) + (\$new.Stop         // []))
+    | .hooks.UserPromptSubmit = ((.hooks.UserPromptSubmit // []) + (\$new.UserPromptSubmit // []))
   " "$hooks_file")" || merged=""
 
   # Belt-and-braces: never write unless $merged is confirmed non-empty,
@@ -324,7 +330,10 @@ $(cd "$FI_BIN_DIR/.." && pwd) — or the newest version in Codex's plugin cache)
   PreToolUse  (Bash)                             -> $hooks_dir/pre-branch-delete.sh
   PostToolUse (Bash)                             -> $hooks_dir/post-bash-dispatch.sh
   PostToolUse (apply_patch)                      -> $hooks_dir/first-touch.sh
+  PostToolUse (mcp__t3_code__pull_request_create) -> $hooks_dir/post-bash-dispatch.sh
+  PostToolUse (mcp__t3_code__pull_request_merge)  -> $hooks_dir/post-bash-dispatch.sh
   Stop                                           -> $hooks_dir/stop-reminder.sh
+  UserPromptSubmit                               -> $hooks_dir/prompt-nudge.sh
 
 NEXT: Codex skips new hook entries until you trust them. Open an
 interactive Codex session and run /hooks once to review and trust them.
@@ -387,8 +396,8 @@ cmd_uninstall_codex_hooks() {
 # fi_codex_wiring_state [<codex_home>] prints one word:
 #   absent    found-issues is not installed in Codex — nothing to check
 #   unwired   installed, but hooks.json has none of our entries
-#   incomplete our entries are wired but the first-touch entry (3.4.0) is
-#             missing: an upgrader who has not re-run install-codex-hooks
+#   incomplete a first-touch, T3 pull-request or prompt entry is missing, usually
+#              because an upgrader has not re-run install-codex-hooks
 #   stale     our entries point at scripts that no longer exist (plugin update)
 #   untrusted wired, but config.toml has no [hooks.state] record for some entry
 #   ok        wired and every entry has a trust record
@@ -414,6 +423,17 @@ fi_codex_wiring_state() {
     printf 'incomplete'; return 0
   fi
   command -v jq >/dev/null 2>&1 || { printf 'ok'; return 0; }
+  if ! jq -e --arg s "$FI_CODEX_HOOKS_SENTINEL" '
+    def registered($event; $matcher; $script):
+      any(.hooks[$event][]? | select(.matcher == $matcher) | .hooks[]?;
+        (.command // "") | startswith($s) and endswith("/" + $script + "\u0027"));
+    registered("PostToolUse"; "apply_patch"; "first-touch.sh")
+    and registered("PostToolUse"; "mcp__t3_code__pull_request_create"; "post-bash-dispatch.sh")
+    and registered("PostToolUse"; "mcp__t3_code__pull_request_merge"; "post-bash-dispatch.sh")
+    and registered("UserPromptSubmit"; null; "prompt-nudge.sh")
+  ' "$hooks_file" >/dev/null 2>&1; then
+    printf 'incomplete'; return 0
+  fi
   local abs_file rows row key script missing=0 stale=0
   abs_file="$(cd "$(dirname "$hooks_file")" && pwd)/$(basename "$hooks_file")"
   # One row per entry of ours: <trust key>\t<script path>

@@ -28,7 +28,7 @@ Before deleting any branch, consolidate its `[open]` and `[deferred]` entries mi
 
 ## Stop-hook marker (only when asked)
 
-No marker by default. Only Claude Code sends a next-prompt reminder. Only when a Stop hook block asks for it (`FOUND_ISSUES_STOP_REMINDER=block`), end that reply with exactly one HTML comment:
+No marker by default. A quiet reminder may arrive with the next prompt after an edit. Only when a Stop hook block asks for it (`FOUND_ISSUES_STOP_REMINDER=block`), end that reply with exactly one HTML comment:
 `<!-- found-issues-checked: none-noticed -->` | `logged` | `deferred` (rare; say why).
 
 ## Dead code

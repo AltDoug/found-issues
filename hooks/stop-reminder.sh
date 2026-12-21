@@ -33,7 +33,11 @@ if [[ -f "$__fi_stop_dir/../lib/autofix-queue.sh" && -f "$__fi_stop_dir/../lib/a
   # shellcheck source=../lib/autofix-hook.sh
   source "$__fi_stop_dir/../lib/autofix-hook.sh"
   __fi_engine=claude
-  [[ "${FOUND_ISSUES_HARNESS:-}" == "codex" ]] && __fi_engine=codex
+  if [[ -f "$__fi_stop_dir/../lib/harness.sh" ]]; then
+    # shellcheck source=../lib/harness.sh
+    source "$__fi_stop_dir/../lib/harness.sh"
+    __fi_engine="$(fi_detect_harness)"
+  fi
   __fi_bin="${FOUND_ISSUES_BIN:-}"
   if [[ -z "$__fi_bin" ]]; then
     if [[ -x "$__fi_stop_dir/../bin/found-issues" ]]; then __fi_bin="$__fi_stop_dir/../bin/found-issues"
@@ -42,6 +46,8 @@ if [[ -f "$__fi_stop_dir/../lib/autofix-queue.sh" && -f "$__fi_stop_dir/../lib/a
   fi_afh_stop "$__fi_stop_input" "$__fi_engine" "$__fi_bin" || true
 fi
 
+# The Antigravity bridge supplies no Claude transcript for marker parsing.
+[[ "${__fi_engine:-}" == agy ]] && exit 0
 # Allow opt-out via env var (for users who installed but want it off)
 if [[ "${FOUND_ISSUES_STOP_REMINDER:-on}" == "off" ]]; then
   exit 0
@@ -50,8 +56,7 @@ fi
 # === Codex (FOUND_ISSUES_HARNESS=codex, set by install-codex-hooks) ===
 #
 # Silent by default, like Claude (see fi_codex_stop): the block below runs only
-# in block mode. Codex has no UserPromptSubmit entry, so there is no quiet
-# reminder to replace it.
+# in block mode. Successful patches arm a separate next-prompt reminder.
 #
 # Codex 0.159's Stop payload (stop.command.input schema in the binary) hands
 # us the final reply as `last_assistant_message`, so the marker check needs no

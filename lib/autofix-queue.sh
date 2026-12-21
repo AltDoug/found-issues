@@ -23,7 +23,7 @@
 #   fi_af_find_entry [<ledger>]
 #   fi_af_eligible
 #   fi_af_worktree_add / fi_af_worktree_remove [drop]
-#   fi_af_base_tests <id>
+#   fi_af_base_tests <id> [test command]
 #   fi_af_retire <id> <outcome> <text>
 #   fi_af_reap
 #   fi_af_claim <id>
@@ -723,7 +723,7 @@ _fi_af_base_red_why() { # <test command>
 # base; rc 0 = green, or no test command (the run reports that itself). The
 # worktree is reset after, so nothing the tests left reaches a fixer's diff.
 fi_af_base_tests() {
-  local id="$1" t rc=0 log="$FI_AF_RUNS/$1.base-tests.log" red key=""
+  local id="$1" t="${2:-}" rc=0 log="$FI_AF_RUNS/$1.base-tests.log" red key=""
   local FI_AF_RECHECK_TEST_SPOT="" FI_AF_TEST_SKIPPED=""
   [[ "$AFI_kind" != spot ]] || FI_AF_RECHECK_TEST_SPOT=1
   red="$(fi_af_redmemo_path "${AFI_base:-}")"
@@ -732,7 +732,7 @@ fi_af_base_tests() {
     FI_AF_BASE_WHY="$FI_AF_TEST_SKIPPED"
     return 1
   fi
-  if ! t="$(fi_af_test_command "$AFI_wt" 2>/dev/null)"; then
+  if [[ -z "$t" ]] && ! t="$(fi_af_test_command "$AFI_wt" 2>/dev/null)"; then
     [[ "$AFI_kind" != spot ]] || fi_af_cap_take spot "$id"
     return 0
   fi
@@ -788,6 +788,13 @@ fi_af_base_tests() {
   # test), so no memo is written and the item goes ahead; its own test runs
   # re-run a failure once too, and a failed result says the base was flaky.
   if fi_af_runs_flaky "${log%.log}.first.log" "$log"; then
+    if [[ "$AFI_kind" == sweep && -n "${FI_AF_SWEEP_TESTCMD:-}" ]]; then
+      # With focused entry checks there is no full run between patches.
+      # Require a clean baseline, but do not cache disjoint flakes as red.
+      FI_AF_BASE_WHY="focused sweep needs a passing full baseline (different tests failed)"
+      fi_af_log "$id" "$FI_AF_BASE_WHY"
+      return 1
+    fi
     FI_AF_BASE_FLAKY=1
     fi_af_log "$id" "flaky base: the two base runs failed different tests ($t); running the item anyway"
     fi_af_test_report "$log" 20 >>"$FI_AF_RUNS/$id.log" 2>/dev/null || true

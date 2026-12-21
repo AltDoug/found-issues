@@ -7,7 +7,7 @@ sources:
 proven-with: hand-built hook payloads (no Claude Code or Codex), mock gh
 proven: 2026-12-20
 proven-hash: 88509880930c
-proven-sources: 1cf70a75f40f
+proven-sources: 11ef9803a340
 ---
 
 ## What it is
@@ -29,7 +29,7 @@ After the agent runs `git commit` or `gh pr create`, or opens a pull request wit
 
 ## How to get to it
 
-Claude Code or Codex fires it after every Bash tool call (PostToolUse). Claude Code also fires it after T3 Code's `pull_request_create` tool; that tool has no command, so only the PR route can run. Claude Code invokes the same hook after T3 Code’s `pull_request_merge` and only a confirmed local merge starts sync. To make a suggestion closing, the agent runs the printed `--pick` command (annotate.md); sync then closes it once it lands (sync.md).
+Claude Code or Codex fires it after every Bash tool call (PostToolUse). Both also fire it after T3 Code's `pull_request_create` tool; that tool has no command, so only the PR route can run. Both invoke the same hook after T3 Code’s `pull_request_merge` and only a confirmed local merge starts sync. To make a suggestion closing, the agent runs the printed `--pick` command (annotate.md); sync then closes it once it lands (sync.md).
 
 ## Driving it
 

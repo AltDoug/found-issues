@@ -123,19 +123,23 @@ fi_af_classify() {
   local file="$1" id="$2" list="$FI_AF_RUNS/$2.classify.list" base="$FI_AF_RUNS/$2.classify" engine rc=0 t
   _fi_af_classify_list "$file" "$list"
   [[ -s "$list" ]] || return 0
-  engine="$(fi_af_engine "${AFI_engine:-}" 2>/dev/null)" \
+  engine="$(fi_af_engine "${FI_AF_CLAIM_ENGINE:-${AFI_engine:-}}" 2>/dev/null)" \
     || { fi_af_log "$id" "classify: skipped (no engine resolved)"; return 0; }
   command -v "$engine" >/dev/null 2>&1 \
     || { fi_af_log "$id" "classify: skipped (no engine on PATH)"; return 0; }
   if ! fi_af_run_budget_left "$engine"; then
     fi_af_log "$id" "classify: skipped ($(fi_af_spent_text "$engine"))"; return 0
   fi
-  if [[ "$engine" == "codex" ]]; then
+  if [[ "$engine" == "codex" || "$engine" == agy ]]; then
     printf '%s\n' '{"type":"object","properties":{"tags":{"type":"array","items":{"type":"object","properties":{"n":{"type":"string"},"kind":{"type":"string"},"value":{"type":"string"}},"required":["n","kind","value"],"additionalProperties":false}},"wake":{"type":"array","items":{"type":"string"}}},"required":["tags","wake"],"additionalProperties":false}' >"$base.schema.json"
-    fi_af_codex_margs classifier
-    FI_AF_CMD=(codex exec --sandbox read-only -C "$AFI_wt" --ephemeral --json
-      ${FI_AF_MARGS[@]+"${FI_AF_MARGS[@]}"}
-      --output-schema "$base.schema.json" -o "$base.last" "$(_fi_af_classify_prompt "$list")")
+    if [[ "$engine" == agy ]]; then
+      fi_af_agy_cmd classifier "$(_fi_af_classify_prompt "$list")" "$base.schema.json"
+    else
+      fi_af_codex_margs classifier
+      FI_AF_CMD=(codex exec --sandbox read-only -C "$AFI_wt" --ephemeral --json
+        ${FI_AF_MARGS[@]+"${FI_AF_MARGS[@]}"}
+        --output-schema "$base.schema.json" -o "$base.last" "$(_fi_af_classify_prompt "$list")")
+    fi
   else
     fi_af_budget_args
     FI_AF_CMD=(claude -p --restricted --strict-mcp-config
@@ -146,10 +150,13 @@ fi_af_classify() {
       --allowedTools Read Grep Glob
       --output-format json "$(_fi_af_classify_prompt "$list")")
   fi
+  # The caller charges a sweep even if this paid attempt yields no candidates.
+  FI_AF_CLASSIFY_RAN=1
   fi_af_child "$base.out" "$base.err" "$AFI_wt" "${FI_AF_CMD[@]}" || rc=$?
-  fi_af_collect "$engine" "$base.out" "$base.last"
+  fi_af_collect "$engine" "$base.out" "$base.last" "$rc"
   if [[ "$engine" == codex ]]; then fi_af_codex_note "$id" classifier; fi
   if [[ -f "$FI_AF_ST/running/$id" ]]; then
+    fi_af_item_set "$FI_AF_ST/running/$id" engine "$engine" || true
     fi_af_item_set "$FI_AF_ST/running/$id" cost "$FI_AF_COST" || true
     fi_af_item_set "$FI_AF_ST/running/$id" tokens "$FI_AF_TOKENS" || true
   fi
@@ -157,12 +164,23 @@ fi_af_classify() {
   # A failed turn (outage, rejected model) answers nothing: tag nothing and
   # offer nothing, so the entries are shown to the next sweep's classifier.
   if [[ -n "$FI_AF_ENGINE_ERR" ]]; then
-    fi_af_log "$id" "classify: engine error: $FI_AF_ENGINE_ERR"; return 0
+    fi_af_log "$id" "classify: engine error: $FI_AF_ENGINE_ERR"
+    # Do not let a failed Gemini envelope start a sweep with unknown usage.
+    if [[ "$engine" == agy ]]; then return 7; fi
+    return 0
   fi
   t="$FI_AF_TEXT"
   [[ "$t" == *"{"*"}"* ]] || return 0
   t="{${t#*\{}"
   t="${t%\}*}}"
+  # A malformed answer must never retire the whole set from the threshold.
+  printf '%s' "$t" | jq -se 'length == 1 and (.[0] |
+    (.tags | type) == "array" and (.wake | type) == "array" and
+    all(.tags[]; type == "object" and (.n | test("^U[1-9][0-9]*$")) and
+      (.value | type == "string" and length > 0) and
+      (if .kind == "fix" then (.value == "small" or .value == "medium" or .value == "large")
+       else .kind == "manual" or .kind == "decide" end)) and
+    all(.wake[]; test("^W[1-9][0-9]*$")))' >/dev/null 2>&1 || return 0
   _fi_af_classify_mark_offered "$list"
   fi_af_classify_apply "$file" "$t" "$list"
 }

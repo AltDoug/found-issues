@@ -184,7 +184,7 @@ while IFS= read -r line; do
   if [[ ! "$line" =~ ^-[[:space:]]+\[fixed\] ]]; then
     line_sans_canonical="$(printf '%s' "$line" | sed -E 's|\(PR(-closed)?: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+\)||g')"
     if [[ "$line_sans_canonical" =~ PR[[:space:]]+#[0-9]+ ]]; then
-      reason="bare 'PR #N' — use canonical '(PR: org/repo#N)' form (or run /found-issues:annotate-pr)"
+      reason="bare 'PR #N' — use canonical '(PR: org/repo#N)' form (or run found-issues annotate-pr)"
     fi
   fi
 
@@ -227,7 +227,7 @@ while IFS= read -r line; do
         || [[ "$line" =~ \(commit:[[:space:]]+[0-9a-f]{7,40}\) ]] \
         || [[ "$line" =~ \(verified:[[:space:]]+(ai|review)\) ]] \
         || [[ "$line" =~ \(closure:[[:space:]]+tombstone\) ]]; }; then
-      reason="[fixed] requires a verification token: (PR: org/repo#N), (commit: <sha>), (verified: ai|review), or (closure: tombstone). Direct [open]→[fixed] edits bypass the workflow — use /found-issues:sync (after /found-issues:annotate-commit or :annotate-pr) instead."
+      reason="[fixed] requires a verification token: (PR: org/repo#N), (commit: <sha>), (verified: ai|review), or (closure: tombstone). Direct [open]→[fixed] edits bypass the workflow — use found-issues sync (after found-issues annotate-commit or found-issues annotate-pr) instead."
     fi
   fi
 
@@ -282,7 +282,7 @@ while IFS=$'\t' read -r bad_line reason; do
   report+="  Issue:  $reason"$'\n\n'
 done <<< "$violations"
 
-report+="Use /found-issues:log to add entries — it handles format automatically and prevents these errors."
+report+="Use found-issues log to add entries — it handles format automatically and prevents these errors."
 
 case "$mode" in
   local)

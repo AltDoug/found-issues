@@ -16,6 +16,7 @@
 #   fi_af_dirs <owner/repo>
 #   fi_af_context
 #   fi_af_test_command <dir>
+#   fi_af_sweep_test_command <dir>
 #   fi_af_fixer_test_command <dir>
 #   fi_af_engine [<explicit>] / fi_af_engine_setting / fi_af_item_engine
 #   fi_af_no_prompts
@@ -196,7 +197,8 @@ _fi_af_pytest() {
 # make test, often a wrapper around the rest, only when nothing else matches.
 fi_af_test_command() {
   local d="$1" cmd f out=""
-  cmd="$(git -C "$d" config --get found-issues.autofix.testCommand 2>/dev/null || true)"
+  shift
+  cmd="$(git -C "$d" config "$@" --get found-issues.autofix.testCommand 2>/dev/null || true)"
   if [[ -n "$cmd" ]]; then printf '%s' "$cmd"; return 0; fi
   for f in "$d"/tests/*.bats; do
     [[ -f "$f" ]] && { out="bats tests/"; break; }
@@ -225,9 +227,19 @@ fi_af_test_command() {
 # whole suite on the spot (agent-config, 2026-12-20). Bash still proves every
 # fix with the test command, outside the sandbox.
 fi_af_fixer_test_command() {
-  local cmd
-  cmd="$(git -C "$1" config --get found-issues.autofix.fixerTestCommand 2>/dev/null || true)"
+  local dir="$1" cmd
+  shift
+  cmd="$(git -C "$dir" config "$@" --get found-issues.autofix.fixerTestCommand 2>/dev/null || true)"
   [[ -n "$cmd" ]] || return 1
+  printf '%s' "$cmd"
+}
+
+# An explicit git setting. Do not follow includes that can point into the
+# checkout and let a tracked file opt in to focused sweep tests.
+fi_af_sweep_test_command() {
+  local cmd
+  cmd="$(git -C "$1" config --no-includes --get found-issues.autofix.sweepTestCommand 2>/dev/null)" || return 1
+  [[ "$cmd" == *[![:space:]]* ]] || return 1
   printf '%s' "$cmd"
 }
 
@@ -238,10 +250,14 @@ fi_af_engine() {
   local e="${1:-}"
   [[ -n "$e" ]] || e="$(fi_af_cfg engine auto)"
   case "$e" in
-    claude|codex) printf '%s' "$e"; return 0 ;;
+    claude|codex|agy) printf '%s' "$e"; return 0 ;;
     auto) ;;
-    *) fi_err "found-issues: found-issues.autofix.engine=$e (want auto, claude or codex) — using auto" ;;
+    *) fi_err "found-issues: found-issues.autofix.engine=$e (want auto, claude, codex or agy) — using auto" ;;
   esac
+  case "${FOUND_ISSUES_HARNESS:-}" in claude|codex|agy) printf '%s' "$FOUND_ISSUES_HARNESS"; return 0 ;; esac
+  if [[ "${AGENT_HARNESS:-}" == antigravity || -n "${ANTIGRAVITY_CONVERSATION_ID:-}" ]]; then
+    printf agy; return 0
+  fi
   if [[ -n "${CLAUDECODE:-}" ]]; then printf 'claude'; return 0; fi
   if [[ -n "$(compgen -v CODEX_ 2>/dev/null || true)" ]]; then printf 'codex'; return 0; fi
   command -v claude >/dev/null 2>&1 && { printf 'claude'; return 0; }
@@ -249,7 +265,7 @@ fi_af_engine() {
   return 1
 }
 
-# The engine an item records when it is queued: an explicit claude or codex
+# The engine an item records when it is queued: an explicit engine
 # setting, else auto, which the harness that launches it resolves (ledger
 # lib/autofix-hook.sh:124: resolving at queue time pinned an item logged in
 # Claude Code to claude even when a Codex Stop hook drained it).
@@ -257,20 +273,20 @@ fi_af_engine_setting() {
   local e
   e="$(fi_af_cfg engine auto)"
   case "$e" in
-    claude|codex) printf '%s' "$e" ;;
+    claude|codex|agy) printf '%s' "$e" ;;
     auto) printf 'auto' ;;
-    *) fi_err "found-issues: found-issues.autofix.engine=$e (want auto, claude or codex) — using auto"; printf 'auto' ;;
+    *) fi_err "found-issues: found-issues.autofix.engine=$e (want auto, claude, codex or agy) — using auto"; printf 'auto' ;;
   esac
 }
 
 # The engine a loaded item (AFI_*) runs on when its launcher names none: an
-# explicit claude or codex recorded at queue time (or a continuation's chain
+# explicit engine recorded at queue time (or a continuation's chain
 # engine); for an item queued as auto, what fi_af_engine detects here
 # (launcher B only runs inside Claude Code). A resolved engine an earlier run
 # wrote back never pins an auto item to that harness.
 fi_af_item_engine() {
   if [[ "${AFI_engine_q:-}" != auto ]]; then
-    case "${AFI_engine:-}" in claude|codex) printf '%s' "$AFI_engine"; return 0 ;; esac
+    case "${AFI_engine:-}" in claude|codex|agy) printf '%s' "$AFI_engine"; return 0 ;; esac
   fi
   fi_af_engine auto
 }
@@ -286,9 +302,14 @@ fi_af_no_prompts() {
 # Spec §8 settings: key|kind|default ("" = detected or none).
 _FI_CFG_KEYS='autofix|bool|false
 autofix.engine|engine|auto
+autofix.agyModel|gemini|gemini-4-neon-medium
+autofix.agyVerifierModel|gemini|gemini-4-carbon-high
+autofix.agyRunTokens|int|
+autofix.agySweepTokens|int|
 autofix.codexModel|model|gpt-6.1-sol
 autofix.codexVerifierModel|model|gpt-6-astra
 autofix.testCommand|text|
+autofix.sweepTestCommand|text|
 autofix.fixerTestCommand|text|
 autofix.worktreeFiles|text|
 autofix.dailyFixes|int|5
@@ -330,8 +351,8 @@ _fi_cfg_valid() {
         *) fi_err "config: found-issues.$FI_CFG_KEY takes true or false"; return 1 ;;
       esac ;;
     engine)
-      [[ "$FI_CFG_VAL" =~ ^(auto|claude|codex)$ ]] \
-        || { fi_err "config: found-issues.$FI_CFG_KEY takes auto, claude or codex"; return 1; } ;;
+      [[ "$FI_CFG_VAL" =~ ^(auto|claude|codex|agy)$ ]] \
+        || { fi_err "config: found-issues.$FI_CFG_KEY takes auto, claude, codex or agy"; return 1; } ;;
     int)
       if [[ ! "$FI_CFG_VAL" =~ ^[0-9]+$ ]] || (( 10#$FI_CFG_VAL < 1 )); then
         fi_err "config: found-issues.$FI_CFG_KEY takes a whole number of 1 or more"; return 1
@@ -343,6 +364,9 @@ _fi_cfg_valid() {
       if [[ ! "$FI_CFG_VAL" =~ ^[0-9]+(\.[0-9]+)?$ || "$FI_CFG_VAL" =~ ^0+(\.0+)?$ ]]; then
         fi_err "config: found-issues.$FI_CFG_KEY takes a USD amount above 0, e.g. 3 or 2.5"; return 1
       fi ;;
+    gemini)
+      [[ "$FI_CFG_VAL" =~ ^gemini-[A-Za-z0-9._-]+$ ]] \
+        || { fi_err "config: found-issues.$FI_CFG_KEY takes a Gemini id from agy models"; return 1; } ;;
     model)
       [[ "$(printf '%s' "$FI_CFG_VAL" | tr '[:upper:]' '[:lower:]')" == inherit ]] && FI_CFG_VAL=inherit
       [[ "$FI_CFG_VAL" =~ ^[A-Za-z0-9._:/-]+$ && "$FI_CFG_VAL" != -* ]] \
@@ -356,8 +380,10 @@ _fi_cfg_valid() {
 # detected or none) for one key; sets FI_CFG_VAL and FI_CFG_SRC.
 fi_cfg_show_line() {
   local out root
+  local includes=--includes
   _fi_cfg_spec "$1" || return 1
-  out="$(git config --show-scope --get "found-issues.$FI_CFG_KEY" 2>/dev/null || true)"
+  [[ "$FI_CFG_KEY" != autofix.sweepTestCommand ]] || includes=--no-includes
+  out="$(git config "$includes" --show-scope --get "found-issues.$FI_CFG_KEY" 2>/dev/null || true)"
   if [[ -n "$out" ]]; then
     FI_CFG_SRC="${out%%$'\t'*}" FI_CFG_VAL="${out#*$'\t'}"
     return 0

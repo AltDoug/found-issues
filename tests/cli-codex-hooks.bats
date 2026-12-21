@@ -11,7 +11,7 @@ load 'helpers'
 setup() { fi_setup_tmp; }
 teardown() { fi_teardown_tmp; }
 
-@test "install-codex-hooks: creates hooks.json with our 6 entries across 4 events" {
+@test "install-codex-hooks: creates hooks.json with our 9 entries across 5 events" {
   CODEX_HOME="$TMP/codex-home"
   fi_run install-codex-hooks --codex-home "$CODEX_HOME"
   [ "$status" -eq 0 ]
@@ -19,8 +19,11 @@ teardown() { fi_teardown_tmp; }
 
   jq -e '.hooks.SessionStart | length == 1' "$CODEX_HOME/hooks.json"
   jq -e '.hooks.PreToolUse | length == 2' "$CODEX_HOME/hooks.json"
-  jq -e '.hooks.PostToolUse | length == 2' "$CODEX_HOME/hooks.json"
+  jq -e '.hooks.PostToolUse | length == 4' "$CODEX_HOME/hooks.json"
   jq -e '.hooks.Stop | length == 1' "$CODEX_HOME/hooks.json"
+  jq -e '.hooks.UserPromptSubmit | length == 1' "$CODEX_HOME/hooks.json"
+  jq -e '.hooks.UserPromptSubmit[0].hooks[0].command | contains("/hooks/prompt-nudge.sh")' "$CODEX_HOME/hooks.json"
+  [ -x "$CODEX_HOME/found-issues/hooks/prompt-nudge.sh" ]
 
   jq -e '.hooks.PreToolUse[0].matcher == "Write|Edit|MultiEdit|apply_patch"' "$CODEX_HOME/hooks.json"
   jq -e '.hooks.PreToolUse[1].matcher == "Bash"' "$CODEX_HOME/hooks.json"
@@ -79,7 +82,7 @@ teardown() { fi_teardown_tmp; }
   done
 }
 
-@test "install-codex-hooks: empty hooks.json is seeded then installed (6 entries, exit 0)" {
+@test "install-codex-hooks: empty hooks.json is seeded then installed (9 entries, exit 0)" {
   CODEX_HOME="$TMP/codex-home"
   mkdir -p "$CODEX_HOME"
   : > "$CODEX_HOME/hooks.json"
@@ -87,10 +90,10 @@ teardown() { fi_teardown_tmp; }
   [ "$status" -eq 0 ]
   jq -e '.hooks.SessionStart | length == 1' "$CODEX_HOME/hooks.json"
   jq -e '.hooks.PreToolUse | length == 2' "$CODEX_HOME/hooks.json"
-  jq -e '.hooks.PostToolUse | length == 2' "$CODEX_HOME/hooks.json"
+  jq -e '.hooks.PostToolUse | length == 4' "$CODEX_HOME/hooks.json"
 }
 
-@test "install-codex-hooks: whitespace-only hooks.json is seeded then installed (6 entries, exit 0)" {
+@test "install-codex-hooks: whitespace-only hooks.json is seeded then installed (9 entries, exit 0)" {
   CODEX_HOME="$TMP/codex-home"
   mkdir -p "$CODEX_HOME"
   printf '   \n  \t \n' > "$CODEX_HOME/hooks.json"
@@ -98,7 +101,7 @@ teardown() { fi_teardown_tmp; }
   [ "$status" -eq 0 ]
   jq -e '.hooks.SessionStart | length == 1' "$CODEX_HOME/hooks.json"
   jq -e '.hooks.PreToolUse | length == 2' "$CODEX_HOME/hooks.json"
-  jq -e '.hooks.PostToolUse | length == 2' "$CODEX_HOME/hooks.json"
+  jq -e '.hooks.PostToolUse | length == 4' "$CODEX_HOME/hooks.json"
 }
 
 @test "install-codex-hooks: corrupt-JSON hooks.json errors rc 5 and leaves the file byte-unchanged" {
@@ -167,7 +170,7 @@ EOF
   [ "$first" = "$second" ]
   jq -e '.hooks.SessionStart | length == 1' "$CODEX_HOME/hooks.json"
   jq -e '.hooks.PreToolUse | length == 2' "$CODEX_HOME/hooks.json"
-  jq -e '.hooks.PostToolUse | length == 2' "$CODEX_HOME/hooks.json"
+  jq -e '.hooks.PostToolUse | length == 4' "$CODEX_HOME/hooks.json"
 }
 
 @test "install-codex-hooks: replaces stale plugin-cache-path entries on re-install" {

@@ -17,13 +17,13 @@ fi_sc_entry_path() {
 }
 
 fi_sc_entries_for_path() {
-  local file="$1" want="$2" line p
+  local file="$1" want="$2" line
   [[ -f "$file" && -n "$want" ]] || return 0
   while IFS= read -r line; do
-    [[ -n "$line" ]] || continue
-    p="$(fi_sc_entry_path "$line")" || continue
-    [[ "$p" == "$want" ]] && printf '%s\n' "$line"
-  done < <(fi_entries "$file" open 2>/dev/null | grep -F -- " $want" || true)
+    [[ "$line" == *" $want"* ]] || continue
+    fi_parse_entry_vars "$line" 2>/dev/null || continue
+    [[ "${FE_path:-}" == "$want" ]] && printf '%s\n' "$line"
+  done < <(fi_entries "$file" open 2>/dev/null)
   return 0
 }
 

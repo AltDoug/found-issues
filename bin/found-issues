@@ -28,7 +28,7 @@
 
 set -euo pipefail
 
-readonly FI_VERSION="3.15.0"
+readonly FI_VERSION="3.16.0"
 
 # Statusline fast path (lib/segment-cache.sh): `status --format=segment` runs
 # every few seconds per session, so it is answered from a content-checked
@@ -92,6 +92,8 @@ source "$FI_LIB_DIR/autofix-tags.sh"
 source "$FI_LIB_DIR/autofix-config.sh"
 # shellcheck source=../lib/autofix-queue.sh
 source "$FI_LIB_DIR/autofix-queue.sh"
+# shellcheck source=../lib/autofix-agy.sh
+source "$FI_LIB_DIR/autofix-agy.sh"
 # shellcheck source=../lib/autofix-engine.sh
 source "$FI_LIB_DIR/autofix-engine.sh"
 # shellcheck source=../lib/autofix-slot.sh

@@ -180,7 +180,11 @@ fi_af_fixer_prompt() {
   # `sh test.sh; echo "exit=$?"`, the allowlist refused the compound, and the
   # fixer gave up; codex, told to run nothing but the tests, could not even
   # read a file. So each engine is told exactly what its sandbox allows.
-  if [[ "$engine" == "codex" ]]; then
+  if [[ "$engine" == agy ]]; then
+    tools="Use read_file, write_file and edit_file in this worktree only. Shell,
+MCP and web calls are disabled. The parent runs tests and handles git and GitHub."
+    step4="4. Leave the changes in place for the parent to test. You will get feedback if tests fail."
+  elif [[ "$engine" == "codex" ]]; then
     tools="You may read files and run read-only shell commands; your edits stay
 inside this worktree. Never run git or gh: the orchestrator commits, pushes
 and opens the PR."
@@ -224,13 +228,15 @@ EOF
 }
 
 fi_af_verifier_prompt() {
-  local diff="$1"
+  local diff="$1" search
+  search="To search it, run
+found-issues autofix search ${AFI_id:-<id>} '<regex>' [<path>...] or
+found-issues autofix search ${AFI_id:-<id>} --files [<path>...], each as its own Bash call."
+  [[ "${2:-}" != agy ]] || search="Use read_file only. Shell, edits, MCP and web calls are disabled."
   [[ ${#diff} -gt 60000 ]] && diff="${diff:0:60000}"$'\n[diff truncated]'
   cat <<EOF
 You are a strict reviewer of an unattended bug fix. You may read files in this
-checkout; do not edit anything. To search it, run
-found-issues autofix search ${AFI_id:-<id>} '<regex>' [<path>...] or
-found-issues autofix search ${AFI_id:-<id>} --files [<path>...], each as its own Bash call.
+checkout; do not edit anything. ${search}
 
 The issue:
 ${AFI_entry}
@@ -260,7 +266,9 @@ fi_af_sandbox_available() {
 fi_af_fixer_cmd() {
   local engine="$1" prompt="$2" last="$3" sb=()
   FI_AF_SBWARN=""
-  if [[ "$engine" == "codex" ]]; then
+  if [[ "$engine" == agy ]]; then
+    fi_af_agy_cmd fixer "$prompt"
+  elif [[ "$engine" == "codex" ]]; then
     fi_af_codex_margs fixer
     FI_AF_CMD=(codex exec --sandbox workspace-write -C "$AFI_wt" --ephemeral --json
       ${FI_AF_MARGS[@]+"${FI_AF_MARGS[@]}"} -o "$last" "$prompt")
@@ -293,8 +301,9 @@ fi_af_fixer_cmd() {
 
 fi_af_verifier_cmd() {
   local engine="$1" prompt="$2" last="$3" schema="$4"
-  if [[ "$engine" == "codex" ]]; then
+  if [[ "$engine" == "codex" || "$engine" == agy ]]; then
     printf '%s\n' '{"type":"object","properties":{"approve":{"type":"boolean"},"reason":{"type":"string"}},"required":["approve","reason"],"additionalProperties":false}' >"$schema"
+    if [[ "$engine" == agy ]]; then fi_af_agy_cmd verifier "$prompt" "$schema"; return; fi
     fi_af_codex_margs verifier
     FI_AF_CMD=(codex exec --sandbox read-only -C "$AFI_wt" --ephemeral --json
       ${FI_AF_MARGS[@]+"${FI_AF_MARGS[@]}"} --output-schema "$schema" -o "$last" "$prompt")
@@ -327,7 +336,9 @@ _fi_af_model_rejected() {
 fi_af_collect() {
   local engine="$1" out="$2" last="$3" c t
   FI_AF_TEXT="" FI_AF_ENGINE_ERR="" FI_AF_CHILD_TOKENS=0 FI_AF_LIMIT=""
-  if [[ "$engine" == "codex" ]]; then
+  if [[ "$engine" == agy ]]; then
+    fi_af_agy_collect "$out" "${4:-0}"
+  elif [[ "$engine" == "codex" ]]; then
     [[ -n "$last" && -f "$last" ]] && FI_AF_TEXT="$(cat "$last")"
     t="$(jq -s '[.[] | select(.type=="turn.completed") | (.usage.input_tokens // 0) + (.usage.output_tokens // 0)] | add // 0' "$out" 2>/dev/null || true)"
     [[ "$t" =~ ^[0-9]+$ ]] || t=0
@@ -428,13 +439,15 @@ fi_af_budget_args() {
 # token cap instead (a sweep has its own). Opt-in: unset = no cap (Decision
 # 5). Checked before each child; one child may overshoot (Decision 3).
 fi_af_token_cap() {
-  if [[ "${AFI_kind:-}" == "sweep" ]]; then fi_af_cap_int codexSweepTokens
-  else fi_af_cap_int codexRunTokens; fi
+  local prefix=codex
+  [[ "${1:-${AFI_engine:-}}" != agy ]] || prefix=agy
+  if [[ "${AFI_kind:-}" == "sweep" ]]; then fi_af_cap_int "${prefix}SweepTokens"
+  else fi_af_cap_int "${prefix}RunTokens"; fi
 }
 
 fi_af_tokens_left() {
   local cap
-  cap="$(fi_af_token_cap)"
+  cap="$(fi_af_token_cap "${1:-}")"
   [[ -n "$cap" ]] || return 0
   (( FI_AF_TOKENS < cap )) || return 1
   printf '%s' $(( cap - FI_AF_TOKENS ))
@@ -442,12 +455,12 @@ fi_af_tokens_left() {
 
 # Engine-neutral gate: dollars for claude, tokens for codex.
 fi_af_run_budget_left() {
-  if [[ "$1" == codex ]]; then fi_af_tokens_left >/dev/null
+  if [[ "$1" == codex || "$1" == agy ]]; then fi_af_tokens_left "$1" >/dev/null
   else fi_af_budget_left >/dev/null; fi
 }
 
 fi_af_spent_text() {
-  if [[ "$1" == codex ]]; then printf 'run budget spent (%s tokens)' "$FI_AF_TOKENS"
+  if [[ "$1" == codex || "$1" == agy ]]; then printf 'run budget spent (%s tokens)' "$FI_AF_TOKENS"
   else printf 'run budget spent ($%s)' "$FI_AF_COST"; fi
 }
 

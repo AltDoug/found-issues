@@ -295,9 +295,8 @@ cmd_doctor() {
         printf '   no rules, ledger context, guards or Stop nudge reach Codex sessions.\n'
         printf '   Fix: found-issues install-codex-hooks, then run /hooks once in an interactive Codex session.\n' ;;
       incomplete)
-        printf '%s Codex hooks are only partly wired: the first-touch hook (3.4.0) is missing,\n' "$section_fail"
-        printf '   so Codex sessions do not see a file'"'"'s open ledger entries when they first touch it.\n'
-        printf '   Fix: re-run found-issues install-codex-hooks, then /hooks in Codex to trust the new entry.\n' ;;
+        printf '%s Codex hooks are only partly wired. Check the first-touch, T3 pull-request and prompt reminder entries.\n' "$section_fail"
+        printf '   Fix: re-run found-issues install-codex-hooks, then /hooks in Codex to trust the new entries.\n' ;;
       stale)
         printf '%s Codex hook entries point at scripts that no longer exist (plugin updated?).\n' "$section_fail"
         printf '   Fix: found-issues install-codex-hooks (self-heals the paths), then /hooks in Codex.\n' ;;

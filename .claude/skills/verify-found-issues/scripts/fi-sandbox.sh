@@ -3,7 +3,7 @@
 #
 # Every command runs under `env -i`: a temp HOME, a scratch git repo, this
 # checkout's bin/ first on PATH, the repo's own gh mock (tests/bin-shims/gh),
-# refusing stand-ins for claude and codex, auto-fix off, network git blocked.
+# refusing stand-ins for claude, codex and agy, auto-fix off, network git blocked.
 # Each call is appended with its exit code to the run's evidence transcript.
 set -euo pipefail
 
@@ -129,6 +129,7 @@ cmd_new() {
   ln -s "$FI_ROOT/tests/bin-shims/gh" "$SB/shims/gh"
   refusing_stub claude
   refusing_stub codex
+  refusing_stub agy
   sandbox_env
   make_repo "$kind"
   printf 'checkout %s @ %s (dirty files: %s)\nsandbox kind: %s\n' "$FI_ROOT" \
@@ -335,7 +336,7 @@ doctor_sandbox() {
   check "sandbox CLI is this checkout" "$got" test "$got" = "$FI_ROOT/bin/found-issues"
   got="$(probe 'command -v gh')"
   check "gh is the mock" "${got:-none}" is_mock "$got" "$SB/shims/gh"
-  for t in claude codex; do
+  for t in claude codex agy; do
     got="$(probe "command -v $t")"
     check "$t is refused" "${got:-none}" is_mock "$got" "$SB/shims/$t"
   done

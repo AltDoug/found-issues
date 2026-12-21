@@ -127,8 +127,10 @@ migration or sync step. Known limitation on Codex: no statusline counter
 (Codex has no statusline surface). The Stop-hook marker nudge is off on Codex
 by default, as in Claude Code; `FOUND_ISSUES_STOP_REMINDER=block` turns it on
 (once per session, on a turn that used a tool, read from
-`last_assistant_message`). Codex gets no prompt-time reminder: the rules shown
-at session start are what asks it to log.
+`last_assistant_message`). Since 3.16 a successful patch can arm one quiet reminder on the next
+user prompt. When upgrading from earlier versions, rerun
+`found-issues install-codex-hooks` and review the new prompt and T3 PR
+entries in `/hooks`.
 
 **After installing, trust the hooks:** Codex silently skips new
 `hooks.json` entries until someone reviews them — open an interactive

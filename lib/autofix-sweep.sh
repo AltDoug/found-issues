@@ -337,7 +337,8 @@ _fi_af_sweep_claim_ship() {
 # cap. A sweep over the cap retires stale rather than returning rc 3: rc 3
 # writes the day's capped marker, which would stop spot fixes too.
 fi_af_sweep_claim() {
-  local id="$1" q="$FI_AF_ST/queue/$1" r="$FI_AF_ST/running/$1" file n=0 line capped=0 cont=0
+  local id="$1" q="$FI_AF_ST/queue/$1" r="$FI_AF_ST/running/$1" file n=0 line capped=0 cont=0 FI_AF_CLASSIFY_RAN=""
+  local FI_AF_TESTCMD="" FI_AF_SWEEP_TESTCMD="" FI_AF_SWEEP_FIXCMD=""
   [[ "${AFI_cont:-}" =~ ^[0-9]+$ ]] && (( 10#$AFI_cont >= 2 )) && cont=1
   if [[ "${AFI_ship_tries:-0}" =~ ^[1-9] ]]; then _fi_af_sweep_claim_ship "$id"; return; fi
   [[ "$(_fi_af_field "$q" cap_day)" == "$(fi_today)" ]] && capped=1
@@ -364,11 +365,10 @@ fi_af_sweep_claim() {
   fi_af_item_set "$r" branch "$AFI_branch"
   # No test command at origin/<base>: retire before the day's slot is spent
   # and before the classifier runs.
-  if ! fi_af_test_command "$AFI_wt" >/dev/null 2>&1; then
-    FI_AF_WHY="no test command"
+  if ! _fi_af_sweep_tests "$id" claim; then
     # Not the sweep slot (nothing ran), but a day marker so fi_af_sweep_check
     # does not queue the same doomed sweep on every trigger.
-    fi_af_cap_take sweep-notest "$id"
+    if [[ "$FI_AF_WHY" == "no test command" ]]; then fi_af_cap_take sweep-notest "$id"; fi
     fi_af_finish "$id" stale "$FI_AF_WHY"; return 5
   fi
   # Red at base: retire before the classifier spends anything. When the suite
@@ -377,7 +377,7 @@ fi_af_sweep_claim() {
   # it keeps the slot and takes a red-at-<base sha> day marker instead, which
   # fi_af_sweep_check honors until the base moves, the memo changes or the
   # testCommand setting does.
-  if ! fi_af_base_tests "$id"; then
+  if ! fi_af_base_tests "$id" "$FI_AF_TESTCMD"; then
     if [[ -n "${FI_AF_BASE_MEMO:-}" && -n "${AFI_base_sha:-}" ]]; then
       fi_af_cap_take sweep-redbase "$AFI_base $AFI_base_sha $(fi_af_testcmd_cfg_key "$AFI_root")"
     else
@@ -398,7 +398,11 @@ fi_af_sweep_claim() {
   file="$(fi_find_issues_file "$AFI_root" 2>/dev/null)" || file=""
   if [[ -n "$file" && -f "$file" ]]; then
     # A continuation was classified with its first batch.
-    if (( ! cont )) && declare -F fi_af_classify >/dev/null; then fi_af_classify "$file" "$id" || true; fi
+    if (( ! cont )) && declare -F fi_af_classify >/dev/null && ! fi_af_classify "$file" "$id"; then
+      FI_AF_WHY="classifier error: $FI_AF_ENGINE_ERR"
+      (( capped )) || fi_af_cap_take sweep "$id"
+      fi_af_finish "$id" failed "$FI_AF_WHY"; return 5
+    fi
     fi_af_sweep_candidates "$file" "$AFI_root" 1000 | _fi_af_sweep_ready "$id" \
       >"$FI_AF_ST/sweeps/$id.entries" || true
   else
@@ -408,16 +412,54 @@ fi_af_sweep_claim() {
   : >"$FI_AF_ST/sweeps/$id.held"
   while IFS= read -r line || [[ -n "$line" ]]; do n=$((n + 1)); done <"$FI_AF_ST/sweeps/$id.entries"
   if (( n == 0 )); then
+    # Untagged work remains eligible after malformed replies. Without this
+    # debit every log or sync could repeat the same paid call and baseline.
+    if (( ! capped )) && [[ -n "$FI_AF_CLASSIFY_RAN" ]]; then fi_af_cap_take sweep "$id"; fi
     FI_AF_WHY="nothing fixable now"
     fi_af_finish "$id" stale "$FI_AF_WHY"; return 5
   fi
-  # Spend the day's slot only now that the sweep has something to fix, like
-  # the no-test-command retire above.
+  # A continuation shares its first batch's slot.
   if (( ! capped )); then
     fi_af_item_set "$r" cap_day "$(fi_today)"
     fi_af_cap_take sweep "$id"
   fi
   fi_af_log "$id" "claimed sweep: $n entries in $AFI_wt ($AFI_branch from origin/$AFI_base: $AFI_base_why)"
+}
+
+# Pin the selection before the baseline, classifier or fixer runs. Only a
+# fingerprint is kept in job state: later invocations must resolve the same
+# commands, and never execute shell text taken from an item file. A blank
+# legacy item and an explicitly unoptimized item both keep full entry tests.
+_fi_af_sweep_tests() {
+  local r="$FI_AF_ST/running/$1" pin focused="" key full_key
+  FI_AF_TESTCMD="" FI_AF_SWEEP_TESTCMD="" FI_AF_SWEEP_FIXCMD=""
+  pin="$(_fi_af_field "$r" sweep_test_key)" || pin=""
+  if [[ "$pin" == - || ( -z "$pin" && "${2:-}" != claim ) ]]; then
+    FI_AF_TESTCMD="${3:-}"
+  fi
+  if [[ -z "$FI_AF_TESTCMD" ]] && ! FI_AF_TESTCMD="$(fi_af_test_command "$AFI_wt")"; then
+    FI_AF_WHY="no test command"; return 1
+  fi
+  if [[ "$pin" == - || ( -z "$pin" && "${2:-}" != claim ) ]]; then return 0; fi
+  focused="$(fi_af_sweep_test_command "$AFI_root")" || focused=""
+  key=-
+  if [[ -n "$focused" ]]; then
+    if [[ "$FI_AF_TESTCMD" != "$(fi_af_test_command "$AFI_wt" --no-includes)" ]]; then
+      FI_AF_WHY="focused sweeps require testCommand set directly or auto-detected"; return 1
+    fi
+    FI_AF_SWEEP_FIXCMD="$(fi_af_fixer_test_command "$AFI_wt" --no-includes)" || FI_AF_SWEEP_FIXCMD=""
+    if ! full_key="$(_fi_af_sweep_test_key "$FI_AF_TESTCMD")" ||
+       ! key="$(_fi_af_sweep_test_key "$focused" "$FI_AF_SWEEP_FIXCMD")"; then
+      FI_AF_WHY="could not fingerprint sweep test commands"; return 1
+    fi
+    key="$full_key:$key"
+  fi
+  if [[ -z "$pin" ]]; then
+    fi_af_item_set "$r" sweep_test_key "$key" || { FI_AF_WHY="could not record sweep test commands"; return 1; }
+  elif [[ "$pin" != "$key" ]]; then
+    FI_AF_WHY="sweep test commands changed since claim"; return 1
+  fi
+  FI_AF_SWEEP_TESTCMD="$focused"
 }
 
 # Entry number AFI_cur of the sweep, with its base pinned to the last good
@@ -732,13 +774,14 @@ _fi_af_run_sweep() {
   local id="$1" engine_opt="$2" r="$FI_AF_ST/running/$1" engine want rc
   fi_af_item_read "$r" || return 0
   _fi_af_chain_seed
-  if ! FI_AF_TESTCMD="$(fi_af_test_command "$AFI_wt")"; then
-    fi_af_finish "$id" stale "no test command"; return 0
-  fi
+  local FI_AF_TESTCMD="" FI_AF_SWEEP_TESTCMD="" FI_AF_SWEEP_FIXCMD=""
   # A ship retry calls no engine: it must not fail for want of one.
   if [[ "${AFI_ship_tries:-0}" =~ ^[1-9] ]]; then
     engine="${AFI_engine:-${engine_opt:-claude}}"
   else
+    if ! _fi_af_sweep_tests "$id"; then
+      fi_af_finish "$id" stale "$FI_AF_WHY"; return 0
+    fi
     # A chain never switches engines (spec section 9): a continuation keeps
     # the engine its first batch resolved, whatever launcher or harness runs
     # it; --engine only decides for a fresh sweep.
@@ -815,7 +858,6 @@ fi_af_sweep_finish() {
     fi_af_finish "$id" stale "sweep fixed nothing ($(_fi_af_sweep_tally "$id"))"
     return 0
   fi
-  [[ -n "$FI_AF_TESTCMD" ]] || FI_AF_TESTCMD="$(fi_af_test_command "$AFI_wt" 2>/dev/null || true)"
   if fi_af_sweep_ship; then
     fi_af_item_set "$r" pr "$FI_AF_PR"
     # Queue the rest BEFORE this item moves to done/, so fi_af_sweep_pending
@@ -859,14 +901,15 @@ _fi_af_sweep_queue_next() {
   # A chain never switches engines: a batch that closed before any engine
   # call (launcher B, every entry settled) still names the one its harness
   # would run, never auto.
-  local ce="$AFI_engine"
-  case "$ce" in claude|codex) ;; *) ce="$(fi_af_item_engine 2>/dev/null || true)" ;; esac
+  local ce="$AFI_engine" test_key
+  case "$ce" in claude|codex|agy) ;; *) ce="$(fi_af_item_engine 2>/dev/null || true)" ;; esac
+  test_key="$(_fi_af_field "$FI_AF_ST/running/$id" sweep_test_key)" || test_key=-
   fi_af_new_id
   fi_af_item_write "$FI_AF_ST/queue/$FI_AF_ID" "id=$FI_AF_ID" "kind=sweep" \
     "root=$AFI_root" "slug=$AFI_slug" "loc=sweep" "engine=$ce" \
     "queued=$(date +%Y-%m-%dT%H:%M:%S)" "crashes=0" \
     "cont=$nxt" "cap_day=$(fi_today)" "chain_cost=${FI_AF_COST:-0}" "chain_tokens=${FI_AF_TOKENS:-0}" \
-    "base=$AFI_base" "base_why=$AFI_base_why" "skip_files=$skip" "held_files=$held"
+    "base=$AFI_base" "base_why=$AFI_base_why" "skip_files=$skip" "held_files=$held" "sweep_test_key=$test_key"
   fi_af_log "$id" "sweep: queued batch $nxt as $FI_AF_ID"
 }
 
@@ -916,7 +959,8 @@ _fi_af_sweep_pr_body() {
   printf '\nOne commit per fixed entry; the verifier approved each one.\n\n'
   printf 'Tests: `%s` passed. Last lines:\n\n' "$FI_AF_TESTCMD"
   tail -n 15 "$tlog" 2>/dev/null | sed 's/^/    /'
-  printf '\nRun cost: $%s (claude), %s tokens (codex)' "$(_fi_af_own_cost)" "$(_fi_af_own_tokens)"
+  printf '\n'
+  _fi_af_pr_cost "$(_fi_af_own_cost)" "$(_fi_af_own_tokens)"
   _fi_af_pr_models
   printf '\n\n'
   printf 'This PR merges itself when its checks pass (found-issues auto-fix policy).\n'
@@ -929,14 +973,20 @@ _fi_af_sweep_pr_body() {
 fi_af_sweep_ship() {
   local wt="$AFI_wt" tlog="$FI_AF_RUNS/$AFI_id.ship-tests.log" bodyf="$FI_AF_RUNS/$AFI_id.pr-body.md"
   local rows="$FI_AF_RUNS/$AFI_id.publish" loc out key text
+  local run_testcmd="${FI_AF_TESTCMD:-}"
+  local FI_AF_TESTCMD="" FI_AF_SWEEP_TESTCMD="" FI_AF_SWEEP_FIXCMD=""
   FI_AF_PR="" FI_AF_MERGE="none" FI_AF_WHY=""
-  [[ -n "$FI_AF_TESTCMD" ]] || { FI_AF_WHY="no test command"; return 1; }
-  git -C "$wt" reset -q --hard "$AFI_head" >/dev/null 2>&1 || true
-  git -C "$wt" clean -qfd >/dev/null 2>&1 || true
+  if ! git -C "$wt" reset -q --hard "$AFI_head" >/dev/null 2>&1 ||
+     ! git -C "$wt" clean -qfd >/dev/null 2>&1; then
+    FI_AF_WHY="could not restore the approved sweep before tests"; return 1
+  fi
+  _fi_af_sweep_tests "$AFI_id" ship "$run_testcmd" || return 1
   fi_af_tests_pass "$wt" "$FI_AF_TESTCMD" "$tlog" || { FI_AF_WHY="tests fail at ship"; return 1; }
   fi_af_reset_ledger "$wt" "$AFI_head"
   git -C "$wt" add -A >/dev/null 2>&1 || true
-  if [[ -z "$AFI_verdict_tree" || "$(git -C "$wt" write-tree 2>/dev/null)" != "$AFI_verdict_tree" ]]; then
+  if [[ -z "$AFI_verdict_tree" || "$(git -C "$wt" write-tree 2>/dev/null)" != "$AFI_verdict_tree" ||
+        "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" != "$AFI_head" ||
+        "$(git -C "$wt" rev-parse "refs/heads/$AFI_branch" 2>/dev/null)" != "$AFI_head" ]]; then
     FI_AF_WHY="the tree differs from the approved commits (did the tests leave files?)"; return 1
   fi
   : >"$rows"
