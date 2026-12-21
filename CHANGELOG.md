@@ -6,6 +6,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.16.1] - 2026-12-20
+
+### Fixed
+- The default Claude Code statusline now shows the issue count even when the last field is conditional. Run `found-issues install-statusline` again to move an existing inline counter past the closing `fi` lines. The installer backs up the script before moving the block.
+- The runtime check no longer reports missing custom output patches on a default statusline.
+
 ## [3.16.0] - 2026-12-20
 
 ### Added
