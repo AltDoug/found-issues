@@ -21,6 +21,8 @@ class Review(Checkout):
         self.assertEqual([], plan["permissions"])
         self.assertIsNone(plan["verified"])
         self.assertEqual("current session", plan["model"])
+        self.assertEqual("medium", plan["effort_hint"])
+        self.assertEqual(1, plan["max_attempts"])
         self.assertEqual(0, plan["background_calls"])
         self.assertNotIn("unrelated", str(plan))
         self.assertFalse(plan.get("commands"))
@@ -35,6 +37,8 @@ class Review(Checkout):
                 self.assertEqual("blocked", result["status"])
                 self.assertTrue(result["reason"])
                 self.assertNotIn("issue", result)
+                self.assertEqual(0, result["max_attempts"])
+                self.assertNotIn("effort_hint", result)
 
     def test_suggestion_and_prose_never_grant_authority(self):
         self.write_ledger((SEEDED.rstrip() + " (PR-auto: x/y#12)\n").encode())
@@ -60,6 +64,14 @@ class Review(Checkout):
                       SEEDED.rstrip() + " (PR: example/name#2) provisional\n"):
             self.write_ledger(entry.encode())
             self.assertEqual("blocked", self.review()["status"])
+
+    def test_index_and_worktree_mode_changes_are_work_in_progress(self):
+        self.write_ledger(SEEDED.encode())
+        self.git("update-index", "--chmod=+x", "reader.py")
+        self.assertEqual("blocked", self.review()["status"])
+        self.git("update-index", "--chmod=-x", "reader.py")
+        (self.root / "reader.py").chmod(0o755)
+        self.assertEqual("blocked", self.review()["status"])
 
     def test_manual_or_incomplete_records_are_never_candidates(self):
         for text in (SEEDED.replace("[open]", "[fixed]"), SEEDED.replace("[open]", "[deferred]"),

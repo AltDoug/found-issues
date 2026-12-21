@@ -1,7 +1,7 @@
 //! Keep ledger discovery and source checks in the same physical project.
 //! Git worktrees have a boundary. Plain folders can read only their own file.
 use reader::ledger;
-use rustix::fs::{mkdirat, openat, Mode, OFlags};
+use rustix::fs::{mkdirat, openat, statat, AtFlags, Mode, OFlags};
 use rustix::io::Errno;
 use std::fs::{File, TryLockError};
 use std::io::{self, Read};
@@ -45,6 +45,13 @@ impl Ledger {
         for base in dir.ancestors() {
             let file = ledger::in_dir(base)?;
             if file.is_some() || base == root {
+                if writable.is_some() {
+                    let path = file
+                        .as_deref()
+                        .and_then(|p| p.strip_prefix(base).ok())
+                        .unwrap_or_else(|| Path::new("docs/found-issues.md"));
+                    crate::project::check_index(base, path)?;
+                }
                 return Ok(Self {
                     base: base.to_owned(),
                     file,
@@ -55,12 +62,16 @@ impl Ledger {
     }
 
     pub fn read(&self) -> io::Result<String> {
+        self.read_up_to(MAX)
+    }
+
+    pub fn read_up_to(&self, limit: u64) -> io::Result<String> {
         let Some(path) = self.file.as_ref() else {
             return Ok(String::new());
         };
         let file = open(&self.base, path, Access::Read)?;
         file.try_lock_shared()?;
-        contents(&file)
+        contents(&file, limit)
     }
 
     pub fn append(&self) -> io::Result<File> {
@@ -89,13 +100,13 @@ fn too_large() -> io::Error {
     io::Error::other("ledger too large for this preview (32 MiB limit)")
 }
 
-pub fn contents(file: &File) -> io::Result<String> {
-    if file.metadata()?.len() > MAX {
+pub fn contents(file: &File, limit: u64) -> io::Result<String> {
+    if file.metadata()?.len() > limit {
         return Err(too_large());
     }
     let mut data = String::new();
-    file.take(MAX + 1).read_to_string(&mut data)?;
-    if data.len() as u64 > MAX {
+    file.take(limit + 1).read_to_string(&mut data)?;
+    if data.len() as u64 > limit {
         return Err(too_large());
     }
     Ok(data)
@@ -131,6 +142,12 @@ pub fn open(root: &Path, path: &Path, access: Access) -> io::Result<File> {
             Mode::empty(),
         )?
         .into();
+        if !matches!(
+            statat(&dir, ".git", AtFlags::SYMLINK_NOFOLLOW),
+            Err(Errno::NOENT)
+        ) {
+            return Err(io::Error::other("refusing to cross a nested checkout"));
+        }
     }
     let name = rel
         .file_name()

@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 fn blocked(reason: &str) -> Value {
-    json!({"status":"blocked", "reason":reason, "permissions":[], "background_calls":0})
+    json!({"status":"blocked", "reason":reason, "permissions":[], "max_attempts":0, "background_calls":0})
 }
 
 pub fn reason(row: &Entry) -> Option<&'static str> {
@@ -40,11 +40,16 @@ pub fn check(number: usize) -> Value {
         return blocked("Cannot safely read this ledger.");
     };
     let root = store.base;
-    let (rows, warnings) = ledger::entries(&data, None);
+    let mut selected = None;
+    let warnings = ledger::visit(&data, None, |row| {
+        if row.line_no == number {
+            selected = Some(row);
+        }
+    });
     if !warnings.is_empty() {
         return blocked("Resolve conflicts or unknown statuses before preparing a fix.");
     }
-    let Some(row) = rows.iter().find(|r| r.line_no == number) else {
+    let Some(row) = selected.as_ref() else {
         return blocked("Select a current issue from the list.");
     };
     if row.raw.contains(project::unsafe_character) || row.raw.contains('\r') {
@@ -57,14 +62,13 @@ pub fn check(number: usize) -> Value {
         return blocked("Confirm the source location and symptom first.");
     };
     let end = row.line_end.unwrap_or(line);
-    if row.path != row.summary_path
-        || line == 0
-        || end < line
-        || project::source(&root, path, end).is_err()
-    {
+    if row.path != row.summary_path || line == 0 || end < line {
         return blocked("Recheck the reported source location.");
     }
-    let Ok(head) = project::revision(&root, path) else {
+    let Ok(source) = project::source(&root, path, end) else {
+        return blocked("Recheck the reported source location and file type.");
+    };
+    let Ok(head) = project::revision(&root, path, source) else {
         return blocked("The source differs from the committed version or cannot be checked.");
     };
     let warning = (row.prs_auto.is_some() || row.commits_auto.is_some())
@@ -76,7 +80,7 @@ pub fn check(number: usize) -> Value {
         "status":"candidate",
         "issue":{"line_no":number, "path":path, "line":line, "symptom":symptom},
         "revision":head, "warning":warning, "permissions":[], "verified":null,
-        "model":"current session", "background_calls":0,
+        "model":"current session", "effort_hint":"medium", "max_attempts":1, "background_calls":0,
         "next":"Match this issue to the request. Require a clean baseline, a failing reproduction and passing checks on the isolated patch."
     })
 }

@@ -8,6 +8,12 @@ The preview keeps your current model. The command line works offline without
 a model. Conversations still use your host’s allowance. The preview starts
 no background jobs, opens no pull requests and never merges or closes issues.
 
+If your host offers effort levels, start with low for a focused lookup and
+medium for one small, reproducible fix. Use the CLI directly to avoid any
+model usage. Reserve high effort for difficult judgments you choose to
+review. Get human review before broad or sensitive edits. The preview never
+changes effort, starts another model or spends a second attempt for you.
+
 ## Using the preview
 
 Use the single Found Issues skill on your host. In a terminal, run the
@@ -21,7 +27,9 @@ command on your PATH may still point to 3.x.
   `log 'src/reader.py:4 — expected three lines, read two without a final LF'`.
 - Use `review 3` to check the issue currently on ledger line 3. Confirm that
   the symptom still matches. A candidate still needs a failing test before
-  the edit and passing checks after it.
+  the edit and passing checks after it. The suggested effort and one-attempt
+  limit guide the conversation. They grant no permissions or spending limit
+  at the provider.
 - Use `doctor` for local checks. On Codex, `doctor --codex` also looks for
   older user hooks. Review trust in `/hooks`. The skill works without hooks.
 

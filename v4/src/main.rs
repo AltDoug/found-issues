@@ -132,7 +132,7 @@ fn show(result: &summary::Summary, page: usize, mut out: impl Write) -> io::Resu
     if project::flag(Path::new("."), "found-issues.autofix").unwrap_or(false) {
         writeln!(
             out,
-            "3.x automation is paused in this preview. Your saved settings are unchanged."
+            "Automatic work stays paused here. Existing 3.x workers and settings are unchanged."
         )?;
     }
     Ok(())
@@ -148,12 +148,11 @@ fn list(view: View, mut out: impl Write) -> io::Result<()> {
     if !view.json && data.contains(project::unsafe_character) {
         data = data.replace(project::unsafe_character, "�");
     }
-    let (rows, warnings) = ledger::entries(&data, filter);
     if view.json {
-        serde_json::to_writer(&mut out, &rows)?;
+        ledger::write_json(&mut out, &data, filter)?;
     } else {
         let page = view.page.unwrap_or(1);
-        let result = summary::page(&rows, view.file, warnings, page, review::reason);
+        let result = summary::page(&data, view.file, page, review::reason);
         if page > 1 && result.items.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

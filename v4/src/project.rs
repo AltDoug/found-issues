@@ -1,23 +1,33 @@
 //! Git supplies repository and policy information only. No shell, hooks or network.
 use std::env;
-use std::io;
+use std::fs::File;
+use std::io::{self, Read, Seek};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn git(dir: &Path, args: &[&str]) -> io::Result<std::process::Output> {
-    Command::new("git")
-        .current_dir(dir)
-        .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
+fn command(dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
+        .args([
+            "--no-optional-locks",
+            "--literal-pathspecs",
+            "-c",
+            "core.fsmonitor=false",
+        ])
         .args(args)
         .stdin(Stdio::null())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .output()
+        .env("GIT_NO_REPLACE_OBJECTS", "1");
+    cmd
 }
 
-fn object_id(root: &Path, args: &[&str]) -> io::Result<String> {
-    let out = git(root, args)?;
+fn git(dir: &Path, args: &[&str]) -> io::Result<std::process::Output> {
+    command(dir, args).output()
+}
+
+fn object_id(out: std::process::Output) -> io::Result<String> {
     let value = std::str::from_utf8(&out.stdout)
         .ok()
         .and_then(|s| s.strip_suffix('\n'))
@@ -29,27 +39,59 @@ fn object_id(root: &Path, args: &[&str]) -> io::Result<String> {
 }
 
 // Compare bytes, not only index flags. Do not invoke repository filters.
-pub fn revision(root: &Path, file: &str) -> io::Result<String> {
-    let head = object_id(root, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-    let saved = object_id(
-        root,
-        &["rev-parse", "--verify", &format!("{head}:./{file}")],
+pub fn revision(root: &Path, file: &str, source: File) -> io::Result<String> {
+    let head = object_id(git(root, &["rev-parse", "--verify", "HEAD^{commit}"])?)?;
+    let executable = source.metadata()?.permissions().mode() & 0o100 != 0;
+    let mode = if executable { "100755" } else { "100644" };
+    // Feed Git the file we already checked, without resolving the path again.
+    let current = object_id(
+        command(root, &["hash-object", "--no-filters", "--stdin"])
+            .stdin(source)
+            .output()?,
     )?;
-    let current = object_id(root, &["hash-object", "--no-filters", "--", file])?;
-    let staged = object_id(root, &["rev-parse", "--verify", &format!(":./{file}")])?;
-    if saved != current || staged != saved {
+    let saved = git(root, &["ls-tree", "-z", &head, "--", file])?;
+    let staged = git(root, &["ls-files", "--stage", "-z", "--", file])?;
+    if !saved.status.success()
+        || saved.stdout != format!("{mode} blob {current}\t{file}\0").as_bytes()
+        || !staged.status.success()
+        || staged.stdout != format!("{mode} {current} 0\t{file}\0").as_bytes()
+    {
         return Err(io::Error::other("source has changed"));
     }
     Ok(head)
 }
 
+pub fn check_index(root: &Path, file: &Path) -> io::Result<()> {
+    let file = file
+        .to_str()
+        .ok_or_else(|| io::Error::other("invalid ledger name"))?;
+    let out = git(root, &["ls-files", "--unmerged", "-z", "--", file])?;
+    if out.status.success() && out.stdout.is_empty() {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "check unresolved ledger conflicts in the Git index",
+        ))
+    }
+}
+
 pub fn root() -> io::Result<PathBuf> {
-    if ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]
-        .iter()
-        .any(|k| env::var_os(k).is_some())
+    if [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ]
+    .iter()
+    .any(|k| env::var_os(k).is_some())
+        || env::var_os("GIT_CONFIG_COUNT").is_some_and(|n| n != "0")
     {
         return Err(io::Error::other(
-            "use a normal checkout without Git directory overrides",
+            "use a normal checkout without Git directory or policy overrides",
         ));
     }
     let out = git(Path::new("."), &["rev-parse", "--show-toplevel"])?;
@@ -150,33 +192,25 @@ fn private(name: &str) -> bool {
     })
 }
 
-pub fn source(root: &Path, name: &str, line: u64) -> io::Result<()> {
-    use std::io::Read;
+pub fn source(root: &Path, name: &str, line: u64) -> io::Result<File> {
     if !relative(name) || line == 0 || private(name) {
         return Err(io::Error::other(
             "expected a non-sensitive project file and a positive line",
         ));
     }
-    let file = crate::storage::open(root, &root.join(name), crate::storage::Access::Read)?;
-    // Bound both the work and the allocation for a bogus line in a giant file.
-    let mut chunks = file.take(8 * 1024 * 1024);
-    let mut buf = [0; 8192];
-    let mut current = 1;
-    loop {
-        let n = chunks.read(&mut buf)?;
-        if n == 0 {
-            return Err(io::Error::other(
-                "source line missing or beyond the first 8 MiB",
-            ));
-        }
-        if buf[..n].contains(&0) {
-            return Err(io::Error::other("expected text source"));
-        }
-        for byte in &buf[..n] {
-            if current == line {
-                return Ok(());
-            }
-            current += u64::from(*byte == b'\n');
-        }
+    let mut file = crate::storage::open(root, &root.join(name), crate::storage::Access::Read)?;
+    const MAX: u64 = 8 * 1024 * 1024;
+    if file.metadata()?.len() > MAX {
+        return Err(io::Error::other("source exceeds 8 MiB"));
     }
+    let mut text = String::new();
+    (&mut file).take(MAX + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX || text.contains('\0') {
+        return Err(io::Error::other("expected text source up to 8 MiB"));
+    }
+    if line > MAX || text.lines().nth((line - 1) as usize).is_none() {
+        return Err(io::Error::other("source line missing"));
+    }
+    file.rewind()?;
+    Ok(file)
 }

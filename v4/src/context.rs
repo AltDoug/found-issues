@@ -2,7 +2,7 @@
 use crate::reminders::{remember, Change, Event};
 use reader::{ledger, parse::Status};
 use serde_json::{json, Value};
-use std::collections::hash_map::DefaultHasher;
+use std::collections::{hash_map::DefaultHasher, BTreeMap};
 use std::env;
 use std::hash::{Hash, Hasher};
 use std::io::{self, Read, Write};
@@ -87,20 +87,28 @@ fn touched(event: &Value, cwd: &Path) -> Option<Vec<Change>> {
     if paths.is_empty() {
         return None;
     }
-    let data = store.read().ok()?;
-    let (rows, _) = ledger::entries(&data, Some(Status::Open));
-    let changes: Vec<_> = paths
+    let data = store.read_up_to(4 * 1024 * 1024).ok()?;
+    let mut matches: BTreeMap<_, _> = paths
         .iter()
-        .filter_map(|path| {
-            let records: Vec<_> = rows
-                .iter()
-                .filter(|row| row.summary_path == Some(path))
-                .map(|row| row.raw)
-                .collect();
-            (!records.is_empty()).then(|| Change {
+        .filter(|path| data.contains(path.as_str()))
+        .map(|p| (p.as_str(), (DefaultHasher::new(), 0usize)))
+        .collect();
+    if matches.is_empty() {
+        return None;
+    }
+    ledger::visit(&data, Some(Status::Open), |row| {
+        if let Some((hasher, count)) = row.summary_path.and_then(|p| matches.get_mut(p)) {
+            row.raw.hash(hasher);
+            *count += 1;
+        }
+    });
+    let changes: Vec<_> = matches
+        .into_iter()
+        .filter_map(|(path, (hasher, count))| {
+            (count != 0).then(|| Change {
                 file: digest((root, path)),
-                version: digest(&records),
-                pending: records.len(),
+                version: hasher.finish(),
+                pending: count,
             })
         })
         .collect();

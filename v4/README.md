@@ -50,11 +50,12 @@ once done.
 - **Lookup** shows five open issues with actionable items first. Use
   `list --summary --path FILE` or `--page N` for more. Full JSON is for scripts.
   Unknown statuses are counted as warnings in summaries and omitted from
-  full JSON. The preview limits ledgers to 32 MiB and checks source lines in
-  the first 8 MiB. It refuses linked ledgers, common credential files and
+  full JSON. The preview accepts ledgers up to 32 MiB and UTF-8 source
+  files up to 8 MiB. It refuses linked ledgers, common credential files and
   binary evidence. It cannot determine whether a description is safe to share.
 - **Recall** sends a short rule at startup. On supported file events, hooks
-  send counts only. A bounded cache under `$XDG_CACHE_HOME/found-issues/v4`
+  send counts only. Passive lookup skips ledgers over 4 MiB. Use the CLI
+  for larger ledgers. A bounded cache under `$XDG_CACHE_HOME/found-issues/v4`
   (normally `~/.cache/found-issues/v4`) stores hashes and counts, never paths
   or descriptions. Slots can be reused. Cache loss or contention can skip
   or repeat a reminder. Explicit lookup works without any hook.

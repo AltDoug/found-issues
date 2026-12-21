@@ -79,27 +79,50 @@ impl Warnings {
     }
 }
 
-pub fn entries(data: &str, filter: Option<Status>) -> (Vec<Entry<'_>>, Warnings) {
-    let mut result = Vec::new();
+// Keep a single parsed record at a time, including for a full JSON export.
+pub fn write_json(out: impl io::Write, data: &str, filter: Option<Status>) -> io::Result<()> {
+    use serde::Serializer;
     let mut warnings = Warnings::default();
-    let mut conflict = false;
-    for (index, line) in data.lines().enumerate() {
-        if line.starts_with("<<<<<<< ") {
-            conflict = true;
+    serde_json::Serializer::new(out).collect_seq(scan(data, filter, &mut warnings))?;
+    Ok(())
+}
+
+pub fn visit<'a>(
+    data: &'a str,
+    filter: Option<Status>,
+    use_entry: impl FnMut(Entry<'a>),
+) -> Warnings {
+    let mut warnings = Warnings::default();
+    scan(data, filter, &mut warnings).for_each(use_entry);
+    warnings
+}
+
+fn scan<'a: 'w, 'w>(
+    data: &'a str,
+    filter: Option<Status>,
+    warnings: &'w mut Warnings,
+) -> impl Iterator<Item = Entry<'a>> + 'w {
+    let mut depth = 0usize;
+    data.lines().enumerate().filter_map(move |(index, line)| {
+        if line.starts_with("<<<<<<<") {
+            depth += 1;
             warnings.conflicts += 1;
-        } else if line.starts_with(">>>>>>> ") {
-            conflict = false;
-        } else if !conflict {
+        } else if line.starts_with(">>>>>>>") {
+            if depth == 0 {
+                warnings.conflicts += 1;
+            }
+            depth = depth.saturating_sub(1);
+        } else if depth == 0 {
             if let Some(entry) = parse(index + 1, line) {
                 if filter.is_none() || filter == Some(entry.status) {
-                    result.push(entry);
+                    return Some(entry);
                 }
             } else if line.starts_with("- [") && line.contains(']') {
                 warnings.unknown_statuses += 1;
             }
         }
-    }
-    (result, warnings)
+        None
+    })
 }
 
 pub fn read(start: &Path, confined: bool) -> io::Result<String> {
@@ -127,7 +150,8 @@ mod tests {
     #[test]
     fn an_unclosed_conflict_never_returns_either_side() {
         let data = "- [open] 2026-12-21 a — x\r\n<<<<<<< HEAD\n- [fixed] 2026-12-21 b — y\n=======\n- [open] 2026-12-21 c — z";
-        let (rows, warnings) = entries(data, None);
+        let mut rows = vec![];
+        let warnings = visit(data, None, |row| rows.push(row));
         assert_eq!(warnings.conflicts, 1);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].path, Some("a"));

@@ -147,3 +147,9 @@ class Context(Checkout):
         self.env["FOUND_ISSUES_READONLY"] = "1"
         self.assertIn("hookSpecificOutput", self.hook(self.event))
         self.assertEqual(self.data, self.ledger.read_bytes())
+
+    def test_oversize_passive_context_stays_quiet_but_explicit_lookup_works(self):
+        self.write_ledger(self.data + b"# No issue here\n" * 270000)
+        self.assertFalse(self.hook(self.event))
+        result = json.loads(self.cli("list", "--path", "reader.py", "--summary"))
+        self.assertEqual(2, result["open"])

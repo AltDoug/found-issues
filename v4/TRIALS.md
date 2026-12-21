@@ -45,8 +45,11 @@ and a completed handoff count separately. No issue was automatically closed.
 Use the CLI alone for deterministic operations. Reuse the selected session
 for explicit requests. Do not launch a helper model for classification,
 lookup or retries. Where the user is already choosing effort, low handled the
-targeted lookup and medium handled this small repair. A difficult or sensitive
-change needs human review before spending more.
+targeted lookup and medium handled this small repair. A blocked preflight
+allows zero attempts. A candidate suggests medium effort for a small repair
+and a maximum of one attempt. This advice never changes host settings.
+Reserve high effort for difficult review if the user chooses it. High
+effort was not compared in the twelve turns.
 
 The samples used Sonnet at low and medium, GPT-6 Luna at low and GPT-6.2 Sol
 at medium, and Gemini Helium Low and Neon Medium. These were experiment
@@ -76,6 +79,13 @@ Passive discovery, cost per durable fix and seven-day outcomes remain unknown.
   listing. Its speedup does not predict agent outcomes. Use the same
   `benchmark.py` with `--reader preview=/absolute/path/to/found-issues`
   to check the current tracking binary against the same fixtures.
+- A synthetic ledger of 100,000 minimal `- [open]` lines exercised memory
+  use separately from speed. With one valid entry at the end, median peak
+  resident memory on Apple silicon fell from 51.6 MB to 3.1 MB for a summary
+  and from 51.5 MB to 3.1 MB for a JSON export to a sink. A file hook with
+  a match dropped from 51.5 MB to 3.2 MB. Each measurement used five separate
+  invocations under `/usr/bin/time -l` before and after streaming in the
+  development preview. This comparison does not measure 3.x.
 - On Apple silicon, 3,000 concurrent recording attempts after a file-creation
   fix completed without a lost or duplicate record in the fixture. The
   permanent tests cover two competing creators and 39 concurrent writes.

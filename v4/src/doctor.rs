@@ -78,9 +78,10 @@ pub fn report(check_codex: bool, mut out: impl Write) -> io::Result<()> {
             "Cannot safely read the ledger. Check its path, permissions and size."
         )?,
         Ok(data) => {
-            let (rows, warnings) =
-                reader::ledger::entries(&data, Some(reader::parse::Status::Open));
-            writeln!(out, "{} open issues.", rows.len())?;
+            let mut count = 0;
+            let warnings =
+                reader::ledger::visit(&data, Some(reader::parse::Status::Open), |_| count += 1);
+            writeln!(out, "{count} open issues.")?;
             if !warnings.is_empty() {
                 writeln!(
                     out,

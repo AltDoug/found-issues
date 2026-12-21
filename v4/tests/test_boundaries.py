@@ -80,8 +80,74 @@ class Boundaries(Checkout):
         self.assertNotRegex(self.cli("list", "--summary"), "[\u009b\u202e\u2069]")
         self.assertEqual("blocked", json.loads(self.cli("review", "3"))["status"])
 
+    def test_validate_the_whole_source_before_accepting_the_first_line(self):
+        path = self.root / "reader.py"
+        self.write_ledger(SEEDED.encode())
+        for suffix in (b"z" * 8192 + b"\0", b"x" * (8 * 1024 * 1024)):
+            path.write_bytes(b"first\nsecond\nthird\nlast\n" + suffix)
+            self.git("add", "reader.py")
+            self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                     "commit", "-q", "-m", "binary or oversize")
+            self.assertEqual("blocked", json.loads(self.cli("review", "3"))["status"])
+            self.reject("log", "reader.py:1 — line from unsupported input")
+            self.assertEqual(SEEDED, self.ledger.read_text())
+
     def test_split_location_and_false_permissions(self):
         self.write_ledger(SEEDED.encode())
         self.env["GIT_WORK_TREE"] = str(self.root)
         self.reject("log", ISSUE)
         self.assertEqual("blocked", json.loads(self.cli("review", "3"))["status"])
+
+    def test_nested_checkouts_cannot_be_used_for_ledger_or_source(self):
+        child = self.root / "docs"
+        seed(child, "capture")
+        self.git("init", "-q", cwd=child)
+        self.git("config", "found-issues.readonly", "true", cwd=child)
+        self.reject("log", ISSUE)
+        self.assertFalse(self.ledger.exists())
+        self.ledger.write_text(SEEDED)
+        self.reject("list", "--summary")
+        self.reject("log", "reader.py:2 — unrelated")
+        self.assertEqual("blocked", json.loads(self.cli("review", "3"))["status"])
+        self.assertEqual(SEEDED, self.ledger.read_text())
+        child.rename(self.root / "nested")
+        self.reject("log", "nested/" + ISSUE)
+        self.assertFalse(self.ledger.exists())
+        linked = self.root / "linked"
+        self.git("worktree", "add", "--detach", "-q", str(linked), "HEAD")
+        self.reject("log", "linked/" + ISSUE)
+        self.assertFalse(self.ledger.exists())
+
+    def test_other_repositories_and_git_config_overrides_never_authorize_recording(self):
+        other = self.base / "other-repository"
+        other.mkdir()
+        self.git("init", "-q", cwd=other)
+        self.git("config", "found-issues.readonly", "true")
+        for overrides in ({"GIT_COMMON_DIR": str(other / ".git")},
+                          {"GIT_CONFIG": str(other / ".git/config")},
+                          {"GIT_CONFIG_PARAMETERS": "'found-issues.readonly'='false'"},
+                          {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "found-issues.readonly",
+                           "GIT_CONFIG_VALUE_0": "false"}):
+            with self.subTest(names=list(overrides)):
+                self.reject("log", ISSUE, env=dict(self.env, **overrides))
+        self.assertFalse(self.ledger.exists())
+
+    def test_nonstandard_merge_markers_and_unresolved_index_block_work(self):
+        conflict = "<<<<<<<<<<<< HEAD\n" + SEEDED + "============\nother\n>>>>>>>>>>>> topic\n"
+        self.write_ledger(conflict.encode())
+        result = json.loads(self.cli("list", "--summary"))
+        self.assertEqual(0, result["open"])
+        self.assertEqual(1, result["warnings"]["conflicts"])
+        self.reject("log", ISSUE)
+        self.assertEqual("blocked", json.loads(self.cli("review", "4"))["status"])
+        # Even after resolving the text, the three index stages are still unmerged.
+        self.ledger.write_text(SEEDED)
+        obj = self.git("hash-object", "-w", "docs/found-issues.md").decode().strip()
+        stages = "".join(f"100644 {obj} {n}\tdocs/found-issues.md\n" for n in (1, 2, 3))
+        self.git("update-index", "--index-info", stdin=stages.encode())
+        self.assertEqual(3, len(self.git("ls-files", "--unmerged").splitlines()))
+        self.reject("log", "reader.py:1 — second issue")
+        self.assertEqual("blocked", json.loads(self.cli("review", "3"))["status"])
+        self.assertEqual(SEEDED, self.ledger.read_text())
+        self.git("add", "docs/found-issues.md")
+        self.assertEqual("candidate", json.loads(self.cli("review", "3"))["status"])

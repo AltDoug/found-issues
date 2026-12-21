@@ -234,6 +234,19 @@ class Tracking(Checkout):
         self.assertEqual([6, 2, 3, 4, 5, 7, 8, 10, 11, 12, 13, 1, 9], seen)
         self.reject("list", "--summary", "--path", "reader.py", "--page", "4")
 
+    def test_dense_list_keeps_priorities_and_counts_across_distant_pages(self):
+        data = ("- [open] 2026-12-21 reader.py:4 — same\n" * 25001
+                + "- [open] [!] 2026-12-21 reader.py:1 — urgent\n"
+                + "- [open] [!] 2026-12-21 reader.py:2 — held (manual: device)\n"
+                + "- [unknown] other\n")
+        self.write_ledger(data.encode())
+        for page, lines in [(1, [25002, 1, 2, 3, 4]), (5001, [25000, 25001, 25003])]:
+            result = json.loads(self.cli("list", "--summary", "--page", str(page)))
+            self.assertEqual(25003, result["open"])
+            self.assertEqual(1, result["warnings"]["unknown_statuses"])
+            self.assertEqual(lines, [r["line_no"] for r in result["items"]])
+        self.assertEqual("[]\n", self.cli("list", "--json", "--status=fixed"))
+
     def test_invalid_flags_never_trigger_an_unbounded_dump_or_wrong_file(self):
         for args in (("--json", "--page", "1"), ("--page", "0"), ("--page", "-1"),
                      ("--page", "18446744073709551615"), ("--page", "a"),

@@ -28,7 +28,7 @@ fn validate(root: &Path, text: &str, raw: &str) -> io::Result<()> {
     {
         return Err(bad());
     }
-    project::source(root, name, line)
+    project::source(root, name, line).map(drop)
 }
 
 pub fn record(critical: bool, text: &str) -> io::Result<&'static str> {
@@ -39,21 +39,22 @@ pub fn record(critical: bool, text: &str) -> io::Result<&'static str> {
     let ledger = storage::Ledger::locate(Path::new("."), Some(&root))?;
     validate(&ledger.base, text, &raw)?;
     let mut file = ledger.append()?;
-    let data = storage::contents(&file)?;
-    let (entries, warnings) = ledger::entries(&data, None);
+    let data = storage::contents(&file, storage::MAX)?;
+    let new = parse::parse(1, &raw).expect("validated entry");
+    let mut duplicate = false;
+    let warnings = ledger::visit(&data, None, |old| {
+        duplicate |= old.status != parse::Status::Fixed
+            && old.summary_path == new.summary_path
+            && old.line == new.line
+            && old.line_end == new.line_end
+            && old.symptom == new.symptom;
+    });
     if !warnings.is_empty() || data.contains('\0') {
         return Err(io::Error::other(
             "resolve conflicts or unrecognized records before logging",
         ));
     }
-    let new = parse::parse(1, &raw).expect("validated entry");
-    if entries.iter().any(|old| {
-        old.status != parse::Status::Fixed
-            && old.summary_path == new.summary_path
-            && old.line == new.line
-            && old.line_end == new.line_end
-            && old.symptom == new.symptom
-    }) {
+    if duplicate {
         return Ok("Already recorded. No changes.");
     }
     let eol = if data.contains("\r\n") { "\r\n" } else { "\n" };

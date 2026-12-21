@@ -1,5 +1,8 @@
 //! A bounded view for a model. The full JSON command never uses this projection.
-use crate::{ledger::Warnings, parse::Entry};
+use crate::{
+    ledger::{self, Warnings},
+    parse::{Entry, Status},
+};
 use serde::Serialize;
 
 const LIMIT: usize = 5;
@@ -42,53 +45,66 @@ fn waiting(row: &Entry) -> bool {
     row.decide.is_some() && row.decided.is_none()
 }
 
-pub fn select(rows: &[Entry], path: Option<&str>, warnings: Warnings) -> Summary {
-    page(rows, path, warnings, 1, |_| None)
+fn item(row: &Entry, blocked: Option<&'static str>) -> Item {
+    // Cap bytes at character boundaries and allow for JSON escaping.
+    Item {
+        line_no: row.line_no,
+        path: row.summary_path.map(|s| clip(s, 96)),
+        line: row.line.filter(|_| row.summary_path == row.path),
+        line_end: row.line_end.filter(|_| row.summary_path == row.path),
+        critical: row.critical,
+        held: row.hold.is_some(),
+        needs_input: waiting(row),
+        symptom: row.symptom.map(|s| clip(s, 176)),
+        blocked,
+    }
 }
 
 pub fn page(
-    rows: &[Entry],
+    data: &str,
     path: Option<&str>,
-    warnings: Warnings,
     number: usize,
     reason: fn(&Entry) -> Option<&'static str>,
 ) -> Summary {
-    let mut result = Summary {
-        warnings,
-        ..Summary::default()
-    };
+    let mut result = Summary::default();
     let offset = number.saturating_sub(1).saturating_mul(LIMIT);
-    let mut groups: [Vec<_>; 4] = Default::default();
-    for row in rows
-        .iter()
-        .filter(|r| path.is_none() || r.summary_path == path)
-    {
-        result.open += 1;
-        result.needs_input += usize::from(waiting(row));
-        // Preserve file order within a priority, including equal locations.
-        let paused = row.hold.is_some() || waiting(row) || reason(row).is_some();
-        let rank = 2 * usize::from(paused) + usize::from(!row.critical);
-        groups[rank].push(row);
+    let rank = |row: &Entry, blocked: bool| {
+        let paused = row.hold.is_some() || waiting(row) || blocked;
+        2 * usize::from(paused) + usize::from(!row.critical)
+    };
+
+    // The first page uses a single pass. For later pages count the rows to
+    // skip in each priority, using the same in-memory snapshot both times.
+    let mut skip = [0usize; 4];
+    if offset != 0 {
+        ledger::visit(data, Some(Status::Open), |row| {
+            if path.is_none() || row.summary_path == path {
+                skip[rank(&row, reason(&row).is_some())] += 1;
+            }
+        });
+        let mut remaining = offset;
+        for count in &mut skip {
+            *count = remaining.min(*count);
+            remaining -= *count;
+        }
     }
-    // Cap bytes, not characters. Allow for escaping every quote, backslash
-    // and tab. Other C0 controls are replaced when reading the ledger.
-    result.items = groups
-        .into_iter()
-        .flatten()
-        .skip(offset)
-        .take(LIMIT)
-        .map(|row| Item {
-            line_no: row.line_no,
-            path: row.summary_path.map(|s| clip(s, 96)),
-            line: row.line.filter(|_| row.summary_path == row.path),
-            line_end: row.line_end.filter(|_| row.summary_path == row.path),
-            critical: row.critical,
-            held: row.hold.is_some(),
-            needs_input: waiting(row),
-            symptom: row.symptom.map(|s| clip(s, 176)),
-            blocked: reason(row),
-        })
-        .collect();
+
+    let mut groups: [Vec<_>; 4] = Default::default();
+    result.warnings = ledger::visit(data, Some(Status::Open), |row| {
+        if path.is_some() && row.summary_path != path {
+            return;
+        }
+        result.open += 1;
+        result.needs_input += usize::from(waiting(&row));
+        let blocked = reason(&row);
+        let index = rank(&row, blocked.is_some());
+        if skip[index] > 0 {
+            skip[index] -= 1;
+        } else if groups[index].len() < LIMIT {
+            groups[index].push(item(&row, blocked));
+        }
+    });
+    result.items = groups.into_iter().flatten().take(LIMIT).collect();
     result.omitted = result
         .open
         .saturating_sub(offset)
