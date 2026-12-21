@@ -89,15 +89,39 @@ and 996 respectively on 3.16.1 and 79 on each preview host. The preview
 leaves critical details in the ledger until requested and sends only a
 count on a match. It can give less information without a lookup.
 
-These are single replays of the hooks with headless startup, automation
-off and no remotes. We passed the translated read event to the old
-Antigravity adapter and included the next invocation for the preview.
-We counted the injected text with `o200k_base` (tiktoken 0.14.0), excluding
-transport JSON, skill discovery and other host instructions. This proxy
-does not measure a provider bill or establish real-world capture accuracy.
+We measured the empty case once. With 150 open issues we repeated the
+sequence 20 times per host and version, rotating host order and alternating
+which version ran first. All 720 results matched the original text lengths
+and token counts. We counted injected text with `o200k_base` (tiktoken
+0.14.0), excluding transport JSON, skill discovery and other instructions.
+Provider bills and real-world capture accuracy need separate measurements.
+
+## Time spent running hooks
+
+Each cell gives the **median / p95 in milliseconds** over the 20 replays
+with 150 issues. The p95 is the 19th sorted sample. We measured the time
+from process launch through exit on Apple silicon, with no remotes and
+automation off. Antigravity used the translated read event on 3.16.1.
+The preview time includes the next invocation that delivers the count.
+
+| Input | 3.16.1 startup | Preview startup | 3.16.1 first match | Preview first match |
+| --- | ---: | ---: | ---: | ---: |
+| Claude Code read | 4,418 / 7,560 | 4.05 / 8.81 | 31.13 / 85.26 | 2.92 / 4.17 |
+| Codex patch | 4,382 / 7,138 | 3.37 / 4.74 | 39.62 / 59.18 | 2.94 / 4.31 |
+| Antigravity read | 4,497 / 7,734 | 3.26 / 5.94 | 30.34 / 40.94 | 5.40 / 7.24 |
+
+The preview (`41bd8ab70576`) leaves ledger reading out of startup.
+The slowest preview startup took 63.64 ms. Load varied during the run.
+These figures exclude host launch, model time and any subsequent lookup.
 
 ## Offline coverage
 
+- With networking disabled, we installed the preview in fresh local profiles
+  and ran its bundled CLI from Bash and zsh on macOS. All six combinations
+  reproduced the missing row, rejected a write in read-only mode, saved one
+  record when allowed and ignored the repeat. The source stayed unchanged.
+  We supplied the commands directly. The two failed live capture attempts
+  above still count as failures.
 - Run `bash v4/check.bash` for the release build, CLI, host event replays,
   [package allowlist](tests/test_bundle.py) and [routing checks](tests/test_recall.py).
   For each host the installed format was exercised with 100 positive paths,
