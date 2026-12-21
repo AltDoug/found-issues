@@ -76,27 +76,13 @@ fi_first_line() {
   grep -q 'never .*--all' "$REPO_ROOT/commands/fix.md"
 }
 
-@test "docs-consistency: README test-count stat matches actual @test count across tests/*.bats" {
-  # found-issues.md 2026-07-20 (README.md:11) — the stat strip's literal
-  # "N tests" number drifts every time a test is added without a matching
-  # README edit (it already said "618" while the suite was at 623+ before
-  # this test existed). Turn that into a CI failure instead of a ledger
-  # entry: compute the actual count here and compare.
-  local actual=0 f n
-  for f in "$REPO_ROOT"/tests/*.bats; do
-    n="$(grep -c '^@test ' "$f")"
-    actual=$(( actual + n ))
-  done
-
-  local stated
-  stated="$(grep -oE '[0-9]+ tests on Linux/macOS' "$README" | grep -oE '^[0-9]+')"
-  [ -n "$stated" ]
-
-  echo "README states \"$stated tests\"; tests/*.bats actually defines $actual @test cases."
-  if [ "$stated" -ne "$actual" ]; then
-    echo "FIX: update the '... tests on Linux/macOS' stat-strip line near the top of README.md to say \"$actual tests\"."
-  fi
-  [ "$stated" -eq "$actual" ]
+@test "docs-consistency: the Bats suite meets the README minimum" {
+  # A lower bound lets independent changes add tests without editing the same line.
+  local minimum='2,000' actual
+  grep -Fq "[$minimum+ Bats tests on Linux and macOS](CONTRIBUTING.md#testing)" "$README"
+  actual="$(LC_ALL=C awk '/^@test / { n++ } END { print n+0 }' "$REPO_ROOT"/tests/*.bats)"
+  echo "Found $actual Bats tests. The README promises at least $minimum."
+  [ "$actual" -ge "${minimum//,/}" ]
 }
 
 @test "rules skill stays under the 4.2KB injection budget" {
