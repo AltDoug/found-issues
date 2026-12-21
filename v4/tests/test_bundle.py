@@ -96,9 +96,12 @@ class Bundle(unittest.TestCase):
             return result
 
     def test_short_roots_do_not_match_components_of_compiler_paths(self):
+        # Linux LLD emits a directory, even in a stripped executable.
+        metadata = (b"\0library/core/src/fmt/builders.rs\0reader/src/parse.rs\0"
+                    b"Linker: LLD 23.1.5 (/checkout/src/llvm-project/llvm 0a5579eb)\0")
         for home in ("/src", "/build"):
             with self.subTest(home=home):
-                result = self.stage_with_path(b"\0library/core/src/fmt/builders.rs\0", home)
+                result = self.stage_with_path(metadata, home)
                 self.assertEqual(0, result.returncode, result.stderr)
 
     def test_refuses_private_paths_even_with_correct_hash(self):
@@ -106,7 +109,8 @@ class Bundle(unittest.TestCase):
                          b"/tmp/.t3/worktrees/project/", b"/private/var/folders/example/",
                          b"\0/src/private/file.rs", b"file: /src", b"file:///src/private/file.rs",
                          b"-I/src/private/file.rs", b"-L/src/private/lib", b"-isystem/src/include",
-                         b"-iquote/src/private/include", b"/src/src/main.rs", bytes(SCRIPT.parent)):
+                         b"-iquote/src/private/include", b"/src/src/main.rs", bytes(SCRIPT.parent),
+                         b"\0/checkout/src/llvm-project/llvm\0/src/private/include"):
             with self.subTest(fragment=fragment):
                 result = self.stage_with_path(fragment, "/src")
                 self.assertNotEqual(0, result.returncode)

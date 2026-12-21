@@ -36,11 +36,12 @@ def contains_build_root(payload, root):
         return False
     if len(root.parts) > 2:
         return True
-    # Top-level mounts such as /src and /build also occur in Rust filenames.
-    # Ignore interior /src components in library/core/src/... and reader/src/...
-    # while preserving absolute prefixes, even next to compiler flags.
+    # Top-level mounts such as /src and /build also occur in compiler metadata.
     if root.name == "src":
-        payload = re.sub(rb"(/\w[\w.-]*|reader)/src(?=/[\w./-]+\.rs)", rb"\1", payload)
+        # Both Rust filenames and the linker's /checkout/src/llvm-project/llvm
+        # contain an interior /src. Keep the first component in /src/src/...
+        payload = re.sub(rb"(/\w[\w.-]*)/src(?=/)", rb"\1", payload)
+        payload = re.sub(rb"\breader/src(?=/[\w./-]+\.rs)", b"reader", payload)
     return re.search(re.escape(bytes(root)) + rb"(?![\w.-])", payload) is not None
 
 
