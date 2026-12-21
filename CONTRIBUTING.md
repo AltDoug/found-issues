@@ -43,16 +43,19 @@ These have been considered and explicitly rejected:
 - **Central server / cloud sync** — issues live in git, that's the point
 - **Issue assignment / ownership / milestones** — use a real tracker for that
 - **Auto-priority sorting beyond `[!]`** — order is observation order
-- **Non-Claude-Code-first design** — we may eventually support other
-  agents, but not at the cost of design clarity for Claude Code users
+- **Host-specific ledger formats** — Claude Code and Codex share one Markdown
+  ledger. Keep host-specific setup and event handling separate from the format.
 
 ## Project structure
 
 ```
-.claude-plugin/    Plugin manifests (plugin.json, marketplace.json)
+.claude-plugin/    Claude Code plugin manifest
+.codex-plugin/     Codex plugin manifest
 bin/               CLI binary
+codex-skills/      Codex skills
 commands/          Slash command markdown files
 docs/              User-facing documentation
+evals/reader/      Read-only 4.0 CLI comparison and fixtures
 hooks/             Hook scripts + hooks.json registration
 lib/               Shared bash libraries (sourced by CLI + hooks)
 skills/            Agent rules (SessionStart injects the body)
@@ -105,8 +108,14 @@ throwaway sandbox, never your own ledger), follow
 When adding code, add tests. Existing files in `tests/` are good
 reference — they cover lib functions, CLI subcommands, and hooks.
 
-CI runs the suite on every PR (Linux + macOS matrix). Both legs must be
-green before merge.
+For changes to the [4.0 reader trial](evals/reader/README.md), run
+`bash evals/reader/check.bash`. It checks complete JSON output and file
+recall against synthetic issues. The build can download locked dependencies.
+The checks use temporary projects and make no model calls.
+
+The [test workflow](.github/workflows/test.yml) runs the Bats suite on
+Ubuntu for code PRs and on Ubuntu and macOS after merge. Some documentation
+changes skip Bats. Wait for all required checks before merging.
 
 ## Commit messages
 
