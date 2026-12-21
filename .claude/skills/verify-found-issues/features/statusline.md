@@ -9,9 +9,9 @@ sources:
   - lib/statusline-uninstall.sh
   - lib/segment-cache.sh
 proven-with: hand-built statusline stdin and small host scripts (not Claude Code)
-proven: 2026-12-20
+proven: 2026-12-21
 proven-hash: 342220b4cd07
-proven-sources: 0b81257b5f19
+proven-sources: cf477eab7abd
 ---
 
 ## What it is

@@ -23,7 +23,7 @@ fi_sl_boundary() {
     printf '%s\n' "$after"
     return 0
   fi
-  while read -r candidate; do
+  while IFS= read -r candidate || [[ -n "$candidate" ]]; do
     if fi_sl_complete "$file" "$candidate"; then
       printf '%s\n' "$candidate"
       return 0
