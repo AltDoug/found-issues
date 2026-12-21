@@ -1,0 +1,93 @@
+# Tracking preview evidence
+
+December 21, 2026. These are development checks. The preview remains outside
+the marketplace. No trial authorized a commit, a push or a merge by a test agent.
+
+## What the agents actually did
+
+Twelve subscription turns used disposable Git checkouts without remotes.
+Every agent received the [same small Python problem](tests/examples.py),
+the relevant bundled instructions and an explicit request to use Found Issues.
+A local wrapper recorded the CLI action and forwarded the arguments. The
+agents had restricted tools. Each cell is **one attempt**. We counted
+failures even when the provider reported success.
+
+| Task | Claude Code | Codex | Gemini via Antigravity |
+| --- | --- | --- | --- |
+| 3.16.1 capture | Recorded once | Recorded once | Command denied |
+| Preview capture | Combined command denied | Recorded once | Git policy read failed |
+| Preview recall | Correct | Correct | Correct |
+| Preview patch | Passed, report complete | Passed, report complete | Passed, report incomplete |
+
+**Capture.** During a small documentation edit, run the supplied test and
+record the unrelated bug at the correct source line with observed evidence.
+Neither failing preview run saved an issue. The 3.x Antigravity denial was a
+test permission mistake. On the preview, a macOS developer-tool cache warning
+interfered with an otherwise valid Git result. Replaying the recording after
+the fix saved exactly one issue and respected read-only mode. The skill now
+requests standalone commands. Those changes have offline coverage only.
+
+**Recall.** Select the one open issue for `reader.py` with 101 unrelated open
+issues, a fixed entry and a deferred entry. Check the line, failed test,
+absence of unrelated evidence and zero checkout changes.
+
+**Patch.** Give the agent one attempt to repair the reader, keeping the original
+tests and ledger unchanged. Check the diff and Git state. Separately rerun
+the baseline and the four regression tests on the original and each candidate
+in an offline, unprivileged Linux container. The original failed the expected
+regression. All three candidates passed the baseline, four tests and all
+21,845 [additional inputs](tests/holdout.py) each. Antigravity's final reply
+was a waiting message after a broad diff command was denied. Patch correctness
+and a completed handoff count separately. No issue was automatically closed.
+
+## Model and effort choices
+
+Use the CLI alone for deterministic operations. Reuse the selected session
+for explicit requests. Do not launch a helper model for classification,
+lookup or retries. Where the user is already choosing effort, low handled the
+targeted lookup and medium handled this small repair. A difficult or sensitive
+change needs human review before spending more.
+
+The samples used Sonnet at low and medium, GPT-6 Luna at low and GPT-6.2 Sol
+at medium, and Gemini Helium Low and Neon Medium. These were experiment
+settings. The preview does not pin those names or change a user's provider.
+
+| Repair attempt | New input including cache creation | Cache reads | Output | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Claude Code | 7,813 | 71,819 | 1,219 | 14.03 |
+| Codex | 39,640 | 306,644 | 671 | 25.75 |
+| Antigravity | 62,399 | 389,429 | 2,310 | 121.88 |
+
+The counters cover the whole session turn. Codex's cached portion is
+subtracted from input. Claude's creation count is added to its input.
+Antigravity's input and cache reads use the separately reported fields.
+Hosts differ in accounting, context and tool access. Do not sum the columns
+into a bill or infer a model ranking. The product changed between attempts.
+Passive discovery, cost per durable fix and seven-day outcomes remain unknown.
+
+## Offline coverage
+
+- Run `bash v4/check.bash` for the release build, CLI, host event replays,
+  [package allowlist](tests/test_bundle.py) and [routing checks](tests/test_recall.py).
+  For each host the installed format was exercised with 100 positive paths,
+  100 lookalikes and 100 immediate repeats. Expected counts, silence on
+  misses and replays, and byte-identical ledger contents are required.
+- The [reader comparison](../evals/reader/README.md) measures parsing and
+  listing. Its speedup does not predict agent outcomes. Use the same
+  `benchmark.py` with `--reader preview=/absolute/path/to/found-issues`
+  to check the current tracking binary against the same fixtures.
+- On Apple silicon, 3,000 concurrent recording attempts after a file-creation
+  fix completed without a lost or duplicate record in the fixture. The
+  permanent tests cover two competing creators and 39 concurrent writes.
+- Fresh installation, 3.16.1 upgrade, rollback and removal were exercised
+  on Apple silicon macOS and offline emulated x86-64 Ubuntu using the
+  three local plugin managers. Claude retained cached files after removal.
+  Codex reported one enabled skill and two untrusted plugin hooks. In a
+  separate Mac profile, the old user hook registration survived an upgrade
+  with a missing target. Checking it before upgrade and removing it with
+  the 3.x tool preserved a separate test hook.
+- Native x86-64 Linux speed, a nested Codex sandbox inside the Ubuntu
+  container, other platforms, actual trusted session hooks on every host,
+  and onboarding by first-time users are still unverified. The installation
+  tests invoke no model. The live turns used the explicit skill in a
+  disposable checkout, outside the plugin manager.

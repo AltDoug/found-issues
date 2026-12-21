@@ -1,0 +1,83 @@
+"""Stage an allowlisted preview for a *disposable* local plugin profile."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+HOSTS = {"claude": ("claude", "inbox"), "codex": ("codex", "fi"),
+         "agy": ("antigravity", "found-issues")}
+
+
+def hooks(host):
+    """Only the bundled manifest registers handlers. Never write user hooks."""
+    if host == "agy":
+        command = {"type": "command", "command": "./bin/found-issues hook", "timeout": 3}
+        return "hooks.json", {"found-issues": {
+            "SessionStart": [command],
+            "PostToolUse": [{"matcher": "^(read_file|write_file|edit_file)$", "hooks": [command]}],
+            "PreInvocation": [command],
+        }}
+    base = "PLUGIN_ROOT" if host == "codex" else "CLAUDE_PLUGIN_ROOT"
+    command = {"type": "command", "command": f'"${{{base}}}/bin/found-issues" hook',
+               "timeout": 3}
+    matcher = "^apply_patch$" if host == "codex" else "^(Read|Edit|Write|MultiEdit)$"
+    return "hooks/hooks.json", {"hooks": {
+        "SessionStart": [{"hooks": [command]}],
+        "PostToolUse": [{"matcher": matcher, "hooks": [command]}],
+    }}
+
+
+def stage(host, binary, approved, destination):
+    kind, entry = HOSTS[host]
+    payload = binary.read_bytes()
+    if not payload or hashlib.sha256(payload).hexdigest() != approved:
+        raise ValueError("binary mismatch, refusing to stage")
+    paths = [b"/Users/", b"/home/", b"/.t3/worktrees/", b"/private/var/folders/",
+             bytes(ROOT.parent.resolve()), bytes(Path.home().resolve())]
+    if any(path in payload for path in paths if len(path) > 1):
+        raise ValueError("private build path in executable, rebuild with bash v4/build.bash")
+    if destination.exists() or destination.is_symlink():
+        raise ValueError("choose a new directory in a disposable profile")
+    manifest = {"name": "found-issues", "version": "4.0.0-alpha.1",
+                "description": "Track evidence in Markdown and prepare one fix for review.",
+                "license": "MIT", "author": {"name": "AltDoug"}}
+    if host == "agy":
+        manifest.update(author="AltDoug", displayName="Found Issues", logo="assets/icon.png")
+    if host == "codex":
+        manifest.update(skills="./skills", hooks="./hooks/hooks.json")
+    hook_file, spec = hooks(host)
+    skill = (ROOT / "skill.md").read_text(encoding="utf-8").replace("@ENTRY@", entry)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
+        package = Path(scratch) / "found-issues"
+        for name, text in ((f".{kind}-plugin/plugin.json", json.dumps(manifest, indent=2) + "\n"),
+                           (hook_file, json.dumps(spec, indent=2) + "\n"),
+                           (f"skills/{entry}/SKILL.md", skill)):
+            path = package / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        for source, dest in (("LICENSE", "LICENSE"), ("v4/help.md", "README.md"),
+                             ("assets/brand/logo-icon-512.png", "assets/icon.png")):
+            path = package / dest
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT.parent / source, path)
+        exe = package / "bin/found-issues"
+        exe.parent.mkdir()
+        exe.write_bytes(payload)
+        exe.chmod(0o755)
+        package.rename(destination)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", choices=HOSTS)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("sha256", help="expected SHA-256 from the trusted build")
+    parser.add_argument("destination", type=Path, help="new folder under the temporary profile")
+    args = parser.parse_args()
+    try:
+        stage(args.host, args.binary, args.sha256, args.destination)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
