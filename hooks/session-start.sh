@@ -59,6 +59,9 @@ fi
 # identical output to before this restructure.
 # Hook input is read once, here: the rules block below needs `source`
 # (3.4.0 resume skip) before the ledger section reads cwd/session_id.
+# A dedicated fixer, classifier or reviewer already has a task-specific
+# prompt. Avoid reinjecting the interactive backlog or syncing its ledger.
+[[ "${FOUND_ISSUES_AUTOFIX_CHILD:-}" == 1 ]] && exit 0
 input="$(cat 2>/dev/null || echo '{}')"
 fi_ss_source=""
 [[ "$input" =~ \"source\"[[:space:]]*:[[:space:]]*\"([a-z]+)\" ]] && fi_ss_source="${BASH_REMATCH[1]}"
@@ -109,6 +112,10 @@ __fi_rules_body() {
 if (( fi_ss_inject )) && [[ "$harness" == "claude" && -f "$__fi_rules" ]]; then
   # Plain stdout is SessionStart context on Claude Code.
   __fi_rules_body
+  printf '\n'
+elif (( fi_ss_inject )) && [[ "$harness" == agy && -f "$__fi_rules" ]]; then
+  # The Antigravity bridge translates plain session context into injectSteps.
+  __fi_rules_body | sed -E 's|/found-issues:([a-z-]+)|fi-\1|g'
   printf '\n'
 elif (( fi_ss_inject )) && [[ "$harness" == "codex" && -f "$__fi_rules" ]]; then
   # Rewrite Claude-only slash syntax for Codex so the injected rules never
@@ -302,14 +309,16 @@ if [[ "$harness" == "claude" && "$fi_ss_interactive" == 1 ]]; then
 EOF
         touch "$__fi_codex_marker" 2>/dev/null || true
       fi
-    elif ! grep -Fq 'first-touch.sh' "$__fi_codex_home/hooks.json" 2>/dev/null; then
-      # 3.4.0 upgraders: the other hooks are wired through the stable shims but
-      # the new first-touch entry is not, so Codex sessions lose file entries.
+    elif ! grep -Fq 'first-touch.sh' "$__fi_codex_home/hooks.json" 2>/dev/null \
+      || ! grep -Fq 'mcp__t3_code__pull_request_create' "$__fi_codex_home/hooks.json" 2>/dev/null \
+      || ! grep -Fq 'mcp__t3_code__pull_request_merge' "$__fi_codex_home/hooks.json" 2>/dev/null \
+      || ! grep -Fq 'prompt-nudge.sh' "$__fi_codex_home/hooks.json" 2>/dev/null; then
+      # Stable shims follow updates but new registrations require review.
       mkdir -p "$ONBOARD_DIR" 2>/dev/null || true
       __fi_codex_marker="$ONBOARD_DIR/.codex-incomplete-nudge-$__fi_marker_day"
       if [[ ! -f "$__fi_codex_marker" ]]; then
         cat <<'EOF'
-[found-issues: the plugin's Codex hooks are only partly wired, so Codex sessions no longer see a file's open ledger entries when they first touch it. Tell the user once: "found-issues is incomplete in Codex — run `found-issues install-codex-hooks`, then `/hooks` in Codex to trust the new first-touch hook".]
+[found-issues: the plugin's Codex hooks are only partly wired, so first-touch context, T3 PR tracking or quiet reminders may be unavailable. Tell the user once: "found-issues is incomplete in Codex — run `found-issues install-codex-hooks`, then `/hooks` in Codex to trust the new hooks".]
 
 EOF
         touch "$__fi_codex_marker" 2>/dev/null || true
@@ -715,6 +724,7 @@ __fi_decide_line() {
   local fi_decide_ref='/found-issues:decide' __fi_dec=0 __fi_s="s" __fi_line
   # shellcheck disable=SC2016  # $fi- is Codex's literal mention sigil
   [[ "$harness" == "codex" ]] && fi_decide_ref='$fi-decide'
+  [[ "$harness" == agy ]] && fi_decide_ref=fi-decide
   if declare -F fi_parse_entry_vars >/dev/null 2>&1; then
     while IFS= read -r __fi_line; do
       [[ -z "$__fi_line" ]] && continue
@@ -753,6 +763,9 @@ fi_render_ledger_context() {
   if [[ "$harness" == "codex" ]]; then
     fi_annotate_pr_ref='$fi-annotate-pr'
     fi_annotate_commit_ref='$fi-annotate-commit'
+  elif [[ "$harness" == agy ]]; then
+    fi_annotate_pr_ref=fi-annotate-pr
+    fi_annotate_commit_ref=fi-annotate-commit
   else
     fi_annotate_pr_ref='/found-issues:annotate-pr'
     fi_annotate_commit_ref='/found-issues:annotate-commit'

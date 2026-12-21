@@ -185,3 +185,35 @@ AUTOFIX-SWEEP-DUE $SWID")"
   [ ! -e "$TMP/state-called" ]
   [ ! -e "$TMP/spawned" ]
 }
+
+@test "hook: T3 Antigravity routes to agy even with Claude-style plugin variables" {
+  export AGENT_HARNESS=antigravity
+  run hook "$(payload bypassPermissions "AUTOFIX-QUEUED $ID")"
+  [ "$status" -eq 0 ]
+  wait_spawn
+  grep -q "autofix run $ID --engine agy$" "$TMP/spawned"
+}
+
+@test "hook: Antigravity Stop fallback also uses agy" {
+  export AGENT_HARNESS=antigravity
+  printf '{}' | "$TEST_REPO_ROOT/hooks/stop-reminder.sh"
+  wait_spawn
+  grep -q "autofix run $ID --engine agy$" "$TMP/spawned"
+}
+
+@test "hook: Claude auto and bypass respect explicit agy and codex pins" {
+  local engine mode
+  for engine in agy codex; do
+    fi_af_item_set "$QITEM" engine "$engine"
+    fi_af_item_set "$QITEM" engine_q "$engine"
+    for mode in auto bypassPermissions; do
+      rm -f "$TMP/spawned"; fi_af_item_set "$QITEM" launched ""
+      run hook "$(payload "$mode" "AUTOFIX-QUEUED $ID")"
+      [ "$status" -eq 0 ]
+      [[ "$output" != *sonnet* ]] || false
+      wait_spawn
+      grep -q "autofix run $ID --engine $engine$" "$TMP/spawned"
+      grep -q '^launcher=A$' "$QITEM"
+    done
+  done
+}

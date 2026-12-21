@@ -58,7 +58,8 @@ write the same `docs/found-issues.md`.
 
 Both harnesses support the **Stop-hook reminder** in every mode. The
 default is silent. Claude Code delivers a quiet reminder with the next
-prompt. Codex has no prompt-time reminder. With
+prompt. Since 3.16, Codex and the Antigravity bridge also deliver a quiet
+reminder after an edit when the prompt hook is installed. With
 `FOUND_ISSUES_STOP_REMINDER=block`, Claude Code asks once after a code
 edit and Codex asks once after a turn that used a tool.
 

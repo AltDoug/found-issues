@@ -14,7 +14,7 @@ This plugin may be installed and live in your own agent session. These rules com
 - **Never run the checkout against a real project's ledger**, this repo's `docs/found-issues.md` included: drives write, close and archive entries. Drive only through `scripts/fi-sandbox.sh`.
 - **Never write any `docs/found-issues.md` by hand** to record a defect: the CLI owns the format (`/found-issues:log`). Fixture ledgers inside a sandbox are fine.
 - **Never touch `~/.claude/` or the installed plugin.** `uninstall`, `install-statusline`, `install-fi-alias` and `install-codex-hooks` write under `HOME`: sandbox only.
-- **Never turn auto-fix on or start its engine.** It bills a real account in the background and its PRs merge themselves. Keep `FOUND_ISSUES_AUTOFIX=off` in every command; the sandbox forces it and puts refusing stand-ins in place of `claude` and `codex`.
+- **Never turn auto-fix on or start its engine.** It bills a real account in the background and its PRs merge themselves. Keep `FOUND_ISSUES_AUTOFIX=off` in every command; the sandbox forces it and puts refusing stand-ins in place of `claude`, `codex` and `agy`.
 - **Never call real GitHub.** The sandbox's `gh` is the repo's mock, `tests/bin-shims/gh`.
 - **Never trust the bare command `found-issues` on your own PATH:** it is the installed plugin, not your change. So is the CLI a hook finds on PATH when `FOUND_ISSUES_BIN` is unset.
 - **Never drive from your own shell's environment.** `CLAUDE_PROJECT_DIR` makes `list` and `status` read that project's ledger whatever the current folder is, and `CLAUDE_PLUGIN_ROOT` makes the checkout's CLI load the installed `lib/`. The sandbox starts from an empty environment for this reason.

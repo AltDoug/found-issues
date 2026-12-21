@@ -5,6 +5,7 @@ sources:
   - lib/autofix.sh
   - lib/autofix-queue.sh
   - lib/autofix-engine.sh
+  - lib/autofix-agy.sh
   - lib/autofix-ship.sh
   - lib/autofix-slot.sh
   - lib/autofix-sweep.sh

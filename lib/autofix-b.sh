@@ -107,7 +107,13 @@ EOF
 
 fi_af_b_test() {
   local id="$1" t log rc=0 n=1
-  t="$(fi_af_test_command "$AFI_wt")" || { fi_err "autofix: no test command for $id"; return 2; }
+  local FI_AF_TESTCMD="" FI_AF_SWEEP_TESTCMD="" FI_AF_SWEEP_FIXCMD=""
+  if [[ "$AFI_kind" == sweep ]]; then
+    _fi_af_sweep_tests "$id" || { fi_err "autofix: $FI_AF_WHY"; return 2; }
+    t="${FI_AF_SWEEP_TESTCMD:-$FI_AF_TESTCMD}"
+  else
+    t="$(fi_af_test_command "$AFI_wt")" || { fi_err "autofix: no test command for $id"; return 2; }
+  fi
   while [[ -e "$FI_AF_RUNS/$id.btest$n.log" ]]; do n=$((n + 1)); done
   log="$FI_AF_RUNS/$id.btest$n.log"
   fi_af_run_tests "$AFI_wt" "$t" "$log" || rc=$?
@@ -135,6 +141,7 @@ fi_af_b_test() {
 fi_af_b_verify() {
   local id="$1" r="$FI_AF_ST/running/$1" engine n log p sweep=0 rc=0
   local FI_AF_RECHECK_TEST_SPOT="" FI_AF_TEST_SKIPPED=""
+  local FI_AF_SWEEP_TESTCMD="" FI_AF_SWEEP_FIXCMD=""
   # shellcheck disable=SC2034  # fi_af_test_spot_eligible reads this in autofix-ship.sh.
   [[ "$AFI_kind" != spot ]] || FI_AF_RECHECK_TEST_SPOT=1
   _fi_af_b_check_spot || return $?
@@ -153,9 +160,15 @@ fi_af_b_verify() {
     fi_af_sweep_settle "$id" skipped-chain "$FI_AF_WHY"
     printf 'not verified (%s): entry skipped.\nNext: found-issues autofix next %s\n' "$FI_AF_WHY" "$id"; return 5
   fi
-  FI_AF_TESTCMD="$(fi_af_test_command "$AFI_wt")" || { fi_err "autofix: no test command"; return 2; }
+  if (( sweep )); then
+    _fi_af_sweep_tests "$id" || { fi_err "autofix: $FI_AF_WHY"; return 2; }
+  else
+    FI_AF_TESTCMD="$(fi_af_test_command "$AFI_wt")" || { fi_err "autofix: no test command"; return 2; }
+  fi
   log="$FI_AF_RUNS/$id.bverify-tests.log"
-  fi_af_tests_pass "$AFI_wt" "$FI_AF_TESTCMD" "$log" || rc=$?
+  local t="$FI_AF_TESTCMD"
+  if (( sweep )); then t="${FI_AF_SWEEP_TESTCMD:-$t}"; fi
+  fi_af_tests_pass "$AFI_wt" "$t" "$log" || rc=$?
   _fi_af_b_check_spot || return $?
   if (( rc != 0 )); then
     fi_af_test_report "$log" 20
@@ -224,7 +237,13 @@ fi_af_b_verify() {
 
 fi_af_sweep_brief() {
   local t n=0 line
-  t="$(fi_af_test_command "$AFI_wt" 2>/dev/null || printf '(none found)')"
+  # shellcheck disable=SC2034 # _fi_af_sweep_tests fills the sweep command variables.
+  local FI_AF_TESTCMD="" FI_AF_SWEEP_TESTCMD="" FI_AF_SWEEP_FIXCMD=""
+  if _fi_af_sweep_tests "$AFI_id"; then
+    t="${FI_AF_SWEEP_TESTCMD:-$FI_AF_TESTCMD}"
+  else
+    t="(unavailable: $FI_AF_WHY)"
+  fi
   while IFS= read -r line || [[ -n "$line" ]]; do n=$((n + 1)); done <"$FI_AF_ST/sweeps/$AFI_id.entries"
   cat <<BRIEF
 found-issues auto-fix sweep ${AFI_id}. This run is sanctioned: the user enabled

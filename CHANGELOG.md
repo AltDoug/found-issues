@@ -6,6 +6,19 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.16.0] - 2026-12-20
+
+### Added
+- Auto-fix can use Gemini through Antigravity CLI (`agy`) for classification, editing and read-only verification. Each role records usage against optional token caps. T3's Antigravity bridge gets plain skill names and launches the session's own engine.
+- Re-run `found-issues install-codex-hooks` and review the new entries in `/hooks` to enable Codex T3 PR annotations, sync after confirmed merges and one quiet reminder after edits. The Antigravity bridge also supports the reminder.
+- Set `autofix.sweepTestCommand` for focused checks after each sweep entry. The full baseline and final checks remain mandatory.
+
+### Fixed
+- Handle plain-text Codex shell results and apply an explicit engine choice to the classifier at claim time. A malformed classification response no longer counts as a completed review.
+- Respect pinned providers in Claude auto mode and mixed queues. A classifier attempt counts against the daily sweep limit even when it returns no usable tags.
+- Dedicated auto-fix children skip the interactive rules and backlog on session start. File-open hooks use fewer subprocesses.
+- Isolate the test harness from inherited Codex and Antigravity settings so a hook-launched baseline can test every provider.
+
 ## [3.15.0] - 2026-12-20
 
 ### Added
@@ -2092,6 +2105,19 @@ No user action required. All annotation lifecycle work runs passively in `/found
 - Implementation plan: [`docs/superpowers/plans/2026-05-11-sync-self-healing.md`](docs/superpowers/plans/2026-05-11-sync-self-healing.md)
 
 ## [Unreleased]
+
+## [3.16.0] - 2026-12-20
+
+### Added
+- Auto-fix can use Gemini through Antigravity CLI (`agy`) for classification, editing and read-only verification. Each role records usage against optional token caps. T3's Antigravity bridge gets plain skill names and launches the session's own engine.
+- Re-run `found-issues install-codex-hooks` and review the new entries in `/hooks` to enable Codex T3 PR annotations, sync after confirmed merges and one quiet reminder after edits. The Antigravity bridge also supports the reminder.
+- Set `autofix.sweepTestCommand` for focused checks after each sweep entry. The full baseline and final checks remain mandatory.
+
+### Fixed
+- Handle plain-text Codex shell results and apply an explicit engine choice to the classifier at claim time. A malformed classification response no longer counts as a completed review.
+- Respect pinned providers in Claude auto mode and mixed queues. A classifier attempt counts against the daily sweep limit even when it returns no usable tags.
+- Dedicated auto-fix children skip the interactive rules and backlog on session start. File-open hooks use fewer subprocesses.
+- Isolate the test harness from inherited Codex and Antigravity settings so a hook-launched baseline can test every provider.
 
 ## [3.13.2] - 2026-12-12
 

@@ -6,9 +6,9 @@ sources:
   - lib/codex-rewrite.sh
   - scripts/gen-codex-skills.sh
 proven-with: no Codex; the generated shim is run by hand
-proven: 2026-11-27
-proven-hash: 17c213d4218a
-proven-sources: 50a3bc72896a
+proven: 2026-12-20
+proven-hash: 04d3d0ec1fbc
+proven-sources: f366b96b354d
 ---
 
 ## What it is
@@ -39,8 +39,8 @@ H="$SB/home/.codex"
 $F run "$SB" 'mkdir -p "$HOME/.codex" && echo "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"/usr/bin/true foreign\"}]}]}}" > "$HOME/.codex/hooks.json" && found-issues install-codex-hooks --codex-home "$HOME/.codex"'
 cp "$H/hooks.json" "$EVIDENCE/hooks.json"
 $F run "$SB" 'jq "[.hooks[][].hooks[]] | length" "$HOME/.codex/hooks.json"'
-$F is "$SB" '7'
-for n in session-start format-enforcer pre-branch-delete post-bash-dispatch first-touch stop-reminder; do
+$F is "$SB" '10'
+for n in session-start format-enforcer pre-branch-delete post-bash-dispatch first-touch stop-reminder prompt-nudge; do
   $F has "$SB" "env FOUND_ISSUES_HARNESS=codex '$H/found-issues/hooks/$n.sh'" "$H/hooks.json"
   $F executable "$SB" "$H/found-issues/hooks/$n.sh"
 done
@@ -53,7 +53,7 @@ $F gone "$SB" "$H/found-issues/hooks/session-start.sh"
 
 ## What proves it works
 
-- Six entries of its own are added beside the foreign one (SessionStart, two PreToolUse, two PostToolUse, Stop), each naming a shim that exists.
+- Nine entries of its own are added beside the foreign one (SessionStart, two PreToolUse, four PostToolUse, Stop, UserPromptSubmit), each naming a shim that exists.
 - The SessionStart shim answers in JSON with `SessionStart`.
 - After uninstall only the foreign entry is left and the shims are gone.
 

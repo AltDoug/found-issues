@@ -662,3 +662,19 @@ run_session_start_hook() {
   run_session_start_hook
   [[ "$output" == *"install-codex-hooks"* ]]
 }
+
+@test "session-start: Antigravity gets plain skill names without Claude onboarding" {
+  mkdir -p "$TMP/home"
+  HOME="$TMP/home" AGENT_HARNESS=antigravity run bash "$TEST_REPO_ROOT/hooks/session-start.sh" </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'fi-log'* && "$output" != *'/found-issues:'* && "$output" != *'$fi-'* ]]
+  [ ! -f "$TMP/home/.claude/found-issues/.onboarded" ]
+}
+
+@test "session-start: dedicated auto-fix children skip interactive rules and ledger sync" {
+  for h in claude codex agy; do
+    FOUND_ISSUES_AUTOFIX_CHILD=1 FOUND_ISSUES_HARNESS="$h" run bash "$TEST_REPO_ROOT/hooks/session-start.sh" </dev/null
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
+}

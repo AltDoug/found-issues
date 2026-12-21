@@ -111,3 +111,36 @@ teardown() { fi_teardown_tmp; }
   "$FI_BIN" autofix claim "$SID" >/dev/null
   grep -q 'untagged bug' "$FI_AF_ST/sweeps/$SID.entries"
 }
+
+@test "classify: malformed answers leave the untagged backlog eligible for a new attempt" {
+  AFI_wt="$REPO" AFI_id=c1 AFI_engine=claude AFI_root="$REPO"
+  export FI_STANDIN_CLASSIFY='{"tags":{},"wake":[]}'
+  fi_af_classify docs/found-issues.md c1
+  [ ! -s "$FI_AF_ST/classify-offered" ]
+  export FI_STANDIN_CLASSIFY='{"tags":[null],"wake":[]}'
+  fi_af_classify docs/found-issues.md c1
+  [ ! -s "$FI_AF_ST/classify-offered" ]
+  export FI_STANDIN_CLASSIFY='{"tags":[],"wake":[]}'
+  fi_af_classify docs/found-issues.md c2
+  [ -s "$FI_AF_ST/classify-offered" ]
+}
+
+@test "classify: an invalid paid reply keeps entries eligible but cannot loop on sync" {
+  git config found-issues.autofix.sweepThreshold 1
+  git config found-issues.autofix.dailySweeps 1
+  git config found-issues.autofix.engine claude
+  printf '# found-issues\n\n%s\n' "$U1" > docs/found-issues.md
+  git commit -qam untagged && git push -q origin main
+  export FI_STANDIN_CLASSIFY='{"tags":[null],"wake":[]}'
+  run fi_af_sweep_check
+  SID="${output#AUTOFIX-SWEEP-DUE }"
+  [[ "$SID" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{5}$ ]]
+  run "$FI_BIN" autofix claim "$SID"
+  [ "$status" -eq 5 ]
+  grep -q 'classify: rc=0' "$FI_AF_RUNS/$SID.log"
+  [ "$(_fi_af_untagged_count docs/found-issues.md "$REPO")" -eq 1 ]
+  run fi_af_sweep_check
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(grep -c '^claude' "$FI_STANDIN_TRACE")" -eq 1 ]
+}

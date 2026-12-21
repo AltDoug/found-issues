@@ -21,7 +21,7 @@ Usage: found-issues autofix <command>
   ready                       Test command, measured base run, run limit, verdict
   cancel <id>                 Stop a queued or running item (and its background run);
                               no ledger change
-  run <id> [--engine claude|codex]
+  run <id> [--engine claude|codex|agy]
                               Fix a queued item headlessly, then the rest of the queue
                               (exit 1 unknown id, 3 capped, 4 locked, 7 engine outage)
   claim <id>                  Take a queued item: lock, cap, worktree (prints its path)
@@ -43,9 +43,9 @@ Usage: found-issues autofix <command>
                               (--guard, for a PR an older version armed with --auto: turns that off first; one watcher per PR)
   disarm-auto [--apply]       List this repo's open auto-fix PRs that still have auto-merge on (--apply turns it off)
 Settings: git config found-issues.autofix true|false (local overrides --global),
-found-issues.autofix.{engine,testCommand,fixerTestCommand,worktreeFiles,dailyFixes,runBudget,runTimeoutMin,
+found-issues.autofix.{engine,testCommand,sweepTestCommand,fixerTestCommand,worktreeFiles,dailyFixes,runBudget,runTimeoutMin,
 dailySweeps,sweepThreshold,sweepBatch,sweepBudget,codexModel,codexVerifierModel,
-codexRunTokens,codexSweepTokens,testSlot,niceness}.
+codexRunTokens,codexSweepTokens,agyModel,agyVerifierModel,agyRunTokens,agySweepTokens,testSlot,niceness}.
 One test run at a time per machine (testSlot) and lower CPU priority (niceness).
 EOF
 }
@@ -53,17 +53,18 @@ EOF
 # One fixer child plus its bookkeeping. Sets FI_AF_RESULT/_TEXT.
 _fi_af_fix_attempt() {
   local engine="$1" n="$2" feedback="$3" base="$FI_AF_RUNS/$AFI_id.fix$n" rc=0
+  local testcmd="${FI_AF_SWEEP_TESTCMD:-$FI_AF_TESTCMD}"
   # 3.14.0: a repo may name a second command for the fixer (FI_AF_FIXCMD, read
   # by _fi_af_fix_loop); the test command then stays with bash
   # (fi_af_tests_pass, outside the fixer's sandbox).
-  fi_af_allowlist "${FI_AF_FIXCMD:-$FI_AF_TESTCMD}" "$AFI_id"
-  fi_af_fixer_cmd "$engine" "$(fi_af_fixer_prompt "$FI_AF_TESTCMD" "$feedback" "$engine" "${FI_AF_FIXCMD:-}")" "$base.last"
+  fi_af_allowlist "${FI_AF_FIXCMD:-$testcmd}" "$AFI_id"
+  fi_af_fixer_cmd "$engine" "$(fi_af_fixer_prompt "$testcmd" "$feedback" "$engine" "${FI_AF_FIXCMD:-}")" "$base.last"
   [[ -z "$FI_AF_SBWARN" ]] || fi_af_log "$AFI_id" "warning: $FI_AF_SBWARN"
   fi_af_child "$base.out" "$base.err" "$AFI_wt" "${FI_AF_CMD[@]}" || rc=$?
   # The watchdog is told by FI_AF_CHILD_TIMEDOUT, never by a bare exit 124
   # (3.4.2): a fixer that exits 124 on its own is an engine error.
   local timedout="${FI_AF_CHILD_TIMEDOUT:-}"
-  fi_af_collect "$engine" "$base.out" "$base.last"
+  fi_af_collect "$engine" "$base.out" "$base.last" "$rc"
   if [[ "$engine" == codex ]]; then fi_af_codex_note "$AFI_id" fixer; fi
   fi_af_parse_result "$FI_AF_TEXT"
   FI_AF_FIX_RC=$rc
@@ -82,10 +83,10 @@ _fi_af_verify() {
   # The staged tree the verifier is shown; ship refuses any other tree
   # (ledger lib/autofix-ship.sh:116 — tests could leave artifacts).
   FI_AF_TREE="$(git -C "$AFI_wt" write-tree 2>/dev/null || true)"
-  fi_af_verifier_cmd "$engine" "$(fi_af_verifier_prompt "$d")" \
+  fi_af_verifier_cmd "$engine" "$(fi_af_verifier_prompt "$d" "$engine")" \
     "$base.last" "$FI_AF_RUNS/verdict.schema.json"
   fi_af_child "$base.out" "$base.err" "$AFI_wt" "${FI_AF_CMD[@]}" || rc=$?
-  fi_af_collect "$engine" "$base.out" "$base.last"
+  fi_af_collect "$engine" "$base.out" "$base.last" "$rc"
   if [[ "$engine" == codex ]]; then fi_af_codex_note "$AFI_id" verifier; fi
   fi_af_parse_verdict "$FI_AF_TEXT"
   # A verifier that exited non-zero and left no parseable verdict never ran
@@ -144,7 +145,11 @@ _fi_af_fix_loop() {
   # Read once, before any fixer of this loop has run, like the test command:
   # a fixer's tests can write the shared .git/config, and a value set there
   # must not become the allowlist of its own second attempt.
-  FI_AF_FIXCMD="$(fi_af_fixer_test_command "$AFI_wt" 2>/dev/null)" || FI_AF_FIXCMD=""
+  if [[ -n "${FI_AF_SWEEP_TESTCMD:-}" ]]; then
+    FI_AF_FIXCMD="$FI_AF_SWEEP_FIXCMD"
+  else
+    FI_AF_FIXCMD="$(fi_af_fixer_test_command "$AFI_wt" 2>/dev/null)" || FI_AF_FIXCMD=""
+  fi
   for n in 1 2; do
     touch "$FI_AF_ST/lock" 2>/dev/null || true
     if [[ "$AFI_kind" == spot ]] && ! fi_af_local_eligible; then
@@ -156,7 +161,9 @@ _fi_af_fix_loop() {
     (( n == 1 )) || _fi_af_reset_wt
     _fi_af_fix_attempt "$engine" "$n" "$feedback"
     # An outage (usage limit, logged out, network) is not an attempt.
-    if [[ -n "$FI_AF_ENGINE_ERR" && -z "$(fi_af_diff "$AFI_wt" "$ref")" ]]; then
+    # agy reports usage in its terminal envelope only. A partial edit
+    # cannot authorize another paid turn after a failed or unmetered reply.
+    if [[ -n "$FI_AF_ENGINE_ERR" && ( "$engine" == agy || -z "$(fi_af_diff "$AFI_wt" "$ref")" ) ]]; then
       FI_AF_OUTCOME=outage FI_AF_OUTCOME_TEXT="$FI_AF_ENGINE_ERR"; return 0
     fi
     case "$FI_AF_RESULT" in
@@ -183,7 +190,7 @@ _fi_af_fix_loop() {
     fi
     tlog="$FI_AF_RUNS/$id.tests$n.log"
     test_rc=0
-    fi_af_tests_pass "$AFI_wt" "$FI_AF_TESTCMD" "$tlog" || test_rc=$?
+    fi_af_tests_pass "$AFI_wt" "${FI_AF_SWEEP_TESTCMD:-$FI_AF_TESTCMD}" "$tlog" || test_rc=$?
     if ! fi_af_test_spot_eligible; then
       FI_AF_OUTCOME=stale FI_AF_OUTCOME_TEXT="$FI_AF_TEST_SKIPPED"; return 0
     fi
@@ -233,7 +240,7 @@ _fi_af_run_one() {
   # tokens (and check its cap) on top of the previous item's. A continuation
   # is seeded with its chain's spend by _fi_af_chain_seed.
   FI_AF_COST=0 FI_AF_TOKENS=0 FI_AF_CHILD_TOKENS=0
-  fi_af_claim "$id" || return $?
+  FI_AF_CLAIM_ENGINE="$engine_opt" fi_af_claim "$id" || return $?
   fi_af_item_read "$FI_AF_ST/running/$id" || return 0
   if [[ "$AFI_kind" == "sweep" ]]; then _fi_af_run_sweep "$id" "$engine_opt"; return; fi
   if ! FI_AF_TESTCMD="$(fi_af_test_command "$AFI_wt")"; then
@@ -315,6 +322,16 @@ _fi_af_run() {
     # `autofix off` mid-drain stops before the next item, not after the queue.
     if ! fi_af_enabled; then
       printf 'Auto-fix: switched off (%s); %s stays queued.\n' "$FI_AF_WHY" "$id"; return 0
+    fi
+    # --engine selects the named job. A subsequent job may be pinned to a
+    # different account. Auto items use the launching harness, even when
+    # the first job overrode it. Continuations keep their chain's engine.
+    if [[ "$id" != "$1" ]]; then
+      fi_af_item_read "$FI_AF_ST/queue/$id" || break
+      engine_opt="${FI_AF_DRAIN_HARNESS:-$2}"
+      if [[ "$AFI_engine_q" != auto ]]; then
+        case "$AFI_engine" in claude|codex|agy) engine_opt="$AFI_engine" ;; esac
+      fi
     fi
     rc=0
     _fi_af_run_one "$id" "$engine_opt" || rc=$?
@@ -499,8 +516,8 @@ cmd_autofix() {
           *) fi_unknown_arg "autofix run" "$1"; return 2 ;;
         esac
       done
-      [[ -n "$rid" ]] || { fi_err "Usage: found-issues autofix run <id> [--engine claude|codex]"; return 2; }
-      case "$eng" in ""|claude|codex) ;; *) fi_err "autofix run: --engine takes claude or codex"; return 2 ;; esac
+      [[ -n "$rid" ]] || { fi_err "Usage: found-issues autofix run <id> [--engine claude|codex|agy]"; return 2; }
+      case "$eng" in ""|claude|codex|agy) ;; *) fi_err "autofix run: --engine takes claude, codex or agy"; return 2 ;; esac
       fi_af_context || return 1
       fi_af_enabled || { fi_err "autofix: not running — $FI_AF_WHY"; return 1; }
       fi_af_no_prompts

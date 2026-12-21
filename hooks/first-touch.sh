@@ -7,10 +7,50 @@
 # nothing but `pwd -P`, so every Read stays cheap.
 
 set -uo pipefail
-input="$(cat 2>/dev/null || true)"
+IFS= read -r -d '' input || true
 [[ -n "$input" ]] || exit 0
 
-__ft_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || exit 0
+__ft_dir="${BASH_SOURCE[0]%/*}"
+[[ "$__ft_dir" == "${BASH_SOURCE[0]}" ]] && __ft_dir=.
+[[ "${FOUND_ISSUES_AUTOFIX_CHILD:-}" == 1 ]] && exit 0
+
+# Codex and the Antigravity bridge report successful edits directly. Arm a
+# quiet next-prompt reminder even when the edited file has no ledger entry.
+arm_prompt_nudge() {
+  [[ -n "${HOME:-}" && "${FOUND_ISSUES_AUTOFIX_CHILD:-}" != 1 ]] || return 0
+  case "${FOUND_ISSUES_STOP_REMINDER:-on}" in off|block) return 0 ;; esac
+  [[ "${FOUND_ISSUES_STOP_REMINDER_EVERY_TURN:-off}" != on ]] || return 0
+  case "$input" in *'"apply_patch"'*|*'"Write"'*|*'"Edit"'*|*'"MultiEdit"'*) ;; *) return 0 ;; esac
+  # shellcheck source=../lib/harness.sh disable=SC1091
+  source "$__ft_dir/../lib/harness.sh" 2>/dev/null || return 0
+  local harness sid state pending
+  harness="$(fi_detect_harness)"
+  [[ "$harness" == codex || "$harness" == agy ]] || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  sid="$(printf '%s' "$input" | jq -er --arg harness "$harness" '
+    select(.hook_event_name == "PostToolUse" and ((.agent_id // "") == ""))
+    | select(if $harness == "codex" then
+        .tool_name == "apply_patch"
+        and (.tool_response | strings | test("^Exit code: 0([\r\n]|$)"))
+      else
+        (.tool_name == "Write" or .tool_name == "Edit" or .tool_name == "MultiEdit")
+        and .tool_error == ""
+        and (.tool_response | strings | length > 0)
+      end)
+    | .session_id | strings
+  ' 2>/dev/null)" || return 0
+  case "$sid" in ""|.*|*[!A-Za-z0-9._-]*) return 0 ;; esac
+  state="$HOME/.claude/found-issues/reminded"
+  pending="$state/$harness-$sid.nudge"
+  [[ ! -e "$pending" && ! -e "${pending}d" ]] || return 0
+  mkdir -p "$state" 2>/dev/null || return 0
+  ( set -o noclobber; : > "$pending" ) 2>/dev/null || return 0
+  find "$state" -type f -mtime +7 -delete 2>/dev/null || true
+}
+
+if [[ -n "${FOUND_ISSUES_HARNESS:-}${AGENT_HARNESS:-}${PLUGIN_DATA:-}" ]]; then
+  arm_prompt_nudge
+fi
 
 # Paths: Claude tools carry tool_input.file_path; Codex apply_patch carries the
 # patch in tool_input.command. Read without jq first (no fork).
@@ -75,15 +115,18 @@ fi
 out=""
 for p in "${paths[@]}"; do
   [[ "$p" == /* ]] || p="$cwd/$p"
-  d="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" || continue
-  rel="$d/$(basename "$p")"
+  d="$(cd "${p%/*}" 2>/dev/null && pwd -P)" || continue
+  rel="$d/${p##*/}"
   [[ "$rel" == "$root/"* ]] || continue
   rel="${rel#"$root"/}"
   # Cheap pre-check: the path must appear after a space somewhere in the
   # ledger. Deliberately loose (end of line, tab, range and prefix cases all
   # pass); the slow path compares the parsed path exactly.
   [[ "$ledger_text" == *" $rel"* ]] || continue
-  if [[ -n "$seen_file" && -f "$seen_file" ]] && grep -Fxq -- "$rel" "$seen_file" 2>/dev/null; then continue; fi
+  if [[ -n "$seen_file" && -f "$seen_file" ]]; then
+    seen=$'\n'"$(<"$seen_file")"$'\n'
+    [[ "$seen" == *$'\n'"$rel"$'\n'* ]] && continue
+  fi
   # Slow path: parse (sources the CLI's libs).
   lib="$__ft_dir/../lib"
   # shellcheck source=../lib/parse-entries.sh disable=SC1091
@@ -94,8 +137,12 @@ for p in "${paths[@]}"; do
   # Record the touch whenever the slow path ran, even with no [open] entry,
   # so a pre-check hit that matches nothing is not re-parsed on every touch.
   if [[ -n "$seen_file" ]]; then
-    mkdir -p "$(dirname "$seen_file")" 2>/dev/null && printf '%s\n' "$rel" >> "$seen_file" 2>/dev/null || true
-    find "$(dirname "$seen_file")" -type f -mtime +7 -delete 2>/dev/null || true
+    cache="${seen_file%/*}"
+    if [[ -d "$cache" ]] || mkdir -p "$cache" 2>/dev/null; then
+      # Sweep once per session, not once for every matched file.
+      [[ -e "$seen_file" ]] || find "$cache" -type f -mtime +7 -delete 2>/dev/null || true
+      printf '%s\n' "$rel" >> "$seen_file" 2>/dev/null || true
+    fi
   fi
   [[ -n "$entries" ]] || continue
   n="$(printf '%s\n' "$entries" | grep -c '^- ')"

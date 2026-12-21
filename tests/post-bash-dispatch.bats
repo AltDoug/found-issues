@@ -129,6 +129,18 @@ run_hook_raw() { # $1=raw json
 T3_OK='{"host":"github.com","repository":"org/repo","number":7,"url":"https://github.com/org/repo/pull/7","created":true}'
 T3_DIFF='diff --git a/src/foo.py b/src/foo.py\n--- a/src/foo.py\n+++ b/src/foo.py\n@@ -40,6 +40,7 @@\n ctx40\n ctx41\n-old42\n+new42\n+added\n ctx43\n ctx44\n ctx45'
 
+@test "codex Bash pr create: plain string output yields an annotation suggestion" {
+  export FOUND_ISSUES_HARNESS=codex
+  fi_run log "src/foo.py:42 — null check"
+  export GH_MOCK_PR_VIEW=$'7\tsrc/foo.py'
+  export GH_MOCK_PR_DIFF="$T3_DIFF"
+  run run_hook_raw "$(jq -nc --arg s 'https://github.com/org/repo/pull/7' \
+    '{hook_event_name:"PostToolUse", tool_name:"Bash", tool_input:{command:"gh pr create"}, tool_response:$s}')"
+  [ "$status" -eq 0 ]
+  grep -q '(PR-auto: org/repo#7)' docs/found-issues.md
+  printf '%s' "$output" | jq -e '.hookSpecificOutput.additionalContext | contains("SUGGESTIONS")'
+}
+
 t3_payload() { # $1=tool_response as raw JSON, $2=tool name (optional)
   jq -nc --argjson r "$1" --arg n "${2:-mcp__t3-code__pull_request_create}" \
     '{hook_event_name:"PostToolUse", tool_name:$n, tool_input:{title:"t", body:"b"}, tool_response:$r}'
@@ -209,6 +221,17 @@ run_t3_hook() { # $1=tool_response as raw JSON, $2=tool name (optional)
   [ "$status" -eq 0 ]
   grep -q '(PR-auto: org/repo#7)' docs/found-issues.md
   [[ "$output" == *"SUGGESTIONS"* ]]
+}
+
+@test "codex T3 pr create: underscore tool name yields an annotation suggestion" {
+  export FOUND_ISSUES_HARNESS=codex
+  fi_run log "src/foo.py:42 — null check"
+  export GH_MOCK_PR_VIEW=$'7\tsrc/foo.py'
+  export GH_MOCK_PR_DIFF="$T3_DIFF"
+  run run_t3_hook "$T3_OK" mcp__t3_code__pull_request_create
+  [ "$status" -eq 0 ]
+  grep -q '(PR-auto: org/repo#7)' docs/found-issues.md
+  printf '%s' "$output" | jq -e '.hookSpecificOutput.additionalContext | contains("SUGGESTIONS")'
 }
 
 @test "t3 pr create: unmatched-line candidates surface with the pick instruction" {
@@ -631,8 +654,21 @@ _make_other_repo() {
 
 run_t3_merge() {
   run_hook_raw "$(jq -nc --argjson response "$1" --arg env "${2:-}" \
-    '{hook_event_name:"PostToolUse", tool_name:"mcp__t3-code__pull_request_merge",
+    --arg name "${3:-mcp__t3-code__pull_request_merge}" \
+    '{hook_event_name:"PostToolUse", tool_name:$name,
       tool_input:{number:7, auto:true, environmentId:$env}, tool_response:$response}')"
+}
+
+@test "codex T3 pr merge: underscore tool name starts sync for a confirmed merge" {
+  export FOUND_ISSUES_HARNESS=codex
+  marker="$TMP/sync-marker"
+  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
+  merge='{"host":"github.com","repository":"org/repo","number":7,"state":"merged"}'
+  run run_t3_merge "$merge" "" mcp__t3_code__pull_request_merge
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  for i in 1 2 3 4 5; do [ -f "$marker" ] && break; sleep 1; done
+  [ -f "$marker" ]
 }
 
 @test "t3 pr merge: a confirmed local merge starts background sync" {

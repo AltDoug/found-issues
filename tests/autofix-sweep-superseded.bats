@@ -133,11 +133,15 @@ EOF
   sweep_edit_bumping src/f4.sh:1 src/f1.sh
   # f2's fix only passes with f1's fix in place (a semantic dependency).
   git config found-issues.autofix.testCommand 'sh test.sh && { [ ! -f tests/t_f2.sh ] || [ -f tests/t_f1.sh ]; }'
+  git config found-issues.autofix.sweepTestCommand 'sh test.sh'
+  : > "$GH_MOCK_TRACE"
   sweep_queue
   run "$FI_BIN" autofix run "$SID" --engine claude
   [ "$status" -eq 0 ]
   grep -q '^result=failed: ship: tests fail after dropping superseded fixes (branch fi/sweep/' "$ST/done/$SID"
   [ ! -f "$ST/queue/$SID" ]
+  run grep '^pr create' "$GH_MOCK_TRACE"
+  [ "$status" -eq 1 ]
 }
 
 @test "sweep superseded: a full batch whose every fix was dropped still queues the next batch" {

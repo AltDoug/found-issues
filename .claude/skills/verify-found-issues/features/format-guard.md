@@ -5,8 +5,9 @@ sources:
   - hooks/format-enforcer.sh
   - hooks/pre-commit.sh
 proven-with: hand-built hook payloads (no Claude Code or Codex)
-proven: 2026-11-27
+proven: 2026-12-20
 proven-hash: 168f2b2dbd41
+proven-sources: 8b10c7898762
 ---
 
 ## What it is

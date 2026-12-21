@@ -237,3 +237,11 @@ HOOK="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)/hooks/format-enforcer.s
   run bash -c "echo '$input' | '$HOOK'"
   [ "$status" -eq 0 ]
 }
+
+@test "format-enforcer: recovery instructions work across harnesses" {
+  input='{"tool_name":"Write","tool_input":{"file_path":"docs/found-issues.md","content":"- [open] 2026-05-08 src/foo.py:42 — fixed by PR #5"}}'
+  run bash -c "echo '$input' | '$HOOK'"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"found-issues log"* ]] || false
+  [[ "$output" == *"found-issues annotate-pr"* ]]
+}

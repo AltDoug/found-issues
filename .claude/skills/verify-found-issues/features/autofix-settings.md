@@ -7,8 +7,8 @@ sources:
   - lib/autofix-ready.sh
   - lib/autofix-report.sh
 proven: 2026-12-20
-proven-hash: bf4d0e57cde5
-proven-sources: 61a63f0c50aa
+proven-hash: 5b6c4d34c2da
+proven-sources: 98235fcb5200
 ---
 
 ## What it is
@@ -37,7 +37,11 @@ Reads and sets auto-fix options in git config, and says whether this repo is abl
 set -eo pipefail
 F=.claude/skills/verify-found-issues/scripts/fi-sandbox.sh; export FOUND_ISSUES_AUTOFIX=off
 eval "$($F new autofix-settings)"; trap '$F rm "$SB"' EXIT
+$F run "$SB" 'found-issues config autofix.engine agy && found-issues config autofix.agyRunTokens 80000 && found-issues config autofix.sweepTestCommand "bats tests/smoke.bats"'
 $F run "$SB" 'found-issues config'
+$F match "$SB" 'autofix.engine +agy +[(]local[)]'
+$F match "$SB" 'autofix.agyRunTokens +80000 +[(]local[)]'
+$F match "$SB" 'autofix.sweepTestCommand +bats tests/smoke.bats +[(]local[)]'
 $F match "$SB" '^found-issues\.autofix\.dailyFixes +5 +\(default\)$'
 $F run "$SB" 'found-issues config autofix.dailyFixes 3'
 $F is "$SB" 'Set found-issues.autofix.dailyFixes = 3 (local)'

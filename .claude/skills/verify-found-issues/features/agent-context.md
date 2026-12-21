@@ -9,8 +9,8 @@ sources:
   - skills/rules/SKILL.md
 proven-with: hand-built hook payloads (no Claude Code or Codex)
 proven: 2026-12-20
-proven-hash: 2ffc45de90d9
-proven-sources: 8e5b6f52544c
+proven-hash: 2c854137e65e
+proven-sources: cf66cd1fab97
 ---
 
 ## What it is
@@ -44,7 +44,7 @@ $F registered "$SB" SessionStart session-start
 $F run "$SB" "found-issues log --critical 'src/app.sh:3 — empty name'; found-issues log 'src/util.py:2 — no zero check'; found-issues log 'release/naming — two names'"
 $F hook "$SB" session-start '{"session_id":"s9","source":"startup","cwd":"__REPO__"}'
 $F has "$SB" '# found-issues — agent rules'
-$F has "$SB" 'Only Claude Code sends a next-prompt reminder.'
+$F has "$SB" 'A quiet reminder may arrive with the next prompt after an edit.'
 $F has "$SB" '## found-issues — 1 critical · 2 other'
 $F has "$SB" 'src/app.sh:3 — empty name'
 $F has "$SB" 'release/naming — two names'
@@ -72,6 +72,17 @@ $F hook "$SB" first-touch "$READ"
 $F has "$SB" 'divide has no zero check'
 $F hook "$SB" first-touch '{"session_id":"s9","cwd":"__REPO__","hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"__REPO__/src/app.sh"}}'
 $F silent "$SB"
+```
+
+Replay the session-start input passed by an Antigravity bridge.
+
+```bash
+set -eo pipefail
+F=.claude/skills/verify-found-issues/scripts/fi-sandbox.sh; export FOUND_ISSUES_AUTOFIX=off
+eval "$($F new agy-start)"; trap '$F rm "$SB"' EXIT
+$F hook "$SB" AGENT_HARNESS=antigravity session-start '{"cwd":"__REPO__","session_id":"agy-example","source":"startup"}'
+$F has "$SB" 'fi-log'
+$F lacks "$SB" '/found-issues:'
 ```
 
 ## What proves it works

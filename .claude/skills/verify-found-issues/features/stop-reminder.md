@@ -5,8 +5,9 @@ sources:
   - hooks/stop-reminder.sh
   - hooks/prompt-nudge.sh
 proven-with: hand-built hook payloads and transcripts (no Claude Code or Codex)
-proven: 2026-11-27
+proven: 2026-12-20
 proven-hash: a30b1b6de91c
+proven-sources: a08e324e9663
 ---
 
 ## What it is

@@ -47,7 +47,7 @@ unset XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME
 # CLI prefers over the test's cwd, so list/status read the real ledger.
 unset FOUND_ISSUES_AUTOFIX_CHILD FI_AF_PID CLAUDE_PROJECT_DIR
 # Tests needing a particular interactive or headless entrypoint set it themselves.
-unset CLAUDE_CODE_ENTRYPOINT
+unset CLAUDE_CODE_ENTRYPOINT AGENT_HARNESS ANTIGRAVITY_CONVERSATION_ID FOUND_ISSUES_HARNESS
 # Auto engine detection sees any CODEX_* variable as a Codex session.
 # Keep inherited host settings out of the fixture, including CODEX_HOME.
 for fi_var in "${!CODEX_@}"; do unset "$fi_var"; done
