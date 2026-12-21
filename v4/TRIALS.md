@@ -40,11 +40,57 @@ regression. All three candidates passed the baseline, four tests and all
 was a waiting message after a broad diff command was denied. Patch correctness
 and a completed handoff count separately. No issue was automatically closed.
 
+## Live checks with an approved extra test
+
+On December 21, 2026 we repeated capture on all three hosts. All three
+recorded the correct location once. In that same six-turn experiment,
+none of the three requests for a verified patch finished. Claude Code
+needed a private temporary folder. Codex could not establish a passing
+control. Antigravity timed out.
+
+We kept the [same reader bug](tests/examples.py) and made 11 more
+subscription calls in disposable projects while fixing the workflow.
+Three passing tests were committed. We supplied the failing test in a
+separate private folder. Each turn explicitly allowed one proposal.
+We asked each host to read the staged skill and use the CLI through a
+wrapper restricted to the approved inputs. This tests requested actions.
+It does not measure passive discovery or host trust dialogs.
+
+| Host | All turns | Independently passed | Final saved file | Seconds on final turn | New input / output on final turn |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Claude Code | 6 | 2 | Yes | 23.14 | 10,573 / 2,296 |
+| Codex | 2 | 2 | Yes | 37.98 | 41,422 / 893 |
+| Gemini via Antigravity | 3 | 1 | Yes | 171.32 | 62,750 / 7,740 |
+
+Across **all 11 turns**, including failures, new input and output were
+60,373 / 10,502 for Claude, 82,641 / 1,938 for Codex and 202,901 / 19,376
+for Antigravity. See the accounting conventions below. These are debugging
+totals with changing builds, permissions and time limits. They cannot
+estimate a success rate on new bugs or savings per durable fix.
+
+Two Claude turns hit Apple launcher diagnostics, including one instrumented
+run. The test profile denied a file write in one and a compound shell
+command before any CLI action in another. One correct patch was shortened
+in chat. Antigravity timed out once. In the next turn the host exited 0
+but its report showed a 105-second subprocess timeout. A process trace
+showed the Git launcher repeatedly starting Xcode during that run.
+We corrected the temporary file rule, specified a private
+scratch directory, handled known launcher output and tested saving the
+exact diff. We kept the host sandboxes enabled.
+
+The final turn on each host used the same executable. All three returned
+the path to a byte-identical patch, with one failure before and four
+passing tests after. We applied each file to a separate offline Linux
+copy and reran the tests plus 21,845 [other inputs](tests/holdout.py).
+All passed. None of the 11 turns changed the checkout, closed the issue,
+retained the edit file or had a Git remote. Subsequent path validation
+changes were retested offline. No patch was merged into a real project.
+
 ## Requested fix checks
 
-The following offline checks ran **after** the twelve live turns. They
-exercise the new `review next` and `fix` commands. The earlier agents did
-not use this verifier.
+The following offline checks came after the original twelve live turns
+and before the approved-test experiment. They exercise the `review next`
+and `fix` commands.
 
 **Choosing an issue.** We replayed the public ledger at `229e902` with a
 subset of tracked files referenced by its open entries in a disposable Git

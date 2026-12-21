@@ -255,7 +255,11 @@ class Missing(unittest.TestCase):
         if rows("A\rB") != ["A\rB"]:
             self.fail("carriage return was lost")
 ''')
-        start = ["fix", ticket, "--regression", extra, "--case", "test_fi_regression.Missing.test_return",
+        work = Path(self.env["TMPDIR"]) / "private review"
+        work.mkdir(mode=0o700)
+        output = work / "exact.patch"
+        start = ["fix", ticket, "--regression", extra, "--scratch", work,
+                 "--case", "test_fi_regression.Missing.test_return",
                  "--expect", "carriage return was lost"]
         suite = ["--", "python3", "-B", "-m", "unittest", "-v",
                  "test_rows.Rows.test_terminated_rows", "test_rows.Rows.test_empty_record"]
@@ -264,10 +268,12 @@ class Missing(unittest.TestCase):
         assert (probe["before"]["failed"], probe["before"]["total"]) == (1, 3)
         edit = self.home / "approved edit.json"
         edit.write_text(json.dumps(dict(change, proof=probe["proof"])))
-        result = json.loads(cli(*start, "--edit", edit, *suite))
+        result = json.loads(cli(*start, "--edit", edit, "--patch", output, *suite))
         assert result["status"] == "checks_passed" and result["attempts"] == 1, result
         assert (result["after"]["failed"], result["after"]["total"]) == (0, 3)
-        assert result["proof"] == probe["proof"] and result["patch"].encode() == patch
+        assert result["proof"] == probe["proof"] and output.read_bytes() == patch
+        assert result["patch_file"] == str(output) and "patch" not in result
+        assert list(work.iterdir()) == [output]
         assert not (self.repo / "test_fi_regression.py").exists()
         shutil.copyfile(extra, copy / "test_fi_regression.py")
         self.run(*suite[1:], "test_fi_regression", cwd=copy)

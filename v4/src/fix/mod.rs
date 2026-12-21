@@ -1,5 +1,6 @@
 //! Proof for a single user-requested change. No model calls or checkout writes.
 mod checks;
+mod handoff;
 mod regression;
 mod runner;
 mod snapshot;
@@ -15,7 +16,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub const HELP: &str = "found-issues fix TICKET --case NAME --expect TEXT [--edit /absolute/file]
-  [--regression /absolute/test] [--timeout SECONDS] -- python3 -B -m unittest -v MODULE
+  [--regression /absolute/test] [--scratch /absolute/dir] [--timeout SECONDS]
+  [--patch /absolute/dir/review.patch]
+  -- python3 -B -m unittest -v MODULE
   or use -- bats --tap FILE
 
 Only with approval and trusted code. Tests run as you, without an OS sandbox.
@@ -31,6 +34,10 @@ The same tests must all pass with the replacement.
 If the test is missing, show it for approval first. Supply one .py or .bats
 test outside Git (UTF-8, 64 KiB maximum) with --regression on both commands.
 Save it and the edit in a private folder you own (mode 0700).
+For restricted hosts use --scratch with that writable folder on both runs.
+Never use the checkout. With --edit and permission, add --patch to save
+the exact verified diff directly in --scratch. Choose a new .patch file.
+JSON then returns patch_file instead of the diff. Never overwrite an existing file.
 After -- give passing committed controls only. Each stage runs those first,
 then the new test in a separate copy as test_fi_regression.py (use --case
 test_fi_regression.Class.test_name) or fi-regression.bats. Use committed
@@ -51,6 +58,8 @@ struct Request<'a> {
     expect: &'a str,
     edit: Option<&'a Path>,
     regression: Option<&'a Path>,
+    scratch: Option<&'a Path>,
+    patch: Option<&'a Path>,
     timeout: Duration,
     suite: Suite<'a>,
 }
@@ -60,6 +69,7 @@ struct Project<'a> {
     path: &'a str,
     snapshot: Snapshot,
     regression: Option<Regression>,
+    scratch: Option<&'a Path>,
 }
 
 struct Proposal {
@@ -84,9 +94,13 @@ impl Project<'_> {
                 return Err("Use the proof from an identical approved regression probe.");
             }
         }
-        let patch = self.snapshot.patch(issue, patch_path, &data).map_err(|_| {
-            "Need one contiguous change at the cited line and a replayable patch up to 64 KiB."
-        })?;
+        let tmp = Scratch::new(self.scratch)?;
+        let patch = self
+            .snapshot
+            .patch(issue, patch_path, &data, &tmp)
+            .map_err(|_| {
+                "Need one contiguous change at the cited line and a replayable patch up to 64 KiB."
+            })?;
         Ok(Proposal { data, patch, proof })
     }
 }
@@ -114,6 +128,8 @@ impl<'a> Request<'a> {
         let separator = args.iter().position(|s| s == "--")?;
         let suite = Suite::parse(&args[separator + 1..])?;
         let mut regression = None;
+        let mut scratch = None;
+        let mut patch = None;
         let (mut case, mut expect, mut edit, mut timeout) = (None, None, None, None);
         for pair in args[..separator].chunks(2) {
             let [key, val] = pair else { return None };
@@ -128,11 +144,20 @@ impl<'a> Request<'a> {
                 "--regression" if regression.is_none() && Path::new(val).is_absolute() => {
                     regression = Some(Path::new(val))
                 }
+                "--scratch" if scratch.is_none() && Path::new(val).is_absolute() => {
+                    scratch = Some(Path::new(val))
+                }
+                "--patch" if patch.is_none() && Path::new(val).is_absolute() => {
+                    patch = Some(Path::new(val))
+                }
                 "--timeout" if timeout.is_none() => {
                     timeout = Some(val.parse::<u64>().ok().filter(|t| (1..=120).contains(t))?)
                 }
                 _ => return None,
             }
+        }
+        if patch.is_some() && (scratch.is_none() || edit.is_none()) {
+            return None;
         }
         Some(Self {
             ticket,
@@ -141,6 +166,8 @@ impl<'a> Request<'a> {
             expect: expect?,
             edit,
             regression,
+            scratch,
+            patch,
             suite,
             timeout: Duration::from_secs(timeout.unwrap_or(30)),
         })
@@ -160,7 +187,7 @@ impl<'a> Request<'a> {
         change: Option<&[u8]>,
         run: Run,
     ) -> Result<Report, &'static str> {
-        let space = Scratch::new().map_err(|_| "Use a private temporary folder outside Git.")?;
+        let space = Scratch::new(project.scratch)?;
         let dir = space.0.join("project");
         let change = change.map(|data| (project.path, data));
         project
@@ -259,6 +286,14 @@ impl<'a> Request<'a> {
             .ok_or("Cannot identify the selected file in this checkout.")?;
         let _lock = snapshot::lock(&checkout)
             .map_err(|_| "Another check is active or cannot be ruled out.")?;
+        let output = self
+            .patch
+            .zip(self.scratch)
+            .map(|(file, dir)| handoff::Destination::prepare(file, dir))
+            .transpose()
+            .map_err(|_| {
+                "Choose a new .patch file directly inside the private --scratch directory."
+            })?;
         let snapshot = Snapshot::read(&original)
             .map_err(|_| "Need a complete local project without sensitive files or submodules (10,000 files, 64 MiB).")?;
         let regression = self
@@ -271,6 +306,7 @@ impl<'a> Request<'a> {
             path: &original.path,
             snapshot,
             regression,
+            scratch: self.scratch,
         };
         result["revision"] = json!(original.head);
         result["path"] = json!(patch_path);
@@ -312,11 +348,18 @@ impl<'a> Request<'a> {
             return Err("The regression still fails or the suite changed.");
         }
         self.fresh()?;
+        if let Some(output) = output {
+            output.publish(patch.as_bytes()).map_err(|_| {
+                "Could not save the patch. Check the private folder and use a new filename."
+            })?;
+            result["patch_file"] = json!(output.path);
+        } else {
+            result["patch"] = json!(patch);
+        }
         result["status"] = json!("checks_passed");
         if let Some(key) = proof {
             result["proof"] = json!(key);
         }
-        result["patch"] = json!(patch);
         result["verified"] = json!(true);
         Ok(())
     }

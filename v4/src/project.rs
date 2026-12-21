@@ -6,8 +6,60 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
+// Under some macOS sandboxes the /usr/bin/git launcher starts xcodebuild on
+// every call because it can't cache the selected tool. Only take a shortcut
+// for the two standard selections. Respect other PATHs and toolchain overrides.
+#[cfg(any(target_os = "macos", test))]
+fn selected_git(stdout: &[u8]) -> Option<&'static str> {
+    match stdout {
+        b"/Applications/Xcode.app/Contents/Developer\n" => {
+            Some("/Applications/Xcode.app/Contents/Developer/usr/bin/git")
+        }
+        b"/Library/Developer/CommandLineTools\n" => {
+            Some("/Library/Developer/CommandLineTools/usr/bin/git")
+        }
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn git_program() -> &'static str {
+    fn selected() -> Option<&'static str> {
+        if ["DEVELOPER_DIR", "TOOLCHAINS", "SDKROOT", "GIT_EXEC_PATH"]
+            .iter()
+            .any(|name| env::var_os(name).is_some())
+        {
+            return None;
+        }
+        // A relative PATH element depends on the child process's cwd. An
+        // inaccessible directory might still contain an executable shim.
+        let first = env::split_paths(&env::var_os("PATH")?).find(|dir| {
+            !dir.is_absolute()
+                || !matches!(dir.join("git").symlink_metadata(),
+                Err(e) if e.kind() == io::ErrorKind::NotFound)
+        })?;
+        if first != Path::new("/usr/bin") {
+            return None;
+        }
+        let out = Command::new("/usr/bin/xcode-select")
+            .arg("--print-path")
+            .output()
+            .ok()?;
+        let path = selected_git(&out.stdout)?;
+        (out.status.success() && out.stderr.is_empty() && Path::new(path).is_file()).then_some(path)
+    }
+    static PROGRAM: std::sync::LazyLock<&str> =
+        std::sync::LazyLock::new(|| selected().unwrap_or("git"));
+    *PROGRAM
+}
+
+#[cfg(not(target_os = "macos"))]
+fn git_program() -> &'static str {
+    "git"
+}
+
 pub fn command(dir: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(git_program());
     cmd.current_dir(dir)
         .args([
             "--no-optional-locks",
@@ -146,18 +198,27 @@ pub fn root() -> io::Result<PathBuf> {
     Ok(path)
 }
 
+pub fn apple_cache_warning(line: &str, launcher: &str) -> bool {
+    line.strip_prefix(launcher)
+        .and_then(|s| s.strip_prefix(": error: couldn't create cache file '/"))
+        .and_then(|s| s.strip_suffix("' (errno=Operation not permitted)"))
+        .and_then(|s| s.rsplit_once("/xcrun_db-"))
+        .is_some_and(|(dir, suffix)| {
+            !dir.is_empty()
+                && !dir.contains('\'')
+                && !dir.chars().any(char::is_control)
+                && suffix.len() == 8
+                && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+}
+
 pub fn flag(dir: &Path, key: &str) -> io::Result<bool> {
     // An absent key is a successful, explicit false. A failed read is never
     // permission. Apple's Git launcher can report a separate cache failure
     // inside a host sandbox, even when Git returns a valid boolean.
     let out = git(dir, &["config", "--bool", "--get", "--default=false", key])?;
-    let cache_only = std::str::from_utf8(&out.stderr).is_ok_and(|s| {
-        s.lines().all(|line| {
-            line.starts_with("git: error: couldn't create cache file '/")
-                && line.contains("/xcrun_db-")
-                && line.ends_with("' (errno=Operation not permitted)")
-        })
-    });
+    let cache_only = std::str::from_utf8(&out.stderr)
+        .is_ok_and(|s| s.lines().all(|line| apple_cache_warning(line, "git")));
     if out.status.success() && cache_only {
         match out.stdout.as_slice() {
             b"true\n" => return Ok(true),
@@ -250,4 +311,29 @@ pub fn source(root: &Path, name: &str, line: u64) -> io::Result<File> {
     }
     file.rewind()?;
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_known_developer_directories_select_git() {
+        for root in [
+            "/Applications/Xcode.app/Contents/Developer",
+            "/Library/Developer/CommandLineTools",
+        ] {
+            let selection = format!("{root}\n");
+            assert_eq!(
+                selected_git(selection.as_bytes()).unwrap(),
+                format!("{root}/usr/bin/git")
+            );
+            assert_eq!(selected_git(root.as_bytes()), None);
+            assert_eq!(
+                selected_git(format!("{selection}warning\n").as_bytes()),
+                None
+            );
+        }
+        assert_eq!(selected_git(b"/tmp/Other.app/Contents/Developer\n"), None);
+    }
 }

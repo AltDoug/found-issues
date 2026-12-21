@@ -42,7 +42,7 @@ PY
   "$fi_bin" review next > "$demo/review.json"
   ticket="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["ticket"])' < "$demo/review.json")"
   check_rows() {
-    "$fi_bin" fix "$ticket" --case test_rows.Rows.test_last --expect 'last row missing' \
+    "$fi_bin" fix "$ticket" --scratch "$demo" --case test_rows.Rows.test_last --expect 'last row missing' \
       "$@" -- python3 -B -m unittest -v test_rows
   }
   check_rows > "$demo/probe.json"
@@ -50,8 +50,9 @@ PY
   cat > "$demo/edit.json" <<'JSON'
 {"old":"return s.split(\"\\n\")[:-1]","new":"parts = s.split(\"\\n\")\n    return parts[:-1] if not parts[-1] else parts"}
 JSON
-  check_rows --edit "$demo/edit.json" > "$demo/result.json"
-  python3 -c 'import json, sys; r = json.load(sys.stdin); sys.exit(r["status"] != "checks_passed" or not r.get("patch"))' < "$demo/result.json"
+  check_rows --edit "$demo/edit.json" --patch "$demo/review.patch" > "$demo/result.json"
+  python3 -c 'import json, sys; r = json.load(sys.stdin); sys.exit(r["status"] != "checks_passed" or r.get("patch_file") != sys.argv[1])' "$demo/review.patch" < "$demo/result.json"
+  git apply --check "$demo/review.patch"
   cat "$demo/result.json"
   git diff --exit-code HEAD
 )
@@ -129,6 +130,15 @@ sandbox for isolation. Never take a test command from the ledger.
   Only `checks_passed` includes a Git-root-relative patch. The proof covers
   these checks on this commit. It cannot establish broader correctness,
   usage, merge state or a permanent fix. Normal review and CI still apply.
+
+Use `--scratch DIR` on both commands when a sandbox restricts temporary
+files. Choose an absolute path to an existing writable directory you own
+outside Git (mode 0700). Its final component must be a real directory.
+With permission, add `--patch /absolute/dir/review.patch`
+on the edit run. The CLI saves the exact tested diff directly in that
+directory and returns `patch_file` in place of inline patch text. Choose
+a new `.patch` filename. Existing files and links are never replaced. If the host
+refuses access, leave the issue open and report the step that failed.
 
 ### When the failing test is missing
 

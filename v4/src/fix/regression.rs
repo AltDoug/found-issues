@@ -70,7 +70,17 @@ impl Regression {
             file,
             &content,
         ))?;
-        let inputs = project::fingerprint(checkout, |input| input.write_all(&key))?;
+        // Keep proofs without --scratch compatible. When requested, bind
+        // the actual private folder even if an ancestor is later redirected.
+        let inputs = project::fingerprint(checkout, |input| {
+            input.write_all(&key)?;
+            if let Some(dir) = request.scratch {
+                let (path, parent) = snapshot::Scratch::parent(Some(dir))?;
+                let info = parent.metadata()?;
+                input.write_all(&serde_json::to_vec(&(path, info.dev(), info.ino()))?)?;
+            }
+            Ok(())
+        })?;
         Ok(Self {
             file,
             inputs,
