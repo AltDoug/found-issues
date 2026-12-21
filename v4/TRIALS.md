@@ -68,6 +68,33 @@ Hosts differ in accounting, context and tool access. Do not sum the columns
 into a bill or infer a model ranking. The product changed between attempts.
 Passive discovery, cost per durable fix and seven-day outcomes remain unknown.
 
+## How much context reaches the agent
+
+On the same Mac, we replayed startup, resume, an unrelated file, a matching
+file, its repeat and compaction in that order. Each profile started empty.
+We used the released 3.16.1 hooks in standard mode and the tracking preview
+in separate disposable checkouts. With 150 open issues, one was critical
+and a different issue matched `reader.py`.
+
+| Host input | 3.16.1 startup | Preview startup | 3.16.1 first match | Preview first match |
+| --- | ---: | ---: | ---: | ---: |
+| Claude Code read | 1,162 | 79 | 54 | 23 |
+| Codex patch | 1,153 | 79 | 54 | 23 |
+| Antigravity read | 1,152 | 79 | 54 | 23 |
+
+Resume, a miss and the repeat added zero in both versions. Compaction
+repeated the startup text. With no ledger, startup measured 1,006, 997
+and 996 respectively on 3.16.1 and 79 on each preview host. The preview
+leaves critical details in the ledger until requested and sends only a
+count on a match. It can give less information without a lookup.
+
+These are single replays of the hooks with headless startup, automation
+off and no remotes. We passed the translated read event to the old
+Antigravity adapter and included the next invocation for the preview.
+We counted the injected text with `o200k_base` (tiktoken 0.14.0), excluding
+transport JSON, skill discovery and other host instructions. This proxy
+does not measure a provider bill or establish real-world capture accuracy.
+
 ## Offline coverage
 
 - Run `bash v4/check.bash` for the release build, CLI, host event replays,
@@ -78,7 +105,10 @@ Passive discovery, cost per durable fix and seven-day outcomes remain unknown.
 - The [reader comparison](../evals/reader/README.md) measures parsing and
   listing. Its speedup does not predict agent outcomes. Use the same
   `benchmark.py` with `--reader preview=/absolute/path/to/found-issues`
-  to check the current tracking binary against the same fixtures.
+  to check the current tracking binary against the same fixtures. The
+  integrated preview (`635c87b90f86`, SHA-256 prefix) passed all 240 timed
+  samples across six cases and two profiles. Warm median / p95 in ms was
+  3.38 / 3.55 for 1,000 open entries and 3.77 / 4.13 for 1,000 mixed entries.
 - A synthetic ledger of 100,000 minimal `- [open]` lines exercised memory
   use separately from speed. With one valid entry at the end, median peak
   resident memory on Apple silicon fell from 51.6 MB to 3.1 MB for a summary
@@ -87,7 +117,9 @@ Passive discovery, cost per durable fix and seven-day outcomes remain unknown.
   invocations under `/usr/bin/time -l` before and after streaming in the
   development preview. This comparison does not measure 3.x.
 - On Apple silicon, 3,000 concurrent recording attempts after a file-creation
-  fix completed without a lost or duplicate record in the fixture. The
+  fix completed without a lost or duplicate record in the fixture. A second
+  run on the reviewed binary also passed all 3,000 attempts. Each group
+  raced 12 writers with four distinct symptoms at one location. The
   permanent tests cover two competing creators and 39 concurrent writes.
 - Fresh installation, 3.16.1 upgrade, rollback and removal were exercised
   on Apple silicon macOS and offline emulated x86-64 Ubuntu using the
