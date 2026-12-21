@@ -68,6 +68,12 @@ review and full project CI before shipping.
 
 ## Keeping your work safe
 
+Use `upgrade` to inspect 3.x jobs and recent PR references for this origin
+in the selected local profile. Check earlier profiles and destinations
+separately. When offered, `upgrade --track-only` remembers your
+choice in local Git config for this clone and destination. It never grants
+permission to start jobs, create PRs or merge. You can decide later.
+
 Use a separate test profile and disposable checkout. Existing 3.x workers
 can still run independently. The preview leaves them and their permissions
 alone. Check outstanding jobs, PRs and merge settings before returning to

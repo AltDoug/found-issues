@@ -212,14 +212,17 @@ pub fn apple_cache_warning(line: &str, launcher: &str) -> bool {
         })
 }
 
+pub fn launcher_only(stderr: &[u8]) -> bool {
+    std::str::from_utf8(stderr)
+        .is_ok_and(|s| s.lines().all(|line| apple_cache_warning(line, "git")))
+}
+
 pub fn flag(dir: &Path, key: &str) -> io::Result<bool> {
     // An absent key is a successful, explicit false. A failed read is never
     // permission. Apple's Git launcher can report a separate cache failure
     // inside a host sandbox, even when Git returns a valid boolean.
     let out = git(dir, &["config", "--bool", "--get", "--default=false", key])?;
-    let cache_only = std::str::from_utf8(&out.stderr)
-        .is_ok_and(|s| s.lines().all(|line| apple_cache_warning(line, "git")));
-    if out.status.success() && cache_only {
+    if out.status.success() && launcher_only(&out.stderr) {
         match out.stdout.as_slice() {
             b"true\n" => return Ok(true),
             b"false\n" => return Ok(false),

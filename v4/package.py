@@ -12,6 +12,31 @@ HOSTS = {"claude": ("claude", "inbox"), "codex": ("codex", "fi"),
          "agy": ("antigravity", "found-issues")}
 
 
+MARKET = "found-issues-local"
+VERSION = "4.0.0-alpha.1"
+
+
+def catalog(host, root):
+    if host == "agy":
+        return root / "found-issues"
+    plugin = {"name": "found-issues", "source": "./plugins/found-issues"}
+    data = {"name": MARKET, "plugins": [plugin]}
+    if host == "claude":
+        path = root / ".claude-plugin/marketplace.json"
+        data["owner"] = {"name": "Found Issues"}
+        plugin["description"] = "Track a bug locally."
+    else:
+        path = root / ".agents/plugins/marketplace.json"
+        data["interface"] = {"displayName": "Found Issues Local"}
+        plugin.update(source={"source": "local", "path": "./plugins/found-issues"},
+                      policy={"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+                      category="Productivity")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    (root / "plugins").mkdir()
+    return root / "plugins/found-issues"
+
+
 def hooks(host):
     """Only the bundled manifest registers handlers. Never write user hooks."""
     if host == "agy":
@@ -56,7 +81,7 @@ def stage(host, binary, approved, destination):
         raise ValueError("private build path in executable, rebuild with bash v4/build.bash")
     if destination.exists() or destination.is_symlink():
         raise ValueError("choose a new directory in a disposable profile")
-    manifest = {"name": "found-issues", "version": "4.0.0-alpha.1",
+    manifest = {"name": "found-issues", "version": VERSION,
                 "description": "Track evidence in Markdown and prepare one fix for review.",
                 "license": "MIT", "author": {"name": "AltDoug"}}
     if host == "agy":

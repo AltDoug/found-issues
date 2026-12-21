@@ -86,6 +86,32 @@ All passed. None of the 11 turns changed the checkout, closed the issue,
 retained the edit file or had a Git remote. Subsequent path validation
 changes were retested offline. No patch was merged into a real project.
 
+We used the twelfth subscription turn for Antigravity on the newer
+build (`ded8587030f1`, SHA-256 prefix), keeping the same bug, approved
+test and one-attempt limit. It returned the same patch in 168.16 seconds
+and passed the independent replay again. This turn added 64,543 input,
+384,862 cache-read and 7,588 output tokens as reported by the host.
+Across all 12 turns, six patches passed independent replay and four
+were saved directly for review. These are repeated trials of one bug.
+
+## Local archive checks
+
+The three local archives each passed a fresh install and an upgrade from
+3.16.1 followed by rollback on Apple silicon macOS and emulated x86-64
+Debian and Ubuntu. Each scenario ended with unregistration, for 18 paths
+in total. On macOS and Debian we checked recording, recall, verification
+and independent patch replay in linked worktrees. Claude kept cached
+files after unregistration. In Ubuntu the extracted CLI matched the
+expected JSON without Git, jq, Python or Rust and declined to log without
+Git. We corrected a test harness path that first pointed Antigravity at
+the directory above the plugin and repeated its Ubuntu checks.
+
+The Mac Codex check also ran verification under workspace-write sandbox
+restrictions with network access disabled. A changed approved test was
+rejected before an attempt. The package tests used temporary, signed-out
+profiles. Live model tests exercised the staged skill separately. Neither
+test substitutes for first-time users trying the install unaided.
+
 ## Requested fix checks
 
 The following offline checks came after the original twelve live turns

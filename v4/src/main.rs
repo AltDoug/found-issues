@@ -7,6 +7,7 @@ mod project;
 mod reminders;
 mod review;
 mod storage;
+mod upgrade;
 
 use reader::{ledger, parse::Status, summary};
 use std::env;
@@ -23,6 +24,7 @@ const HELP: &str = "Found Issues · tracking only
   found-issues review next                 Suggest one ready issue without running tests
   found-issues fix --help                  Check a proposed fix on private copies
   found-issues doctor [--codex]            Check setup and legacy permissions
+  found-issues upgrade [--track-only]      Check 3.x work or remember tracking only
 
 Use --critical before the log entry for urgent issues. Give a project-relative
 path and a real line. No background calls, automatic edits or publishing.
@@ -133,9 +135,17 @@ fn show(result: &summary::Summary, page: usize, mut out: impl Write) -> io::Resu
     }
     writeln!(out, "Tracking only. No automatic fixes or merges.")?;
     if project::flag(Path::new("."), "found-issues.autofix").unwrap_or(false) {
+        let hint = if project::root()
+            .and_then(|root| upgrade::pending(&root))
+            .unwrap_or(false)
+        {
+            " Use upgrade to check existing 3.x work."
+        } else {
+            ""
+        };
         writeln!(
             out,
-            "Automatic work stays paused here. Existing 3.x workers and settings are unchanged."
+            "Automatic work stays paused in 4.x. Existing 3.x workers can still run.{hint}"
         )?;
     }
     Ok(())
@@ -174,6 +184,8 @@ fn run(args: &[String], mut out: impl Write) -> io::Result<()> {
     match args {
         [] => list(View::default(), out),
         [cmd] if cmd == "doctor" => doctor::report(false, out),
+        [cmd] if cmd == "upgrade" => upgrade::report(false, out),
+        [cmd, choice] if cmd == "upgrade" && choice == "--track-only" => upgrade::report(true, out),
         [cmd, host] if cmd == "doctor" && host == "--codex" => doctor::report(true, out),
         [cmd] if cmd == "hook" => {
             context::emit(out);

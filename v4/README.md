@@ -4,6 +4,61 @@ This is an opt-in developer build for disposable checkouts. The marketplace
 plugin, its settings and the [3.x CLI](../bin/found-issues) remain unchanged.
 There is no 4.0 release or automatic upgrade.
 
+## Try a local archive
+
+Choose the archive for your host and computer. The preview builder targets
+Apple silicon macOS and x86-64 Linux. Use a trusted local build and compare
+the archive to the separately approved SHA-256 before unpacking it into a
+new directory. A checksum beside an unknown download does not establish its
+source. Start with `INSTALL.md` in the extracted folder. The CLI example
+needs Git, a shell and no account. It works without Cargo, Python or jq.
+
+Keep the folder while using its local catalog. Use a separate test profile.
+Claude Code exposes `/found-issues:inbox`, Codex exposes `$fi` and Antigravity
+exposes `/found-issues`. The host and its trust settings determine whether
+hooks run. Explicit actions work without them.
+
+To **build** all three archives locally, run `bash v4/build.bash` and check
+the executable against your approved build. Supply its SHA-256 as follows.
+
+```bash
+python3 -B v4/distribute.py "${CARGO_TARGET_DIR:-v4/target}/release/found-issues" "$approved_sha256" "$new_output"
+```
+
+The new output folder contains three archives and `SHA256SUMS`. Repeat builds
+with the same toolchain and executable produce identical archives. Use
+`--archive FILE` in the [host checks](#local-plugin-checks) to test the
+actual archive against a reproduction from that build. Set `FI_PREVIEW`
+to its absolute executable path if using a custom target directory.
+
+## Upgrading from 3.x
+
+Run `upgrade` in the checkout for an offline report. It checks the local
+3.x queue and running jobs for the current origin. It includes worktree
+references and the separate 14-day PR records that can exist even when
+the ledger still looks open. Reports show counts and leave the records
+untouched. `review next` skips covered files before ranking candidates.
+A sweep, an unreadable record, a queue changing during inspection or
+more than 256 records can hold patch preparation. Recording and recall
+still work. Check earlier destinations, completed jobs, expired references
+and the server's merge settings separately. Inspect workers before rollback.
+
+The report only sees the selected local state folder. A fresh test home
+can report zero while the original profile has active work. Check from
+the profile that ran 3.x, or use the same absolute `FOUND_ISSUES_STATE_DIR`
+for `upgrade`, `review` and `fix`. The default is
+`$HOME/.claude/found-issues`. Nothing here stops a running worker.
+
+When the 3.x opt-in is active, `upgrade --track-only` can remember
+that you want tracking only. This explicit action writes one acknowledgement
+to local Git config (`found-issues.v4tracking`). Linked worktrees share it.
+A different clone, fetch address or push destination needs its own choice.
+No choice grants permission to spend, run in the background, open a PR or
+merge. Leaving it undecided keeps the same tracking defaults. The old
+settings and workers are untouched and can still act under 3.x. No prompt
+appears for a disabled opt-in, the Found Issues read-only policy or an uncertain
+destination. Only an explicit request saves the choice.
+
 ## Try one issue
 
 On macOS or Linux, use Rust 1.89+ with Cargo, rustfmt and Clippy, Python

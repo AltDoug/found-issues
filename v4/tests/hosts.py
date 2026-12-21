@@ -18,35 +18,14 @@ from examples import ISSUE, REGRESSION, SOURCE
 from test_tracking import BIN
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from package import HOSTS, stage
+from distribute import bundle, target
+from package import HOSTS, MARKET, catalog, stage
 
-MARKET = "found-issues-local"
 NAME = "found-issues@" + MARKET
 
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def catalog(host, root):
-    if host == "agy":
-        return root / "found-issues"
-    plugin = {"name": "found-issues", "source": "./plugins/found-issues"}
-    data = {"name": MARKET, "plugins": [plugin]}
-    if host == "claude":
-        path = root / ".claude-plugin/marketplace.json"
-        data["owner"] = {"name": "Found Issues"}
-        plugin["description"] = "Track a bug locally."
-    else:
-        path = root / ".agents/plugins/marketplace.json"
-        data["interface"] = {"displayName": "Found Issues Local"}
-        plugin.update(source={"source": "local", "path": "./plugins/found-issues"},
-                      policy={"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
-                      category="Productivity")
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps(data), encoding="utf-8")
-    (root / "plugins").mkdir()
-    return root / "plugins/found-issues"
 
 
 def codex_inventory(env, cwd):
@@ -94,14 +73,35 @@ def codex_inventory(env, cwd):
         child.stdout.close()
 
 
+def unpack(root, host, artifact):
+    """Only unpack bytes reproduced from this checkout's trusted CLI."""
+    approved = sha(BIN)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        expected = bundle(host, BIN, approved, target(BIN, approved), Path(tmp), Path(tmp))
+        data = artifact.read_bytes()
+        if expected.read_bytes() != data:
+            raise ValueError("Archive differs from the trusted local build")
+        name = expected.name[:-len(".tar.gz")]
+    subprocess.run(["tar", "-xzf", "-", "-C", root], input=data, check=True, timeout=10,
+                   env={"PATH": os.environ["PATH"], "HOME": str(root)})
+    return root / name
+
+
 class Profile:
-    def __init__(self, root, host):
+    def __init__(self, root, host, artifact=None):
         self.host = host
         self.home = root / "test home"
         self.market = root / "local market"
         self.home.mkdir(mode=0o700)
-        self.market.mkdir()
-        self.source = catalog(host, self.market)
+        self.bundled = None
+        if artifact is None:
+            self.market.mkdir()
+            self.source = catalog(host, self.market)
+        else:
+            unpack(root, host, artifact).rename(self.market)
+            self.source = self.market / ("found-issues" if host == "agy" else "plugins/found-issues")
+            self.bundled = root / "extracted plugin"
+            self.source.rename(self.bundled)
         (root / "tmp").mkdir()
         self.env = dict(HOME=str(self.home), PATH=os.environ["PATH"], TMPDIR=str(root / "tmp"),
                         CODEX_HOME=str(self.home / "alternate Codex"),
@@ -311,7 +311,10 @@ class Missing(unittest.TestCase):
                 shutil.copytree(old, self.source)
                 version = "3.16.1"
             else:
-                stage(self.host, BIN, sha(BIN), self.source)
+                if self.bundled is None:
+                    stage(self.host, BIN, sha(BIN), self.source)
+                else:
+                    self.bundled.rename(self.source)
                 version = self.run(BIN, "--version").decode().strip().split()[-1]
             dest = self.install(version, i == 0)
             self.unchanged()
@@ -337,6 +340,7 @@ class Missing(unittest.TestCase):
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("host", choices=HOSTS)
+    args.add_argument("--archive", type=Path, help="archive made with this local build")
     args.add_argument("--legacy", type=Path, help="trusted 3.16.1 runtime only")
     opts = args.parse_args()
     if not __debug__:
@@ -348,7 +352,7 @@ def main():
         if json.loads(manifest.read_text())["version"] != "3.16.1" or (opts.legacy / ".git").exists():
             args.error("Use a clean extracted 3.16.1 runtime without .git.")
     with tempfile.TemporaryDirectory(prefix="found issues test ") as tmp:
-        Profile(Path(tmp).resolve(), opts.host).cycle(opts.legacy)
+        Profile(Path(tmp).resolve(), opts.host, opts.archive).cycle(opts.legacy)
 
 
 if __name__ == "__main__":
