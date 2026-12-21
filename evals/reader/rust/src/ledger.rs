@@ -107,21 +107,14 @@ pub fn read(start: &Path, confined: bool) -> io::Result<String> {
         return Ok(String::new());
     };
     let data = fs::read_to_string(path)?;
-    let keep = |c: &char| *c >= ' ' || matches!(c, '\n' | '\t');
-    if data.chars().all(|c| keep(&c)) {
+    let control = |c: char| c.is_ascii_control() && !matches!(c, '\n' | '\t');
+    if !data.contains(control) {
         return Ok(data);
     }
-    // Filter controls only after recognizing the original bullet. Corrupt
-    // text must not turn into a new open issue or a conflict delimiter.
-    let mut clean = String::with_capacity(data.len());
-    for line in data.split_inclusive('\n') {
-        if Status::prefix(line).is_some() {
-            clean.extend(line.chars().filter(keep));
-        } else {
-            clean.push_str(line);
-        }
-    }
-    Ok(clean)
+    // The last line may end in CR without the LF that followed other lines.
+    let data = data.strip_suffix('\r').unwrap_or(&data);
+    // Dropping a control could turn "P<ESC>R" into a confirmed reference.
+    Ok(data.replace("\r\n", "\n").replace(control, "�"))
 }
 
 #[cfg(test)]

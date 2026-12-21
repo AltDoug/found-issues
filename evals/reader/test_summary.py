@@ -77,6 +77,27 @@ class Summary(unittest.TestCase):
         self.assertEqual(self.summary("--path", f"org/repo:{name}")["open"], 1)
         self.assertEqual(self.summary("--path", "org/repo:src/a")["open"], 0)
 
+    def test_number_inside_a_spaced_filename_does_not_select_a_different_file(self):
+        self.ledger.write_bytes(("- [open] 2026-12-21 src/a:13 file.py — other\n"
+                                 "- [open] 2026-12-21 src/a:4 fn ~12-15 — here\n"
+                                 "- [open] 2026-12-21 src/a fn ~16 — too").encode())
+        item, = self.summary("--path", "src/a:13 file.py")["items"]
+        self.assertIsNone(item["line"])
+        self.assertEqual(item["symptom"], "other")
+        self.assertEqual([item["symptom"] for item in self.summary("--path", "src/a")["items"]],
+                         ["here", "too"])
+
+    def test_unlocated_hold_and_decision_remain_visible(self):
+        self.ledger.write_bytes(("- [open] 2026-12-21 — needs review (hold: wait)\n"
+                                 "- [open] 2026-12-21 — choose (decide: which?)").encode())
+        result = self.summary()
+        self.assertEqual(result["needs_input"], 1)
+        held, decision = result["items"]
+        self.assertIsNone(held["path"])
+        self.assertTrue(held["held"])
+        self.assertTrue(decision["needs_input"])
+        self.assertEqual(decision["symptom"], "choose")
+
     def test_bound_and_priority_apply_after_counting(self):
         data, _ = simple(1000)
         self.ledger.write_bytes(data + (

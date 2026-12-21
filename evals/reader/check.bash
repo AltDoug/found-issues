@@ -16,8 +16,8 @@ rust="$target/release/found-issues-reader"
 )
 approved="$("$python" -B -c 'from pathlib import Path; from benchmark import digest; import sys; print(digest(Path(sys.argv[1])))' "$rust")"
 
-# All common checks also run against the current CLI. Only the two corrections
-# (locations with spaces, prose about verification) are candidate-specific.
+# Run shared cases against the release and enable the documented
+# corrections for both candidates.
 unset FI_CHECK_V4
 FI_READER=../../bin/found-issues "$python" -B -m unittest discover -p test_reader.py
 export FI_CHECK_V4=1

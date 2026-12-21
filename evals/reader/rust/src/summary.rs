@@ -62,14 +62,14 @@ pub fn select(rows: &[Entry], path: Option<&str>, warnings: Warnings) -> Summary
     }
     result.omitted = result.open - first.len();
     // Cap bytes, not characters. Allow for escaping every quote, backslash
-    // and tab. All other C0 controls were removed when reading the ledger.
+    // and tab. Other C0 controls are replaced when reading the ledger.
     result.items = first
         .into_iter()
         .map(|(_, row)| Item {
             line_no: row.line_no,
             path: row.summary_path.map(|s| clip(s, 96)),
-            line: row.line,
-            line_end: row.line_end,
+            line: row.line.filter(|_| row.summary_path == row.path),
+            line_end: row.line_end.filter(|_| row.summary_path == row.path),
             critical: row.critical,
             held: row.hold.is_some(),
             needs_input: waiting(row),

@@ -95,7 +95,55 @@ class Reader(unittest.TestCase):
     def test_control_bytes_crlf_and_quotes(self):
         raw = '- [open] 2026-12-21 src/x — héllo "x"\\\t=β'
         self.seed((raw.replace('héllo', 'hé\x1bllo') + '\r\n').encode())
-        validate(self.invoke(), [expected(1, raw, "src/x", 'héllo "x"\\\t=β')])
+        if os.environ.get("FI_CHECK_V4"):
+            raw = raw.replace("héllo", "hé�llo")
+        validate(self.invoke(), [expected(1, raw, "src/x", raw.split(" — ")[1])])
+
+    def test_last_crlf_missing_only_the_final_lf(self):
+        raw = "- [open] 2026-12-21 a:1 — retry (hold: human)"
+        self.seed(("# notes\r\n" + raw + "\r").encode())
+        validate(self.invoke(), [expected(2, raw, "a", "retry", line=1, hold="human")])
+
+    @unittest.skipUnless(os.environ.get("FI_CHECK_V4"), "3.16.1 walks logical parents")
+    def test_symlink_into_another_checkout_does_not_inherit_a_parent(self):
+        self.seed(simple(1)[0])
+        inner = self.repo / "nested"
+        (inner / "child").mkdir(parents=True)
+        (inner / ".git").write_text("gitdir: ../elsewhere\n")
+        alias = self.repo / "shortcut"
+        alias.symlink_to("nested/child", target_is_directory=True)
+        validate(self.invoke("--cwd", alias), [])
+        data, rows = simple(2)
+        self.seed(data, inner / ".found-issues.md")
+        validate(self.invoke(f"--cwd={alias}"), rows)
+
+    @unittest.skipUnless(os.environ.get("FI_CHECK_V4"), "3.16.1 treats the separator as a path")
+    def test_omitted_location_keeps_the_symptom_and_annotations(self):
+        raw = "- [open] [!] 2026-12-21 — no location (PR: a/b#3) (hold: pending)"
+        later = "- [open] 2026-12-21 — other — details (decide: proceed?)"
+        self.seed((raw + "\n" + later).encode())
+        validate(self.invoke(), [expected(1, raw, None, "no location", critical=True,
+                                          prs="a/b#3", hold="pending"),
+                                 expected(2, later, None, "other — details", decide="proceed?")])
+
+    @unittest.skipUnless(os.environ.get("FI_CHECK_V4"), "3.16.1 drops embedded controls")
+    def test_corruption_cannot_end_prose_or_join_reference_tokens(self):
+        cases = [
+            ("before", {}),
+            ("example (PR: ab/c#4)\x00 in prose", {}),
+            ("demo (P\x1bR: ab/c#4)", {}),
+            ("demo (verified: a\ri)", {}),
+            ("x\x00y (hold: pending)", {"hold": "pending"}),
+            ("after (PR-auto: a/b#1)", {"prs_auto": "a/b#1"}),
+        ]
+        lines = [f"- [open] 2026-12-21 c — {text}" for text, _ in cases]
+        self.seed("\r\n".join(lines).encode())
+        def visible(s):
+            return s.translate({0: "�", 27: "�", 13: "�"})
+        symptoms = [visible(x[0]) for x in cases[:3]] + ["demo", "x�y", "after"]
+        rows = [expected(i, visible(raw), "c", symptom, **tags)
+                for i, (raw, symptom, (_, tags)) in enumerate(zip(lines, symptoms, cases), 1)]
+        validate(self.invoke(), rows)
 
     def test_missing_values_and_unknown_arguments(self):
         for arg, message in [

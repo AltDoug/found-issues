@@ -2,6 +2,7 @@
 # Trial only. Keep the production parser, remove per-field command substitutions.
 set -o pipefail
 export LC_ALL=C
+unset CDPATH
 root="$(cd "$(dirname "$0")/../.." && pwd)" || exit 1
 # shellcheck source=../../lib/parse-entries.sh
 source "$root/lib/parse-entries.sh" || exit 1
@@ -38,12 +39,31 @@ case "$status" in
   open|deferred|fixed|all) ;;
   *) usage_error "invalid --status: $status (use open|deferred|fixed|all)" ;;
 esac
-file="$(fi_find_issues_file "${cwd:-${CLAUDE_PROJECT_DIR:-$PWD}}")" || { echo '[]'; exit 0; }
+start="$(cd -P -- "${cwd:-${CLAUDE_PROJECT_DIR:-$PWD}}" 2>/dev/null && pwd -P)" || { echo '[]'; exit 0; }
+file="$(fi_find_issues_file "$start")" || { echo '[]'; exit 0; }
+
+# macOS awk truncates input at NUL. Protect the byte before reading lines,
+# then replace embedded controls visibly so they cannot join pieces of a
+# status or reference. Apply the same numbered filter as fi_entries.
+numbered_entries() {
+  tr '\000-\010\013\014\016-\037\177' '\001' <"$file" |
+    awk -v sf="$status" '
+      /^<<<<<<< / { conflict=1; next }
+      /^>>>>>>> / { conflict=0; next }
+      conflict || !/^- \[(open|deferred|fixed)\]/ { next }
+      sf != "all" && index($0, "- [" sf "]") != 1 { next }
+      {
+        sub(/\r$/, "")
+        gsub(/[\001\r]/, "\357\277\275")
+        print NR ":" $0
+      }'
+}
 
 # Unit separator has already been removed from the input. Prefix every row
 # with its actual file line number and let one awk convert the whole batch.
 records() {
-  local numbered raw mute critical symptom
+  local numbered raw mute critical symptom prefix
+  local no_location='^(- \[(open|fixed|deferred)\]( \[!\])? [0-9]{4}-[0-9]{2}-[0-9]{2}) — '
   local plain='^- \[(open|fixed|deferred)\]( \[!\])? ([0-9]{4}-[0-9]{2}-[0-9]{2}) ([^:[:space:]()]+)(:([0-9]+)(-([0-9]+))?)? — ([^(]*)$'
   local re_mute='\(mute-until: ([0-9]{4}-[0-9]{2}-[0-9]{2})\)'
   local re_fixed='\(fixed: ([0-9]{4}-[0-9]{2}-[0-9]{2})\)' re_verified='\(verified: (ai|review)\)'
@@ -53,7 +73,7 @@ records() {
     raw=${numbered#*:}
     # A canonical entry without annotations needs only the eight base fields
     # and raw text. Leave everything ambiguous to the full parser.
-    if [[ $raw =~ $plain ]]; then
+    if [[ $raw =~ $plain && ${BASH_REMATCH[4]} != '—' ]]; then
       critical=no
       [[ -n ${BASH_REMATCH[2]} ]] && critical=yes
       symptom=${BASH_REMATCH[9]}
@@ -63,7 +83,13 @@ records() {
       printf '%s\n' "$raw"
       continue
     fi
-    fi_parse_entry_vars "$raw" || return 1
+    if [[ $raw =~ $no_location ]]; then
+      # Supply the empty location the legacy parser expects, keeping raw.
+      prefix=${BASH_REMATCH[1]}
+      fi_parse_entry_vars "$prefix ${raw#"$prefix"}" || return 1
+    else
+      fi_parse_entry_vars "$raw" || return 1
+    fi
     # 3.16.1 discards the suffix of a path with spaces, even with a line number.
     if [[ ${raw%% — *} != *": "* && ${raw%% — *} =~ $re_space ]]; then
       FE_path=${BASH_REMATCH[2]}
@@ -119,5 +145,5 @@ json_array() {
 }
 
 # Buffer before printing so a read or conversion failure cannot return a prefix.
-result="$(fi_entries "$file" "$status" numbered | tr -d '\000-\010\013-\037' | records | json_array)" || exit 1
+result="$(numbered_entries | records | json_array)" || exit 1
 printf '%s\n' "$result"

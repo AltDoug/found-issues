@@ -104,6 +104,24 @@ fn location(text: &str) -> (Option<&str>, Option<u64>, Option<u64>) {
     }
 }
 
+// In a file request, a suffix with spaces can be part of the filename.
+// Only a complete numeric location or a legacy ~range disambiguates it.
+fn summary_path<'a>(place: &'a str, path: Option<&'a str>) -> Option<&'a str> {
+    let suffix = place.strip_prefix(path?).unwrap_or_default();
+    if !suffix.contains(char::is_whitespace)
+        || suffix
+            .split_ascii_whitespace()
+            .next_back()
+            .and_then(|s| s.strip_prefix('~'))
+            .and_then(range)
+            .is_some()
+    {
+        path
+    } else {
+        nonempty(place)
+    }
+}
+
 fn valid_pr(value: &str) -> bool {
     fn part(s: &str) -> bool {
         !s.is_empty()
@@ -213,7 +231,10 @@ pub fn parse(line_no: usize, raw: &str) -> Option<Entry<'_>> {
             raw,
         ),
     };
-    let (place, text) = body.split_once(" — ").unwrap_or((body, ""));
+    let (place, text) = match body.strip_prefix("— ") {
+        Some(text) => ("", text),
+        None => body.split_once(" — ").unwrap_or((body, "")),
+    };
     let (path, line, line_end) = location(if prefix.is_some() { place } else { "-" });
     // A suggestion may include parentheses. Preserve the old first-close
     // extraction even when the suffix walk leaves it in the symptom.
@@ -227,11 +248,7 @@ pub fn parse(line_no: usize, raw: &str) -> Option<Entry<'_>> {
         critical,
         date,
         path,
-        summary_path: if prefix.is_some() && line.is_none() {
-            nonempty(place)
-        } else {
-            path
-        },
+        summary_path: summary_path(place, path),
         line,
         line_end,
         symptom: None,
