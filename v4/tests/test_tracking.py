@@ -275,6 +275,20 @@ class Tracking(Checkout):
         self.reject("list", "--json", "--path", "reader.py")
         self.reject("list", "--summary", "--path", "../reader.py")
 
+    def test_legacy_label_is_for_display_only(self):
+        data = ("- [open] 2026-12-21 reader.py:read-lines — lost rows\n"
+                "- [open] 2026-12-21 — missing location\n").encode()
+        self.write_ledger(data)
+        listing = self.cli()
+        self.assertIn("#1 reader.py:read-lines — lost rows", listing)
+        self.assertIn("#2 Project — missing location", listing)
+        self.assertIn("No open issues", self.cli("list", "--path", "reader.py"))
+        for number in ("1", "next"):
+            result = json.loads(self.cli("review", number))
+            self.assertEqual("blocked", result["status"])
+            self.assertNotIn("ticket", result)
+        self.assertEqual(data, self.ledger.read_bytes())
+
     def test_more_is_another_bounded_page_including_for_a_single_path(self):
         rows = [f"- [open] 2026-12-21 reader.py:4 — issue {n}" for n in range(13)]
         rows[0] += " (manual: needs hardware)"

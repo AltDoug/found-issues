@@ -103,7 +103,11 @@ fn show(result: &summary::Summary, page: usize, mut out: impl Write) -> io::Resu
         )?;
     }
     for item in &result.items {
-        let path = item.path.as_deref().unwrap_or("Project");
+        let location = item
+            .path
+            .as_deref()
+            .or(item.label.as_deref())
+            .unwrap_or("Project");
         let line = item.line.map(|n| format!(":{n}")).unwrap_or_default();
         let what = item.symptom.as_deref().unwrap_or("(missing description)");
         let flag = if item.held {
@@ -115,7 +119,7 @@ fn show(result: &summary::Summary, page: usize, mut out: impl Write) -> io::Resu
         } else {
             ""
         };
-        writeln!(out, "  #{}{flag} {path}{line} — {what}", item.line_no)?;
+        writeln!(out, "  #{}{flag} {location}{line} — {what}", item.line_no)?;
         if let Some(why) = item.blocked {
             writeln!(out, "    {why}")?;
         }

@@ -84,8 +84,8 @@ jobs:
       # excluding it from `code` alone made a CHANGELOG-only PR skip exactly
       # the job built to validate it.
       meta: ${{ steps.filter.outputs.meta || steps.force.outputs.meta }}
-      reader: ${{ steps.filter.outputs.reader }}
-      preview: ${{ steps.filter.outputs.preview }}
+      reader: ${{ steps.filter.outputs.reader || steps.force.outputs.code }}
+      preview: ${{ steps.filter.outputs.preview || steps.force.outputs.code }}
       # Two-tier OS matrix (2026-07-20 CI-cost work): PR iterations run the
       # suite on ubuntu only (1x rate); the full macos+ubuntu matrix runs on
       # push-to-main, the weekly canary, and manual dispatch. macOS bills
@@ -119,14 +119,9 @@ jobs:
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         uses: dorny/paths-filter@v4
         with:
-          # `every`: a file matches `code` only when it satisfies ALL patterns
-          # in the list — i.e. `**` AND NOT any of the `!` excludes. The
-          # default `some` quantifier matches if ANY pattern matches; with
-          # `**` always-matching, the negatives never kick in and the filter
-          # is effectively a no-op (PR #45 smoke-tested this and the matrix
-          # ran for a CHANGELOG-only change). `every` makes the negatives
-          # actually subtractive.
-          predicate-quantifier: every
+          # Either reader directory must trigger the trial. Keep the negative
+          # patterns under code binding even when '**' matches the same file.
+          predicate-quantifier: some-with-excludes
           # Negative globs: `code` is true unless EVERY changed file is cosmetic.
           # `commands/*.md` is intentionally NOT excluded — slash command
           # markdown is functional (frontmatter + instructions consumed by
@@ -155,6 +150,7 @@ jobs:
             reader:
               - 'evals/reader/**'
               - 'v4/reader/**'
+              - '.github/workflows/test.yml'
             preview:
               - 'v4/**'
 

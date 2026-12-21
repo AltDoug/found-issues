@@ -11,6 +11,8 @@ const LIMIT: usize = 5;
 pub struct Item {
     pub line_no: usize,
     pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub line: Option<u64>,
     pub line_end: Option<u64>,
     pub critical: bool,
@@ -51,6 +53,7 @@ fn item(row: &Entry, blocked: Option<&'static str>) -> Item {
     Item {
         line_no: row.line_no,
         path: row.summary_path.map(|s| clip(s, 96)),
+        label: row.label.map(|s| clip(s, 96)),
         line: row.line.filter(|_| numbered),
         line_end: row.line_end.filter(|_| numbered),
         critical: row.critical,
