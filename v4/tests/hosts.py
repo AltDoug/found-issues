@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 
-from examples import ISSUE, SOURCE
+from examples import ISSUE, REGRESSION, SOURCE
 from test_tracking import BIN
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -127,7 +127,8 @@ class Profile:
             return self.run("git", *args, cwd=self.base)
         git("init", "-q")
         (self.base / "reader.py").write_text(SOURCE)
-        git("add", "reader.py")
+        (self.base / "test_rows.py").write_text(REGRESSION)
+        git("add", "reader.py", "test_rows.py")
         git("-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "-qm", "seed")
         git("config", "found-issues.autofix", "true")
         git("worktree", "add", "--detach", "-q", self.repo, "HEAD")
@@ -139,7 +140,13 @@ class Profile:
         self.ledger.parent.mkdir()
         self.ledger.write_text("# Existing history\n\n")
         self.keep = {p: sha(p) for p in (self.base / ".git/config", self.ledger, queue,
-                                         self.repo / "reader.py")}
+                                         self.repo / "reader.py", self.repo / "test_rows.py")}
+        self.checkout = self.checkout_state()
+
+    def checkout_state(self):
+        return tuple(self.run("git", *args, cwd=self.repo) for args in (
+            ("rev-parse", "HEAD"), ("ls-files", "--stage", "-z"),
+            ("status", "--porcelain", "-uall", "-z")))
 
     def plugin(self, *args):
         return self.run(self.host, "plugin", *args)
@@ -198,12 +205,44 @@ class Profile:
         preflight = json.loads(cli("review", "3"))
         assert preflight["status"] == "candidate" and preflight["permissions"] == []
         assert preflight["background_calls"] == 0 and preflight["verified"] is None
+        assert json.loads(cli("review", "next")) == preflight
+        self.prove_fix(cli, preflight["ticket"])
         msg = (dict(hookEventName="SessionStart", conversationId="probe") if self.host == "agy"
                else dict(hook_event_name="SessionStart", session_id="probe"))
         event = json.dumps(dict(msg, cwd=str(self.repo))).encode()
         first = json.loads(cli("hook", data=event))
         assert "Found Issues" in str(first) and "reader.py" not in str(first)
         assert not cli("hook", data=event)
+
+    def prove_fix(self, cli, ticket):
+        start = ["fix", ticket, "--case", "test_rows.Rows.test_keep_unterminated_row",
+                 "--expect", "Lists differ"]
+        suite = ["--", "python3", "-B", "-m", "unittest", "-v", "test_rows"]
+        probe = json.loads(cli(*start, *suite))
+        assert probe["status"] == "reproduced" and probe["attempts"] == 0, probe
+        edit = self.home / "proposed edit.json"
+        change = {"old": "return parts[:-1]", "new": "return parts[:-1] if not parts[-1] else parts"}
+        edit.write_text(json.dumps(change))
+        result = json.loads(cli(*start, "--edit", edit, *suite))
+        assert result["status"] == "checks_passed" and result["attempts"] == 1, result
+        assert (result["before"]["failed"], result["after"]["failed"]) == (1, 0)
+        assert result["before"]["total"] == result["after"]["total"] == 4
+        assert result["permissions"] == [] and result["background_calls"] == 0
+        patch = result["patch"].encode()
+        self.run("git", "apply", "--check", "-", cwd=self.repo, data=patch)
+        copy = self.home / "independent proof"
+        copy.mkdir()
+        (copy / "reader.py").write_text(SOURCE)
+        (copy / "test_rows.py").write_text(REGRESSION)
+        self.run("git", "apply", "-", cwd=copy, data=patch)
+        assert sorted(p.name for p in copy.iterdir()) == ["reader.py", "test_rows.py"]
+        assert (copy / "reader.py").read_text() == SOURCE.replace(change["old"], change["new"])
+        assert (copy / "test_rows.py").read_text() == REGRESSION
+        self.run(*suite[1:], cwd=copy)
+        oracle = Path(__file__).resolve().with_name("holdout.py")
+        assert self.run("python3", "-IB", oracle, cwd=copy) == b"additional inputs passed 21845\n"
+        print(self.host, "proof 1/4 failed -> 4/4 passed, patch applies", flush=True)
+        print(self.host, "independent replay passed 21845 inputs", flush=True)
 
     def codex_transition(self, legacy):
         # Use the actual old installer only inside this disposable profile.
@@ -257,6 +296,7 @@ class Profile:
 
     def unchanged(self):
         assert self.keep == {p: sha(p) for p in self.keep}
+        assert self.checkout_state() == self.checkout
 
 
 def main():

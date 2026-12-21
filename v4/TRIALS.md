@@ -40,6 +40,48 @@ regression. All three candidates passed the baseline, four tests and all
 was a waiting message after a broad diff command was denied. Patch correctness
 and a completed handoff count separately. No issue was automatically closed.
 
+## Requested fix checks
+
+The following offline checks ran **after** the twelve live turns. They
+exercise the new `review next` and `fix` commands. The earlier agents did
+not use this verifier.
+
+**Choosing an issue.** We replayed the public ledger at `229e902` with a
+subset of tracked files referenced by its open entries in a disposable Git
+project. It had 69 records and 15 open issues. On the previous preview at
+`308efb3` we used `list --summary` and
+then `review N` to reach the same issue. The two responses took 601 tokens.
+`review next` returned the issue and a ticket in one response of 203 tokens.
+When the line was already known, the old `review N` took just 185 tokens.
+We alternated the two selection paths eleven times and checked that the
+responses stayed the same in that checkout. Ticket lengths in tokens can
+vary by checkout. Counts use `o200k_base` on CLI output only. They exclude
+agent reasoning, prompts, tool wrappers and test execution.
+
+**Historical fixes.** We restored the parent project files in temporary Git
+projects with a fresh ledger and a focused Bats suite for each bug. Each
+suite reproduced one failure with two passing controls. We supplied both a
+deliberately incomplete edit and the known edit from the fixing commit.
+
+| Fixing commit | Failure reproduced | Incomplete edit | Known edit |
+| --- | --- | --- | --- |
+| `5363dc9` | Failure excerpt lost indented Vitest and Jest diagnostics | Blocked | 3/3 passed |
+| `0e5e971` | Missing engine left no skip reason in the run log | Blocked | 3/3 passed |
+
+Each returned patch applied in a separate copy and recreated the historical
+source file byte for byte. The regression test added in each fixing commit
+also failed independently on the original and passed on the replay. The
+working source and ledger stayed unchanged. These are two checks of the
+verifier with known answers. They cannot estimate how often an agent will
+discover a fix, what it costs or how many fixes will survive review.
+
+**Host packages.** On macOS, the [host check](tests/hosts.py) exercised
+the installed preview CLI on Claude Code, Codex and Antigravity, both in
+fresh profiles and during a 3.16.1 upgrade and rollback. On all six paths,
+one of four tests failed before the edit. The returned patch passed all
+four tests and 21,845 additional inputs on independent replay. All six
+used the same reader defect and a supplied edit. No model was prompted.
+
 ## Model and effort choices
 
 Use the CLI alone for deterministic operations. Reuse the selected session

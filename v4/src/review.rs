@@ -3,7 +3,8 @@ use crate::{project, storage};
 use reader::ledger;
 use reader::parse::{contains_annotation, Entry, Status};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 fn blocked(reason: &str) -> Value {
     json!({"status":"blocked", "reason":reason, "permissions":[], "max_attempts":0, "background_calls":0})
@@ -39,58 +40,190 @@ pub fn reason(row: &Entry) -> Option<&'static str> {
     None
 }
 
-pub fn check(number: usize) -> Value {
-    let Ok(root) = project::writable() else {
-        return blocked("Review needs a writable, identifiable Git checkout.");
+pub struct Candidate {
+    pub root: PathBuf,
+    pub path: String,
+    pub lines: std::ops::RangeInclusive<u64>,
+    pub head: String,
+    pub ticket: Option<String>,
+    issue: Value,
+    warning: Option<&'static str>,
+}
+
+// Source-only proof. Keep test definitions, repo policy and operations out
+// of an automatic suggestion even when the ledger calls them small.
+fn caution(row: &Entry) -> Option<&'static str> {
+    if row.prs_auto.is_some() || row.commits_auto.is_some() {
+        return Some("Check the unconfirmed suggestion before duplicating work.");
+    }
+    let path = row.summary_path?.to_ascii_lowercase();
+    if path.split('/').any(|part| {
+        part.starts_with('.')
+            || matches!(
+                part,
+                "tests"
+                    | "test"
+                    | "spec"
+                    | "specs"
+                    | "fixtures"
+                    | "hooks"
+                    | "migrations"
+                    | "found-issues.md"
+                    | "found-issues-archive.md"
+                    | "makefile"
+                    | "agents.md"
+                    | "claude.md"
+                    | "gemini.md"
+                    | "conftest.py"
+                    | "build.rs"
+                    | "pyproject.toml"
+                    | "setup.py"
+                    | "test_helper.bash"
+                    | "cargo.toml"
+                    | "package.json"
+            )
+            || part.starts_with("test_")
+            || part.starts_with("test.")
+            || part.ends_with(".bats")
+            || part.ends_with(".lock")
+            || part.contains("_test.")
+            || part.contains(".test.")
+            || part.contains(".spec.")
+            || part.ends_with("test.java")
+            || part.ends_with("_spec.rb")
+            || part.ends_with("_test.py")
+            || part == "tests.py"
+    }) {
+        return Some("Review tests, tooling or policy changes manually.");
+    }
+    None
+}
+
+type Selection = Result<Candidate, &'static str>;
+
+fn inspect(store: &storage::Ledger, row: &Entry) -> Selection {
+    let root = &store.base;
+    if row.raw.contains(project::unsafe_character) || row.raw.contains('\r') {
+        return Err("Review invalid characters in this record first.");
+    }
+    if let Some(why) = reason(row) {
+        return Err(why);
+    }
+    let (Some(path), Some(line), Some(symptom)) = (row.summary_path, row.line, row.symptom) else {
+        return Err("Confirm the source location and symptom first.");
     };
-    let Ok(store) = storage::Ledger::locate(Path::new("."), Some(&root)) else {
-        return blocked("Cannot safely locate this ledger.");
+    let end = row.line_end.unwrap_or(line);
+    let location = row.line_end.map_or_else(
+        || format!("{path}:{line}"),
+        |to| format!("{path}:{line}-{to}"),
+    );
+    if row.path != row.summary_path
+        || line == 0
+        || end < line
+        || !row
+            .raw
+            .split_once(" — ")
+            .is_some_and(|(prefix, _)| prefix.ends_with(&location))
+    {
+        return Err("Recheck the reported source location.");
+    }
+    if symptom.len() > 2048 || path.len() > 1024 || symptom.chars().any(char::is_control) {
+        return Err("Inspect the full evidence locally first.");
+    }
+    let source = project::source(root, path, end)
+        .map_err(|_| "Recheck the reported source location and file type.")?;
+    let head = project::revision(root, path, source)
+        .map_err(|_| "The source differs from the committed version or cannot be checked.")?;
+    let warning = caution(row);
+    let number = row.line_no;
+    let ledger = store.file.as_ref().ok_or("Missing ledger.")?;
+    let ticket = if warning.is_none() {
+        Some(
+            project::ticket(ledger, &head, number, row.raw)
+                .map_err(|_| "Recheck the checkout and branch.")?,
+        )
+    } else {
+        None
     };
-    let Ok(data) = store.read() else {
-        return blocked("Cannot safely read this ledger.");
-    };
-    let root = store.base;
-    let mut selected = None;
+    Ok(Candidate {
+        root: root.clone(),
+        path: path.to_owned(),
+        lines: line..=end,
+        head,
+        ticket,
+        warning,
+        issue: json!({"line_no":number, "path":path, "line":line, "symptom":symptom}),
+    })
+}
+
+pub fn select(number: Option<usize>) -> Selection {
+    let root =
+        project::writable().map_err(|_| "Review needs a writable, identifiable Git checkout.")?;
+    let store = storage::Ledger::locate(Path::new("."), Some(&root))
+        .map_err(|_| "Cannot safely locate this ledger.")?;
+    let data = store
+        .read()
+        .map_err(|_| "Cannot safely read this ledger.")?;
+    // Rank the whole ledger. Bound the expensive source checks and
+    // never let a warning at the end of the file slip past early selection.
+    const LIMIT: usize = 32;
+    let mut queues: [Vec<Entry>; 2] = Default::default();
     let warnings = ledger::visit(&data, None, |row| {
-        if row.line_no == number {
-            selected = Some(row);
+        let queue = &mut queues[usize::from(!row.critical)];
+        if let Some(n) = number {
+            if row.line_no == n {
+                queue.push(row);
+            }
+        } else if queue.len() < LIMIT
+            && reason(&row).is_none()
+            && row.line.is_some()
+            && row.summary_path.is_some()
+            && caution(&row).is_none()
+        {
+            queue.push(row);
         }
     });
     if !warnings.is_empty() {
-        return blocked("Resolve conflicts or unknown statuses before preparing a fix.");
+        return Err("Resolve conflicts or unknown statuses before preparing a fix.");
     }
-    let Some(row) = selected.as_ref() else {
-        return blocked("Select a current issue from the list.");
+    // Count matches only for the shortlist. Another copy could carry a hold
+    // or an active PR. A fixed record can legitimately precede a recurrence.
+    let rows = queues.into_iter().flatten().take(LIMIT).collect::<Vec<_>>();
+    let mut counts: HashMap<_, usize> = rows.iter().map(|r| (identity(r), 0)).collect();
+    ledger::visit(&data, None, |row| {
+        if row.status != Status::Fixed {
+            if let Some(count) = counts.get_mut(&identity(&row)) {
+                *count += 1;
+            }
+        }
+    });
+    for row in &rows {
+        let result = if counts[&identity(row)] > 1 {
+            Err("Check duplicate open or deferred records before starting work.")
+        } else {
+            inspect(&store, row)
+        };
+        if number.is_some() || result.is_ok() {
+            return result;
+        }
+    }
+    Err("No ready source change in this batch. Select a specific issue with review N.")
+}
+
+fn identity<'a>(r: &Entry<'a>) -> (Option<&'a str>, Option<u64>, Option<u64>, Option<&'a str>) {
+    (r.summary_path, r.line, r.line_end.or(r.line), r.symptom)
+}
+
+pub fn check(number: Option<usize>) -> Value {
+    let candidate = match select(number) {
+        Ok(v) => v,
+        Err(why) => return blocked(why),
     };
-    if row.raw.contains(project::unsafe_character) || row.raw.contains('\r') {
-        return blocked("Review invalid characters in this record first.");
-    }
-    if let Some(why) = reason(row) {
-        return blocked(why);
-    }
-    let (Some(path), Some(line), Some(symptom)) = (row.summary_path, row.line, row.symptom) else {
-        return blocked("Confirm the source location and symptom first.");
-    };
-    let end = row.line_end.unwrap_or(line);
-    if row.path != row.summary_path || line == 0 || end < line {
-        return blocked("Recheck the reported source location.");
-    }
-    let Ok(source) = project::source(&root, path, end) else {
-        return blocked("Recheck the reported source location and file type.");
-    };
-    let Ok(head) = project::revision(&root, path, source) else {
-        return blocked("The source differs from the committed version or cannot be checked.");
-    };
-    let warning = (row.prs_auto.is_some() || row.commits_auto.is_some())
-        .then_some("Check the unconfirmed suggestion before duplicating work.");
-    if symptom.len() > 2048 || path.len() > 1024 || symptom.chars().any(char::is_control) {
-        return blocked("Inspect the full evidence locally first.");
-    }
     json!({
-        "status":"candidate",
-        "issue":{"line_no":number, "path":path, "line":line, "symptom":symptom},
-        "revision":head, "warning":warning, "permissions":[], "verified":null,
-        "model":"current session", "effort_hint":"medium", "max_attempts":1, "background_calls":0,
-        "next":"Confirm a small scope and clean baseline. Reproduce the reported failure on the original, then rerun the same check and baseline on the isolated patch."
+        "status":"candidate", "issue":candidate.issue, "ticket":candidate.ticket,
+        "revision":candidate.head, "warning":candidate.warning, "permissions":[], "verified":null,
+        "model":"current session", "effort_hint":"medium",
+        "max_attempts":usize::from(candidate.ticket.is_some()), "background_calls":0,
+        "next":"Confirm scope and proof. Only run approved checks on trusted code. See fix --help."
     })
 }

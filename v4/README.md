@@ -15,18 +15,45 @@ set -eu
 bash v4/check.bash
 fi_bin="${CARGO_TARGET_DIR:-$PWD/v4/target}/release/found-issues"
 fi_bin="$(cd "$(dirname "$fi_bin")" && pwd -P)/found-issues"
-demo="$(mktemp -d)"
+demo="$(mktemp -d "${TMPDIR:-/tmp}/fi-demo.XXXXXX")"
 (
-  cd "$demo"
+  mkdir "$demo/project"
+  cd "$demo/project"
   git init -q
   printf '%s\n' 'def rows(s):' '    return s.split("\n")[:-1]' > reader.py
-  git add reader.py
+  cat > test_rows.py <<'PY'
+import unittest
+from reader import rows
+
+class Rows(unittest.TestCase):
+    def test_last(self):
+        if rows("A\nB\nC") != ["A", "B", "C"]:
+            self.fail("last row missing")
+
+    def test_preserve(self):
+        self.assertEqual(rows("A\rB\n\n"), ["A\rB", ""])
+PY
+  git add reader.py test_rows.py
   git -c user.name=Example -c user.email=test@example.org commit -qm example
   "$fi_bin" doctor
   python3 -B -c 'from reader import rows; print(rows("A\nB\nC"))'
   "$fi_bin" log 'reader.py:2 — expected three rows without a final LF, read two'
   "$fi_bin" list --path reader.py
-  "$fi_bin" review 3
+  "$fi_bin" review next > "$demo/review.json"
+  ticket="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["ticket"])' < "$demo/review.json")"
+  check_rows() {
+    "$fi_bin" fix "$ticket" --case test_rows.Rows.test_last --expect 'last row missing' \
+      "$@" -- python3 -B -m unittest -v test_rows
+  }
+  check_rows > "$demo/probe.json"
+  python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["status"] != "reproduced")' < "$demo/probe.json"
+  cat > "$demo/edit.json" <<'JSON'
+{"old":"return s.split(\"\\n\")[:-1]","new":"parts = s.split(\"\\n\")\n    return parts[:-1] if not parts[-1] else parts"}
+JSON
+  check_rows --edit "$demo/edit.json" > "$demo/result.json"
+  python3 -c 'import json, sys; r = json.load(sys.stdin); sys.exit(r["status"] != "checks_passed" or not r.get("patch"))' < "$demo/result.json"
+  cat "$demo/result.json"
+  git diff --exit-code HEAD
 )
 ```
 
@@ -60,10 +87,48 @@ once done.
   or descriptions. Slots can be reused. Cache loss or contention can skip
   or repeat a reminder. Explicit lookup works without any hook.
 - **A requested patch** stays in the current session and an isolated copy.
-  [The skill](skill.md) calls for an agreed baseline, reproduction, one patch
-  and unchanged checks. The preflight checks eligibility. The human still
-  reviews the proof. There is no automatic test execution, retry, closure,
-  provider switch, publishing or merging.
+  [The skill](skill.md) uses the same CLI for each host. You approve one
+  attempt and a targeted suite. You still review the returned patch. There
+  is no background execution, retry, closure, provider switch, publishing
+  or merging.
+
+## What the proof covers
+
+**Run only trusted projects, tests, runners and proposals.** The test
+process runs as your user with a fresh home and restricted environment.
+It can still access the filesystem and network. Use a disposable OS
+sandbox for isolation. Never take a test command from the ledger.
+
+- `review next` checks up to 32 shortlisted entries, critical first. Use
+  `review N` for an exact ledger line. Neither runs tests. The ticket binds
+  the ledger path, record, line number, commit and branch. Linked work,
+  duplicated reports, holds, known test and policy paths, and ambiguous
+  scope need inspection. Filename checks cannot identify every test helper.
+- `fix --help` describes trusted Python unittest and Bats commands. Give
+  explicit modules or test files. Use the complete test ID and a specific
+  assertion message. For Bats, give the exact test name and a full,
+  unindented diagnostic line without the TAP `# ` prefix. Use a message
+  emitted only on the intended assertion failure. TAP can include ordinary
+  logs from setup in the same output. Include a passing control that would
+  catch a tempting but incorrect fix.
+- The CLI copies committed files under the ledger's project root from Git
+  objects without a checkout. It excludes untracked changes and other
+  local edits. Missing objects, submodules, links outside the snapshot,
+  known sensitive files, more than 10,000 files or more than 64 MiB block
+  the proof. Use plain UTF-8 text for the edited source and one unique
+  replacement at the cited line. Keep the JSON file private and outside Git.
+  The change must be contiguous. Before running tests with `--edit`, the CLI
+  checks that applying the patch in scratch space produces the proposed bytes.
+- A probe needs `reproduced`. With `--edit`, the CLI runs the original and
+  candidate separately under the same worktree-family lock. It rejects
+  skipped tests, changed test names, unexpected failures, changed tracked
+  inputs, fixture failures, stale tickets and output over 512 KiB. The
+  default timeout is 30 seconds per test invocation. Use `--timeout` for
+  1 to 120 seconds.
+- Inspect the JSON status. Exit zero means the CLI could report a result.
+  Only `checks_passed` includes a Git-root-relative patch. The proof covers
+  these checks on this commit. It cannot establish broader correctness,
+  usage, merge state or a permanent fix. Normal review and CI still apply.
 
 ## Local plugin checks
 
