@@ -24,7 +24,7 @@ done_item() { # id result finished [pr] [cost]
   done_item c "failed: tests fail after 2 attempts" "$now"
   printf -- '- [open] 2026-10-02 src/calc.sh:1 — r (decide: floor?)\n' >> docs/found-issues.md
   run "$FI_BIN" autofix summary
-  [ "$output" = 'Since last session: fixed 2 (PR #9, #10), 1 failed (tests fail after 2 attempts), 1 decision waiting — $1.75 spent.' ]
+  [ "$output" = 'Since last session: 2 proposed fixes (PR #9, #10), 1 failed (tests fail after 2 attempts), 1 decision waiting — $1.75 spent.' ]
 }
 
 @test "summary: a second summary call prints nothing" {
@@ -38,7 +38,7 @@ done_item() { # id result finished [pr] [cost]
   done_item a "shipped: PR #9" "$(date +%s)" 9
   "$FI_BIN" autofix summary --peek >/dev/null
   run "$FI_BIN" autofix summary
-  [[ "$output" == *"fixed 1 (PR #9)"* ]]
+  [[ "$output" == *"1 proposed fix (PR #9)"* ]]
 }
 
 @test "summary: items finished before the stamp are not counted" {
@@ -69,7 +69,7 @@ done_item() { # id result finished [pr] [cost]
   done_item a "shipped: PR #9" "$(date +%s)" 9
   run "$FI_BIN" autofix summary
   [ "$status" -eq 0 ]
-  [[ "$output" == *"fixed 1 (PR #9)"* ]]
+  [[ "$output" == *"1 proposed fix (PR #9)"* ]]
 }
 
 @test "summary: a seen stamp without a newline does not abort the summary" {
@@ -77,7 +77,7 @@ done_item() { # id result finished [pr] [cost]
   done_item a "shipped: PR #9" "$(date +%s)" 9
   run "$FI_BIN" autofix summary
   [ "$status" -eq 0 ]
-  [[ "$output" == *"fixed 1 (PR #9)"* ]]
+  [[ "$output" == *"1 proposed fix (PR #9)"* ]]
 }
 
 @test "summary: the stamp is the newest finished time seen, not the clock" {
@@ -94,7 +94,7 @@ done_item() { # id result finished [pr] [cost]
   "$FI_BIN" autofix summary >/dev/null
   done_item b "shipped: PR #10" "$((now - 50))" 10
   run "$FI_BIN" autofix summary
-  [[ "$output" == *"fixed 1 (PR #10)"* ]]
+  [[ "$output" == *"1 proposed fix (PR #10)"* ]]
 }
 
 @test "summary: an item stamped in the stamp's own second but moved in later shows once" {
@@ -104,7 +104,7 @@ done_item() { # id result finished [pr] [cost]
   [ "$(cat "$ST/seen")" = "$now" ]
   done_item b "shipped: PR #10" "$now" 10
   run "$FI_BIN" autofix summary
-  [[ "$output" == *"fixed 1 (PR #10)"* ]]
+  [[ "$output" == *"1 proposed fix (PR #10)"* ]]
   run "$FI_BIN" autofix summary
   [ -z "$output" ]
 }
@@ -120,7 +120,7 @@ done_item() { # id result finished [pr] [cost]
   [ "$status" -eq 0 ]
   grep -q '/new$' "$TMP/reads"
   ! grep -q '/old$' "$TMP/reads" || false
-  [[ "$output" == *"fixed 1"* ]]
+  [[ "$output" == *"1 proposed fix"* ]]
 }
 
 @test "summary: a recent done file newer than the stamp is shown" {
@@ -128,13 +128,13 @@ done_item() { # id result finished [pr] [cost]
   printf '%s\n' "$((now - 1000))" > "$ST/seen"
   done_item a "shipped: PR #9" "$((now - 10))" 9
   run "$FI_BIN" autofix summary
-  [[ "$output" == *"fixed 1 (PR #9)"* ]]
+  [[ "$output" == *"1 proposed fix (PR #9)"* ]]
 }
 
 @test "summary: a sweep that fixed two entries counts two" {
   printf 'id=s1\nkind=sweep\nslug=foo/bar\nresult=shipped: PR #11, 2 fixed, merge auto, $1.00\nfinished=%s\npr=11\nfixed=2\ncost=1.00\n' "$(date +%s)" > "$ST/done/s1"
   run "$FI_BIN" autofix summary
-  [[ "$output" == "Since last session: fixed 2 (PR #11)"* ]]
+  [[ "$output" == "Since last session: 2 proposed fixes (PR #11)"* ]]
 }
 
 @test "summary: a spot item and a two-fix sweep add up" {
@@ -142,7 +142,7 @@ done_item() { # id result finished [pr] [cost]
   done_item a "shipped: PR #9" "$now" 9
   printf 'id=s1\nkind=sweep\nslug=foo/bar\nresult=shipped: PR #11, 2 fixed, merge auto\nfinished=%s\npr=11\nfixed=2\n' "$now" > "$ST/done/s1"
   run "$FI_BIN" autofix summary
-  [[ "$output" == "Since last session: fixed 3 (PR #"* ]]
+  [[ "$output" == "Since last session: 3 proposed fixes (PR #"* ]]
 }
 
 @test "summary: a repo with no auto-fix state creates nothing" {
@@ -164,7 +164,7 @@ hook() {
   done_item a "shipped: PR #9, merge auto" "$(date +%s)" 9
   CLAUDE_CODE_ENTRYPOINT=cli hook
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Since last session: fixed 1 (PR #9)."* ]]
+  [[ "$output" == *"Since last session: 1 proposed fix (PR #9)."* ]]
   [[ "$output" == *"Tell the user this line once"* ]]
 }
 
@@ -187,5 +187,5 @@ hook() {
   done_item a "shipped: PR #9" "$(date +%s)" 9
   FOUND_ISSUES_HARNESS=codex hook
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | jq -e '.hookSpecificOutput.additionalContext | contains("Since last session: fixed 1 (PR #9).")'
+  printf '%s' "$output" | jq -e '.hookSpecificOutput.additionalContext | contains("Since last session: 1 proposed fix (PR #9).")'
 }

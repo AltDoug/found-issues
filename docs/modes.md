@@ -56,10 +56,13 @@ is driving. A repo detected as `github-pr` behaves identically whether
 Claude Code or Codex opened the session, and both harnesses read and
 write the same `docs/found-issues.md`.
 
-One row in the behavior matrix above is harness-limited rather than
-mode-limited: the **Stop-hook reminder** is Claude Code only in v1 —
-Codex's transcript format isn't parsed by the smart-fire logic, so the
-hook fails open there regardless of mode. **SessionStart count + sync**
+Both harnesses support the **Stop-hook reminder** in every mode. The
+default is silent. Claude Code delivers a quiet reminder with the next
+prompt. Codex has no prompt-time reminder. With
+`FOUND_ISSUES_STOP_REMINDER=block`, Claude Code asks once after a code
+edit and Codex asks once after a turn that used a tool.
+
+**SessionStart count + sync**
 runs on both harnesses, but only Claude Code has a statusline surface to
 render the count as a segment; Codex gets the same entries injected into
 context at session start with no persistent glance-view.

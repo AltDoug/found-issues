@@ -132,6 +132,44 @@ LEDGER
   [[ "$output" != *"AUTOFIX-SWEEP-DUE"* ]]
 }
 
+@test "sweep: a never-started sweep in a removed worktree no longer blocks a fresh one" {
+  fi_af_sweep_fixture 5
+  git worktree add -q --detach "$TMP/linked"
+  run bash -c 'cd "$1" && source "$FI_BIN" && fi_af_sweep_check' _ "$TMP/linked"
+  local old st
+  old="$(printf '%s\n' "$output" | sed -n 's/^AUTOFIX-SWEEP-DUE //p')"
+  [ -n "$old" ]
+  st="$FOUND_ISSUES_STATE_DIR/autofix/foo__bar"
+  git worktree remove "$TMP/linked"
+  source "$FI_BIN"; fi_af_context
+  fi_af_lock another
+  run fi_af_sweep_check
+  [ -z "$output" ]
+  [ -f "$st/queue/$old" ]
+  fi_af_unlock another
+  run fi_af_sweep_check
+  [[ "$output" == AUTOFIX-SWEEP-DUE* ]]
+  grep -q '^result=stale: queued .* and never launched' "$st/done/$old"
+  [ ! -e "$st/lock" ]
+  [ ! -e "$st/queue/$old" ]
+  grep -Fx "root=$REPO" "$st/queue/${output#AUTOFIX-SWEEP-DUE }"
+}
+
+@test "sweep: a removed root does not discard a ship retry or continuation" {
+  fi_af_sweep_fixture 5; sweep_queue
+  source "$FI_BIN"; fi_af_context
+  fi_af_item_set "$ST/queue/$SID" root "$TMP/gone"
+  fi_af_item_set "$ST/queue/$SID" ship_tries 1
+  run fi_af_sweep_check
+  [ -z "$output" ]
+  [ -f "$ST/queue/$SID" ]
+  fi_af_item_set "$ST/queue/$SID" ship_tries ""
+  fi_af_item_set "$ST/queue/$SID" cont 2
+  run fi_af_sweep_check
+  [ -z "$output" ]
+  [ -f "$ST/queue/$SID" ]
+}
+
 @test "sweep: a sweep left queued from an earlier day is retired and a fresh one queued" {
   fi_af_sweep_fixture 5
   run "$FI_BIN" log --fix medium 'src/calc.sh:1 — add subtracts'
@@ -440,6 +478,21 @@ gh_mock() {
   [ "$(grep -c . "$ST/day/$(date +%Y-%m-%d).sweep")" = 1 ]
 }
 
+@test "sweep run: drain continues to a sweep after reaching the spot cap" {
+  fi_af_sweep_fixture 4; fi_use_standins; sweep_queue
+  git config found-issues.autofix.dailyFixes 1
+  git config found-issues.autofix.testCommand 'exit 1'
+  run "$FI_BIN" log --fix small 'test.sh:1 — spot entry'
+  local id
+  id="$(printf '%s\n' "$output" | sed -n 's/^AUTOFIX-QUEUED //p')"
+  [ -n "$id" ]
+  echo other > "$ST/day/$(date +%Y-%m-%d).spot"
+  run "$FI_BIN" autofix run "$id" --engine claude
+  [ "$status" -eq 3 ]
+  [ -f "$ST/queue/$id" ]
+  grep -q '^result=stale: tests fail at base' "$ST/done/$SID"
+}
+
 @test "sweep run: a sweep over today's cap retires stale and leaves spot fixes running" {
   fi_af_sweep_fixture 4; fi_use_standins; sweep_queue
   mkdir -p "$ST/day"
@@ -518,6 +571,16 @@ red_memo_setup() { # a first sweep runs the red suite; a second claims on the me
   [ "$(wc -l < "$TMP/base-runs" | tr -d ' ')" = 2 ]
   [ "$(wc -l < "$ST/day/$(date +%Y-%m-%d).sweep" | tr -d ' ')" = 1 ]
   [ ! -e "$ST/day/$(date +%Y-%m-%d).capped" ]
+}
+
+@test "sweep check: an expired red memo lifts the block without a commit" {
+  red_memo_setup
+  run "$FI_BIN" autofix claim "$SID2"
+  [ "$status" -eq 5 ]
+  touch -t 202001010000 "$ST"/base-red.*
+  run fi_af_sweep_check
+  [ "$status" -eq 0 ]
+  [[ "$output" == AUTOFIX-SWEEP-DUE* ]]
 }
 
 @test "sweep check: after a known-red skip no sweep is queued while the base sha is unchanged" {

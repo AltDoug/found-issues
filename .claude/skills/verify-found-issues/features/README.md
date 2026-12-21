@@ -18,7 +18,7 @@ Every user-facing feature, one file each. Find it by the command or the message 
 | [Stop reminder](stop-reminder.md) | stop-reminder, prompt-nudge, Stop hook error |
 | [Statusline counter](statusline.md) | install-statusline, segment |
 | [Health check](doctor.md) | /found-issues:doctor |
-| [Auto-fix settings and status](autofix-settings.md) | config, autofix ready |
+| [Auto-fix settings and status](autofix-settings.md) | config, autofix ready, autofix report |
 | [Auto-fix runs and the fix batch](autofix-runs.md) | auto-fix, sweep, /found-issues:fix |
 | [One test run at a time, at low priority](test-slot.md) | testSlot, niceness, waiting for the test slot |
 | [Codex hook wiring](codex-install.md) | install-codex-hooks |

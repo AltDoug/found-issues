@@ -48,9 +48,22 @@ fi_af_b_enabled() {
   return 8
 }
 
+_fi_af_b_check_spot() {
+  [[ "$AFI_kind" == spot ]] || return 0
+  local why="${FI_AF_TEST_SKIPPED:-}"
+  if [[ -z "$why" ]]; then
+    fi_af_local_eligible && return 0
+    why="$FI_AF_WHY"
+  fi
+  fi_af_finish "$AFI_id" stale "$why"
+  fi_err "autofix: item retired — $why"
+  return 5
+}
+
 fi_af_brief() {
   local t
   [[ "$AFI_kind" == "sweep" ]] && { fi_af_sweep_brief; return; }
+  _fi_af_b_check_spot || return $?
   t="$(fi_af_test_command "$AFI_wt" 2>/dev/null || printf '(none found)')"
   cat <<EOF
 found-issues auto-fix brief for item ${AFI_id}. This run is sanctioned: the user
@@ -120,7 +133,11 @@ fi_af_b_test() {
 # a second reject fails only that entry (5); a budget stop or an outage
 # leaves it untouched and tells the sweeper to ship (6, 7).
 fi_af_b_verify() {
-  local id="$1" r="$FI_AF_ST/running/$1" engine n log p sweep=0
+  local id="$1" r="$FI_AF_ST/running/$1" engine n log p sweep=0 rc=0
+  local FI_AF_RECHECK_TEST_SPOT="" FI_AF_TEST_SKIPPED=""
+  # shellcheck disable=SC2034  # fi_af_test_spot_eligible reads this in autofix-ship.sh.
+  [[ "$AFI_kind" != spot ]] || FI_AF_RECHECK_TEST_SPOT=1
+  _fi_af_b_check_spot || return $?
   if [[ "$AFI_kind" == "sweep" ]]; then
     sweep=1
     if [[ -z "$AFI_entry" ]]; then
@@ -138,7 +155,9 @@ fi_af_b_verify() {
   fi
   FI_AF_TESTCMD="$(fi_af_test_command "$AFI_wt")" || { fi_err "autofix: no test command"; return 2; }
   log="$FI_AF_RUNS/$id.bverify-tests.log"
-  if ! fi_af_tests_pass "$AFI_wt" "$FI_AF_TESTCMD" "$log"; then
+  fi_af_tests_pass "$AFI_wt" "$FI_AF_TESTCMD" "$log" || rc=$?
+  _fi_af_b_check_spot || return $?
+  if (( rc != 0 )); then
     fi_af_test_report "$log" 20
     printf 'tests fail: fix them (found-issues autofix test %s) before verify\n' "$id"; return 3
   fi

@@ -165,6 +165,7 @@ teardown() { fi_teardown_tmp; }
   [ "$(wc -l < "$TMP/base-runs" | tr -d ' ')" = 2 ]
   grep -q '^result=stale: tests fail at base$' "$ST/done/$ID2"
   grep -q 'known red at' "$FI_AF_RUNS/$ID2.log"
+  [ "$(cat "$ST/day/$(date +%Y-%m-%d).spot")" = "$ID" ]
   # A new commit on the base is tested again.
   echo more >> README.md && git add README.md && git commit -qm more && git push -q origin main
   "$FI_BIN" log --fix small 'test.sh:3 — third entry' >/dev/null
@@ -172,6 +173,19 @@ teardown() { fi_teardown_tmp; }
   run "$FI_BIN" autofix claim "$ID3"
   [ "$status" -eq 5 ]
   [ "$(wc -l < "$TMP/base-runs" | tr -d ' ')" = 4 ]
+}
+
+@test "autofix claim: rechecks an expired red base even on the same commit" {
+  git config found-issues.autofix.testCommand "test -f '$TMP/recovered'"
+  run "$FI_BIN" autofix claim "$ID"
+  [ "$status" -eq 5 ]
+  touch -t 202001010000 "$ST"/base-red.*
+  touch "$TMP/recovered"
+  "$FI_BIN" log --fix small 'test.sh:2 — second entry' >/dev/null
+  ID2="$(ls "$ST/queue" | head -1)"
+  run "$FI_BIN" autofix claim "$ID2"
+  [ "$status" -eq 0 ]
+  [ -f "$ST/running/$ID2" ]
 }
 
 # Ledger lib/autofix-queue.sh:621: memos of deleted or abandoned branches

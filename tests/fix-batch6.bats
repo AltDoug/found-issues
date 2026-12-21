@@ -56,7 +56,7 @@ binless_hook() {
   [[ "$output" == *"found-issues annotate-pr 7 --pick"* ]]
   [[ "$output" == *"$TMP/oldbin/found-issues rejected --hook-auto"* ]]
   [[ "$output" == *"annotated"*"instead"* ]]
-  [[ "$output" != *"/found-issues:annotate-pr 7"* ]]
+  [[ "$output" != *"If your PR addresses any of these"* ]]
 }
 
 @test "b6 skew: git commit retries with the plugin's own CLI when the PATH one rejects --hook-auto" {
@@ -79,7 +79,7 @@ binless_hook() {
   export GH_MOCK_PR_VIEW=$'7\tsrc/foo.py'
   run run_hook 'gh pr create --fill' 'https://github.com/org/repo/pull/7'
   [ "$status" -eq 0 ]
-  [[ "$output" == *"/found-issues:annotate-pr 7"* ]]
+  [[ "$output" == *"found-issues annotate-pr 7 --pick"* ]]
   [[ "$output" == *"$TMP/oldbin/found-issues rejected --hook-auto"* ]]
   [[ "$output" == *"manual prompt follows"* ]]
   run grep -q '(PR' docs/found-issues.md

@@ -626,6 +626,12 @@ run_session_start_hook() {
   [ "$output" = "[][]" ]
 }
 
+@test "session-start: tests start clean of an inherited T3 entrypoint" {
+  run env CLAUDE_CODE_ENTRYPOINT=t3-code bash -c '. "$1"; printf "[%s]" "${CLAUDE_CODE_ENTRYPOINT:-}"' _ "$TEST_REPO_ROOT/tests/helpers.bash"
+  [ "$status" -eq 0 ]
+  [ "$output" = "[]" ]
+}
+
 @test "session-start: an interactive cli session still gets the onboarding hint" {
   FAKE_HOME="$TMP/home-cli"; mkdir -p "$FAKE_HOME"
   export CLAUDE_CODE_ENTRYPOINT=cli

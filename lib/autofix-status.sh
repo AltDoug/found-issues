@@ -155,7 +155,7 @@ fi_af_status() {
   today="$(fi_today)"
   printf 'Today: %s/%s spot fixes\n' "$(_fi_af_count_lines "$FI_AF_ST/day/$today.spot")" "$(fi_af_int dailyFixes 5)"
   printf 'Today: %s/%s sweeps\n' "$(_fi_af_count_lines "$FI_AF_ST/day/$today.sweep")" "$(fi_af_int dailySweeps 1)"
-  [[ -e "$FI_AF_ST/day/$today.capped" ]] && printf 'Capped for today: queued items wait for tomorrow.\n'
+  [[ -e "$FI_AF_ST/day/$today.capped" ]] && printf 'Spot fixes capped for today. Sweeps have a separate limit.\n'
   fi_af_slot_status
   for dir in running queue; do
     count=0
@@ -448,7 +448,8 @@ fi_af_summary() {
   fi
   file="$(fi_find_issues_file "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" 2>/dev/null || true)"
   [[ -n "$file" ]] && dec="$(fi_count_decide "$file")"
-  s="Since last session: fixed $fixed"
+  s="Since last session: $fixed proposed fix"
+  (( fixed == 1 )) || s+="es"
   [[ -n "$prs" ]] && s+=" (PR $prs)"
   (( failed > 0 )) && s+=", $failed failed${reasons:+ ($reasons)}"
   if (( dec == 1 )); then s+=", 1 decision waiting"; elif (( dec > 1 )); then s+=", $dec decisions waiting"; fi

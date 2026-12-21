@@ -101,7 +101,7 @@ fi_af_sweep_pending() {
 # root's session never stopped, or the root is gone) and would block every
 # later sweep: retire it as stale so the next check queues a fresh one.
 _fi_af_sweep_retire_stale() {
-  local f q id today
+  local f q id today root
   today="$(fi_today)"
   for f in "$FI_AF_ST"/queue/*; do
     [[ -f "$f" ]] || continue
@@ -117,8 +117,19 @@ _fi_af_sweep_retire_stale() {
       continue
     fi
     q="$(_fi_af_field "$f" queued)" || continue
-    [[ "${q:0:10}" < "$today" ]] || continue
-    fi_af_retire "$id" stale "queued ${q:0:10} and never launched" || true
+    if [[ "${q:0:10}" == "$today" ]]; then
+      # An unclaimed sweep in a removed worktree blocks every checkout of
+      # the repo. Let this checkout re-evaluate its OWN ledger and limits.
+      # Never redirect work, resume a batch or discard a retry here.
+      root="$(_fi_af_field "$f" root)" || continue
+      [[ -n "$root" && ! -e "$root" && ! -L "$root" ]] || continue
+      [[ -z "$(_fi_af_field "$f" cont)" && -z "$(_fi_af_field "$f" launcher)" ]] || continue
+    elif [[ "${q:0:10}" > "$today" ]]; then continue; fi
+    # Only retire a still-queued item. A concurrent claim owns running/.
+    fi_af_lock "$id" || continue
+    if [[ -f "$f" && ! -e "$FI_AF_ST/running/$id" ]]; then
+      fi_af_retire "$id" stale "queued ${q:0:10} and never launched" || fi_af_unlock "$id"
+    else fi_af_unlock "$id"; fi
   done
 }
 
@@ -174,7 +185,7 @@ _fi_af_sweep_redbase_hit() { # <root>
     sha="${rest%% *}" ckey="-"
     [[ "$rest" == *" "* ]] && ckey="${rest#* }"
     [[ -n "$sha" && "$ckey" == "$cfgkey" ]] || continue
-    memo="$(cat "$(fi_af_redmemo_path "$base")" 2>/dev/null)" || continue
+    memo="$(fi_af_redmemo_read "$base")" || continue
     [[ "${memo%% *}" == "$sha" ]] || continue
     [[ "$(git -C "$1" rev-parse -q --verify "refs/remotes/origin/$base" 2>/dev/null)" == "$sha" ]] || continue
     rc=0
