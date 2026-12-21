@@ -1,12 +1,12 @@
 //! Git supplies repository and policy information only. No shell, hooks or network.
 use std::env;
 use std::fs::File;
-use std::io::{self, Read, Seek};
+use std::io::{self, Read, Seek, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn command(dir: &Path, args: &[&str]) -> Command {
+pub fn command(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)
         .args([
@@ -36,6 +36,35 @@ fn object_id(out: std::process::Output) -> io::Result<String> {
         .filter(|_| out.status.success())
         .map(str::to_owned)
         .ok_or_else(|| io::Error::other("cannot identify committed source"))
+}
+
+// A comparison key, never a grant of authority. Include the branch even when
+// switching branches would leave both the source and commit unchanged.
+pub fn ticket(ledger: &Path, head: &str, line: usize, raw: &str) -> io::Result<String> {
+    let root = ledger
+        .parent()
+        .ok_or_else(|| io::Error::other("no ledger parent"))?;
+    let branch = git(root, &["symbolic-ref", "--quiet", "HEAD"])?;
+    let reference = match branch.status.code() {
+        Some(0) if branch.stdout.starts_with(b"refs/") => branch.stdout.as_slice(),
+        Some(1) if branch.stdout.is_empty() => b"HEAD\n",
+        _ => return Err(io::Error::other("cannot identify branch")),
+    };
+    let mut child = command(root, &["hash-object", "--no-filters", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let written = (|| {
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(ledger.as_os_str().as_encoded_bytes())?;
+        input.write_all(b"\0")?;
+        input.write_all(reference)?;
+        write!(input, "{head}\0{line}\0{raw}")
+    })();
+    let out = child.wait_with_output()?;
+    written?;
+    Ok(format!("{line}-{}", object_id(out)?))
 }
 
 // Compare bytes, not only index flags. Do not invoke repository filters.
@@ -168,7 +197,7 @@ pub fn unsafe_character(c: char) -> bool {
         || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-fn private(name: &str) -> bool {
+pub fn private(name: &str) -> bool {
     name.split('/').any(|s| {
         let component = s.to_ascii_lowercase();
         let part = component.as_str();

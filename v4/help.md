@@ -25,14 +25,34 @@ command on your PATH may still point to 3.x.
 - Record only evidence you can share with everyone who can read the repo.
   Use a Git checkout and a real file and line. An example is
   `log 'src/reader.py:4 — expected three lines, read two without a final LF'`.
-- Use `review 3` to check the issue currently on ledger line 3. Confirm that
-  the symptom still matches. A large fix or repeated size tags require a
-  scope check first. A candidate needs a test that fails for the reported reason
-  before the edit and passes afterward. A setup error or a skipped test
-  leaves the fix unverified. The suggested effort and one-attempt limit
-  guide the conversation. They grant no permissions or provider spending cap.
+- Use `review 3` for the issue on ledger line 3, or `review next` to suggest
+  one issue. Neither runs tests. Check the location and symptom first.
+  A warning, missing ticket or changed checkout requires another look.
 - Use `doctor` for local checks. On Codex, `doctor --codex` also looks for
   older user hooks. Review trust in `/hooks`. The skill works without hooks.
+
+## One fix for review
+
+Ask “Prepare one patch for the next ready issue.” The agent should confirm
+the scope, the failure it expects and the checks you approve. The model and
+effort stay under your control. A ticket ties the evidence to a checkout,
+branch and commit. It grants no permissions and sets no spending cap.
+
+**Only approve trusted code, edits and tests.** Tests run as your user and
+can access your machine and network. A private copy protects against ordinary
+worktree edits. Use an OS sandbox for stronger isolation.
+
+The agent can use `fix --help` for the supported Python unittest and Bats
+formats. The first check runs on the committed project. It must reproduce
+one named failure with the expected diagnostic while a control passes. The
+agent can then propose one small, contiguous change at the cited line.
+The CLI replays the patch in scratch space, checks the original again and
+tests the edit on a fresh copy. It returns a patch only if all the same
+tests pass. Your checkout stays unchanged and the issue stays open.
+
+Review what the tests actually cover. Missing or skipped tests, broad work,
+uncertain results and unsupported runners need human attention. Keep normal
+review and full project CI before shipping.
 
 ## Keeping your work safe
 

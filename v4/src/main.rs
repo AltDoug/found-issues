@@ -2,6 +2,7 @@
 mod capture;
 mod context;
 mod doctor;
+mod fix;
 mod project;
 mod reminders;
 mod review;
@@ -19,6 +20,8 @@ const HELP: &str = "Found Issues · tracking only
   found-issues list --path src/reader.py   Show only issues for that file
   found-issues log 'src/reader.py:4 — expected three rows, got two'
   found-issues review 3                    Check issue #3 before preparing a patch
+  found-issues review next                 Suggest one ready issue without running tests
+  found-issues fix --help                  Check a proposed fix on private copies
   found-issues doctor [--codex]            Check setup and legacy permissions
 
 Use --critical before the log entry for urgent issues. Give a project-relative
@@ -176,13 +179,18 @@ fn run(args: &[String], mut out: impl Write) -> io::Result<()> {
             context::emit(out);
             Ok(())
         }
+        [cmd, option] if cmd == "fix" && option == "--help" => writeln!(out, "{}", fix::HELP),
+        [cmd, rest @ ..] if cmd == "fix" => writeln!(out, "{}", fix::run(rest)?),
+        [cmd, next] if cmd == "review" && next == "next" => {
+            writeln!(out, "{}", review::check(None))
+        }
         [cmd, number] if cmd == "review" => {
             let n = number
                 .parse::<usize>()
                 .ok()
                 .filter(|n| *n > 0)
                 .ok_or_else(invalid)?;
-            writeln!(out, "{}", review::check(n))
+            writeln!(out, "{}", review::check(Some(n)))
         }
         [cmd] if matches!(cmd.as_str(), "--help" | "-h" | "help") => writeln!(out, "{HELP}"),
         [cmd] if cmd == "--version" => writeln!(out, "found-issues {}", env!("CARGO_PKG_VERSION")),

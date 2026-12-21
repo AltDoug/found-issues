@@ -20,7 +20,7 @@ pub enum Access {
 
 pub struct Ledger {
     pub base: PathBuf,
-    file: Option<PathBuf>,
+    pub file: Option<PathBuf>,
 }
 
 pub fn boundary(dir: &Path) -> io::Result<Option<&Path>> {
