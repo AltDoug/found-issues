@@ -108,10 +108,15 @@ does not measure a provider bill or establish real-world capture accuracy.
   `benchmark.py` with `--reader preview=/absolute/path/to/found-issues`
   to check the current tracking binary against the same fixtures. The
   integrated preview passed 240 timed samples per build across six cases
-  and two profiles. Warm median / p95 in ms on Apple silicon for 1,000
-  open entries and 1,000 mixed entries respectively was 3.38 / 3.55 and
-  3.77 / 4.13 for `635c87b90f86` (SHA-256 prefix). After the scope check,
-  `596b28cbf9e8` measured 4.02 / 4.76 and 4.39 / 4.76.
+  and two profiles. The following results show warm median / p95 in ms
+  on Apple silicon. Load varied between runs.
+
+  | Build (SHA-256 prefix) | 1,000 open | 1,000 mixed |
+  | --- | ---: | ---: |
+  | Initial streaming build `635c87b90f86` | 3.38 / 3.55 | 3.77 / 4.13 |
+  | Scope check `596b28cbf9e8` | 4.02 / 4.76 | 4.39 / 4.76 |
+  | Legacy location and suggestion fixes `41bd8ab70576` | 6.71 / 8.25 | 4.14 / 4.44 |
+
 - A synthetic ledger of 100,000 minimal `- [open]` lines exercised memory
   use separately from speed. With one valid entry at the end, median peak
   resident memory on Apple silicon fell from 51.6 MB to 3.1 MB for a summary

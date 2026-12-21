@@ -86,6 +86,8 @@ class Review(Checkout):
 
     def test_bad_range_and_control_metadata_in_prose_require_inspection(self):
         for entry in (SEEDED.replace(":4", ":4-1"), SEEDED.replace(":4", ":4-500"),
+                      SEEDED.replace("reader.py:4", "reader.py:4 + display.py:1"),
+                      SEEDED.rstrip() + " (suggested: check (hold: pending)\n",
                       SEEDED.rstrip() + " (hold: wait) inspect first\n",
                       SEEDED.rstrip() + " (PR: example/name#2) provisional\n"):
             self.write_ledger(entry.encode())

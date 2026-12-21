@@ -1,6 +1,7 @@
 //! A local preflight for one user-selected issue. No commands from the ledger.
 use crate::{project, storage};
-use reader::{ledger, parse::Entry, parse::Status};
+use reader::ledger;
+use reader::parse::{contains_annotation, Entry, Status};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -23,7 +24,9 @@ pub fn reason(row: &Entry) -> Option<&'static str> {
     if row.prs.is_some() || row.commits.is_some() {
         return Some("Check the linked work before starting another fix.");
     }
-    if row.symptom.is_some_and(reader::parse::contains_annotation) {
+    if row.symptom.is_some_and(contains_annotation)
+        || row.suggested.is_some_and(contains_annotation)
+    {
         return Some("Check the ambiguous annotation in this record.");
     }
     // The legacy JSON contract only exposes the first size. Do not let a

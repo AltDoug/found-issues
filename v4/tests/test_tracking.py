@@ -56,6 +56,12 @@ class Checkout(unittest.TestCase):
 
 
 class Tracking(Checkout):
+    def test_a_literal_parenthesis_in_a_legacy_suggestion_does_not_duplicate_the_issue(self):
+        data = (SEEDED.rstrip() + " (suggested: preserve ( here) (fix: small)\n").encode()
+        self.write_ledger(data)
+        self.assertIn("Already recorded", self.cli("log", ISSUE))
+        self.assertEqual(data, self.ledger.read_bytes())
+
     def test_empty_inbox_is_quiet_until_asked(self):
         before = self.git("status", "--porcelain")
         self.assertIn("No open issues", self.cli())
