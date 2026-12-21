@@ -148,6 +148,26 @@ class Reader(unittest.TestCase):
         validate(self.invoke(), [expected(1, raw, "src/my file.py", "keep the full path",
                                          line=4, line_end=8)])
 
+    @unittest.skipUnless(os.environ.get("FI_CHECK_V4"), "3.16.1 promotes prose to metadata")
+    def test_prose_is_not_verification_or_a_hold(self):
+        text = ("Examples (verified: ai) (fixed: 2027-01-01) (hold: stop) "
+                "(mute-until: 2027-01-01) in a guide")
+        raw = f"- [open] 2026-12-21 src/f:1 — {text}"
+        self.seed(raw.encode())
+        validate(self.invoke(), [expected(1, raw, "src/f", text, line=1)])
+
+    def test_an_abstract_topic_and_an_invalid_date_are_not_spaced_paths(self):
+        raw = "- [open] 2026-12-21 dead code: lib/file.sh:34 — unused"
+        invalid = "- [open] unknown src/file.sh:1 — no date"
+        self.seed((raw + "\n" + invalid).encode())
+        validate(self.invoke(), [expected(1, raw, "dead", "unused"),
+                                 expected(2, invalid, "-", "no date", date=None)])
+
+    def test_cleaning_control_bytes_never_promotes_a_status(self):
+        raw = "- [open] 2026-12-21 a — a"
+        self.seed(("- [op\x1ben] 2026-12-21 skip — bad\n" + raw).encode())
+        validate(self.invoke(), [expected(2, raw, "a", "a")])
+
 
 class Oracle(unittest.TestCase):
     def test_rejects_truncation_missing_fields_types_and_order(self):

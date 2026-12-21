@@ -46,6 +46,8 @@ records() {
   local numbered raw mute critical symptom
   local plain='^- \[(open|fixed|deferred)\]( \[!\])? ([0-9]{4}-[0-9]{2}-[0-9]{2}) ([^:[:space:]()]+)(:([0-9]+)(-([0-9]+))?)? — ([^(]*)$'
   local re_mute='\(mute-until: ([0-9]{4}-[0-9]{2}-[0-9]{2})\)'
+  local re_fixed='\(fixed: ([0-9]{4}-[0-9]{2}-[0-9]{2})\)' re_verified='\(verified: (ai|review)\)'
+  local re_renamed='\(renamed-from: ([^)]+)\)'
   local re_space='^- \[[a-z]+\]( \[!\])? [0-9]{4}-[0-9]{2}-[0-9]{2} (.+ .+):([0-9]+)(-([0-9]+))?(,[0-9]+(-[0-9]+)?)*$'
   while IFS= read -r numbered || [[ -n "$numbered" ]]; do
     raw=${numbered#*:}
@@ -63,13 +65,18 @@ records() {
     fi
     fi_parse_entry_vars "$raw" || return 1
     # 3.16.1 discards the suffix of a path with spaces, even with a line number.
-    if [[ ${raw%% — *} =~ $re_space ]]; then
+    if [[ ${raw%% — *} != *": "* && ${raw%% — *} =~ $re_space ]]; then
       FE_path=${BASH_REMATCH[2]}
       FE_line=${BASH_REMATCH[3]}
       FE_line_end=${BASH_REMATCH[5]}
     fi
-    mute=""
-    [[ $raw =~ $re_mute ]] && mute=${BASH_REMATCH[1]}
+    # The original parser searches the whole symptom for these four tags.
+    # In particular, documentation about verification is not verification.
+    mute="" FE_verified="" FE_fixed_date="" FE_renamed_from=""
+    [[ $FI_ANN_TAIL =~ $re_mute ]] && mute=${BASH_REMATCH[1]}
+    [[ $FI_ANN_TAIL =~ $re_verified ]] && FE_verified=${BASH_REMATCH[1]}
+    [[ $FI_ANN_TAIL =~ $re_fixed ]] && FE_fixed_date=${BASH_REMATCH[1]}
+    [[ $FI_ANN_TAIL =~ $re_renamed ]] && FE_renamed_from=${BASH_REMATCH[1]}
     printf '%s\037' "${numbered%%:*}" "$FE_status" "$FE_critical" "$FE_date" \
       "$FE_path" "$FE_line" "$FE_line_end" "$FE_symptom" "$FE_fix" \
       "$FE_prs" "$FE_prs_auto" "$FE_prs_closed" "$FE_commits" "$FE_commits_auto" \
