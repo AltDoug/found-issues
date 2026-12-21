@@ -1,4 +1,5 @@
 //! Git supplies repository and policy information only. No shell, hooks or network.
+use std::borrow::Cow;
 use std::env;
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
@@ -250,6 +251,16 @@ pub fn read_only(root: &Path) -> io::Result<bool> {
         _ => true,
     };
     Ok(read_only || flag(root, "found-issues.readonly")?)
+}
+
+// Compare ledger and queue names without changing their spelling on disk.
+// The original name remains mandatory for reads and index checks.
+pub fn path_key(name: &str, ignore_case: bool) -> Cow<'_, str> {
+    if ignore_case && (!name.is_ascii() || name.bytes().any(|b| b.is_ascii_uppercase())) {
+        Cow::Owned(name.to_lowercase())
+    } else {
+        Cow::Borrowed(name)
+    }
 }
 
 pub fn relative(s: &str) -> bool {

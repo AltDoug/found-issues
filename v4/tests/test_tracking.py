@@ -145,6 +145,27 @@ class Tracking(Checkout):
         item, = json.loads(self.cli("list", "--summary"))["items"]
         self.assertEqual(".//reader.py", item["path"])
 
+    def test_matching_a_held_record_uses_git_case_policy_for_paths_only(self):
+        held = SEEDED.splitlines()[2].replace("[open]", "[deferred]")
+        held = held.replace("reader.py:4", "./READER.PY:4-5") + " (hold: wait)\n"
+        for mode, duplicate in (("true", True), ("false", False)):
+            with self.subTest(mode=mode):
+                self.git("config", "core.ignorecase", mode)
+                self.write_ledger(held.encode())
+                self.assertEqual(duplicate, "Already recorded" in self.cli("log", ISSUE))
+                self.write_ledger((SEEDED + held).encode())
+                self.assertEqual(duplicate, "ticket" not in json.loads(self.cli("review", "3")))
+                self.assertIn("Recorded", self.cli("log", ISSUE.replace("three", "THREE")))
+                self.assertEqual(held, self.ledger.read_text().splitlines(keepends=True)[3])
+
+    def test_invalid_case_policy_cannot_enable_a_write_or_duplicate_work(self):
+        self.git("config", "core.ignorecase", "unknown")
+        self.reject("log", ISSUE)
+        self.assertFalse(self.ledger.exists())
+        self.write_ledger(SEEDED.encode())
+        self.assertNotIn("ticket", json.loads(self.cli("review", "3")))
+        self.assertEqual(SEEDED, self.ledger.read_text())
+
     def test_read_only_overrides_and_bad_configuration_fail_closed(self):
         self.git("config", "found-issues.readonly", "true")
         self.reject("log", ISSUE)

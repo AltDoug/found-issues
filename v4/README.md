@@ -128,7 +128,8 @@ once done.
 - **Recording** checks Git policy, path and line, then locks and appends.
   Duplicate open or deferred observations stay put. Matching uses the
   project path without leading `./`, the first cited line and the full
-  symptom. Full JSON keeps the original path. A different symptom at
+  symptom. Recording and review respect Git's `core.ignorecase` setting
+  when comparing paths. Full JSON keeps the original path. A different symptom at
   the same location stays distinct. Conflicts and unknown statuses block
   writes. Keep 3.x and manual writers out of the test checkout. The lock
   coordinates cooperating 4.x processes only.

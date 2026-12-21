@@ -17,7 +17,7 @@ pub struct Jobs {
     prs: usize,
     worktrees: usize,
     files: HashSet<String>,
-    ignore_case: bool,
+    pub ignore_case: bool,
     sweep: bool,
 }
 
@@ -107,7 +107,11 @@ fn field<'a>(text: &'a str, key: &str) -> io::Result<&'a str> {
 
 impl Jobs {
     pub fn inspect(root: &Path) -> io::Result<Self> {
-        let mut jobs = Self::default();
+        // The ledger needs the same policy even in clones without a queue.
+        let mut jobs = Self {
+            ignore_case: project::flag(root, "core.ignorecase")?,
+            ..Self::default()
+        };
         let base = state()?;
         let parent = base.join("autofix");
         if stamp(&base)?.is_none() || stamp(&parent)?.is_none() {
@@ -123,7 +127,6 @@ impl Jobs {
         if stamp(&bucket)?.is_none() {
             return Ok(jobs);
         }
-        jobs.ignore_case = project::flag(root, "core.ignorecase")?;
         let folders = ["queue", "running", "inflight"];
         let snapshot = || {
             folders
@@ -179,11 +182,8 @@ impl Jobs {
         if !project::relative(path) {
             return Err(unknown());
         }
-        self.files.insert(if self.ignore_case {
-            path.to_lowercase()
-        } else {
-            path.to_owned()
-        });
+        self.files
+            .insert(project::path_key(path, self.ignore_case).into_owned());
         Ok(())
     }
 
@@ -245,11 +245,8 @@ impl Jobs {
             return self.sweep;
         }
         let matches = |name: &str| {
-            if self.ignore_case {
-                self.files.contains(&name.to_lowercase())
-            } else {
-                self.files.contains(name)
-            }
+            self.files
+                .contains(project::path_key(name, self.ignore_case).as_ref())
         };
         if base.as_os_str().is_empty() {
             matches(path)

@@ -200,16 +200,19 @@ pub fn select(number: Option<usize>) -> Selection {
     // Count matches only for the shortlist. Another copy could carry a hold
     // or an active PR. A fixed record can legitimately precede a recurrence.
     let rows = queues.into_iter().flatten().take(LIMIT).collect::<Vec<_>>();
-    let mut counts: HashMap<_, usize> = rows.iter().map(|r| (identity(r), 0)).collect();
+    let mut counts: HashMap<_, usize> = rows
+        .iter()
+        .map(|r| (identity(r, jobs.ignore_case), 0))
+        .collect();
     ledger::visit(&data, None, |row| {
         if row.status != Status::Fixed {
-            if let Some(count) = counts.get_mut(&identity(&row)) {
+            if let Some(count) = counts.get_mut(&identity(&row, jobs.ignore_case)) {
                 *count += 1;
             }
         }
     });
     for row in &rows {
-        let result = if counts[&identity(row)] > 1 {
+        let result = if counts[&identity(row, jobs.ignore_case)] > 1 {
             Err("Check duplicate open or deferred records before starting work.")
         } else {
             inspect(&store, row)

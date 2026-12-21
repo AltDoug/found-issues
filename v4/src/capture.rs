@@ -1,6 +1,7 @@
 //! Append exactly one observed defect. Never rewrite or retag older records.
 use crate::{project, storage};
 use reader::{ledger, parse};
+use std::borrow::Cow;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -37,6 +38,7 @@ pub fn record(critical: bool, text: &str) -> io::Result<&'static str> {
         ));
     }
     let root = project::writable()?;
+    let ignore_case = project::flag(&root, "core.ignorecase")?;
     let mark = if critical { " [!]" } else { "" };
     let today = time::OffsetDateTime::now_utc().date();
     let text = parse::project_path(text);
@@ -45,10 +47,15 @@ pub fn record(critical: bool, text: &str) -> io::Result<&'static str> {
     validate(&ledger.base, text, &raw)?;
     let mut file = ledger.append()?;
     let data = storage::contents(&file, storage::MAX)?;
-    let new = parse::parse(1, &raw).expect("validated entry");
+    let new = identity(
+        &parse::parse(1, &raw).expect("validated entry"),
+        ignore_case,
+    );
     let mut duplicate = false;
     let warnings = ledger::visit(&data, None, |old| {
-        duplicate |= old.status != parse::Status::Fixed && identity(&old) == identity(&new);
+        if !duplicate && old.status != parse::Status::Fixed {
+            duplicate = identity(&old, ignore_case) == new;
+        }
     });
     if !warnings.is_empty() || data.contains('\0') {
         return Err(io::Error::other(
@@ -79,6 +86,13 @@ pub fn record(critical: bool, text: &str) -> io::Result<&'static str> {
 
 // Like 3.x, use the first cited line even if a range was supplied. Compare
 // the entire symptom so two different problems on one line stay separate.
-pub fn identity<'a>(row: &parse::Entry<'a>) -> (Option<&'a str>, Option<u64>, Option<&'a str>) {
-    (row.summary_path, row.line, row.symptom)
+pub fn identity<'a>(
+    row: &parse::Entry<'a>,
+    ignore_case: bool,
+) -> (Option<Cow<'a, str>>, Option<u64>, Option<&'a str>) {
+    (
+        row.summary_path.map(|p| project::path_key(p, ignore_case)),
+        row.line,
+        row.symptom,
+    )
 }
