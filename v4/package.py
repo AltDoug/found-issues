@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -30,14 +31,28 @@ def hooks(host):
     }}
 
 
+def contains_build_root(payload, root):
+    if root == root.parent or bytes(root) not in payload:
+        return False
+    if len(root.parts) > 2:
+        return True
+    # Top-level mounts such as /src and /build also occur in compiler metadata.
+    if root.name == "src":
+        # Both Rust filenames and the linker's /checkout/src/llvm-project/llvm
+        # contain an interior /src. Keep the first component in /src/src/...
+        payload = re.sub(rb"(/\w[\w.-]*)/src(?=/)", rb"\1", payload)
+        payload = re.sub(rb"\breader/src(?=/[\w./-]+\.rs)", b"reader", payload)
+    return re.search(re.escape(bytes(root)) + rb"(?![\w.-])", payload) is not None
+
+
 def stage(host, binary, approved, destination):
     kind, entry = HOSTS[host]
     payload = binary.read_bytes()
     if not payload or hashlib.sha256(payload).hexdigest() != approved:
         raise ValueError("binary mismatch, refusing to stage")
-    paths = [b"/Users/", b"/home/", b"/.t3/worktrees/", b"/private/var/folders/",
-             bytes(ROOT.parent.resolve()), bytes(Path.home().resolve())]
-    if any(path in payload for path in paths if len(path) > 1):
+    paths = (b"/Users/", b"/home/", b"/.t3/worktrees/", b"/private/var/folders/")
+    roots = (ROOT, ROOT.parent, Path.home().resolve())
+    if any(path in payload for path in paths) or any(contains_build_root(payload, p) for p in roots):
         raise ValueError("private build path in executable, rebuild with bash v4/build.bash")
     if destination.exists() or destination.is_symlink():
         raise ValueError("choose a new directory in a disposable profile")

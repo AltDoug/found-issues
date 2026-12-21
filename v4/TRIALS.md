@@ -153,9 +153,18 @@ These figures exclude host launch, model time and any subsequent lookup.
   run on the reviewed binary also passed all 3,000 attempts. Each group
   raced 12 writers with four distinct symptoms at one location. The
   permanent tests cover two competing creators and 39 concurrent writes.
-- Fresh installation, 3.16.1 upgrade, rollback and removal were exercised
-  on Apple silicon macOS and offline emulated x86-64 Ubuntu using the
-  three local plugin managers. Claude retained cached files after removal.
+- With the compiler and target held fixed, clean builds in two macOS
+  checkouts produced identical executables. On emulated x86-64 Debian,
+  builds under `/src`, `/build` and `/found-issues` matched each other.
+  All three passed the [package checks](tests/test_bundle.py). The path
+  check distinguishes Rust filenames such as `library/core/src/fmt/builders.rs`
+  from absolute paths into the checkout.
+- Each plugin manager passed two offline scenarios on Apple silicon macOS
+  and emulated x86-64 Debian and Ubuntu. One installed and removed the
+  preview. The other upgraded 3.16.1, rolled back and removed it. On
+  macOS and Debian we also ran the installed CLI in a linked Git worktree
+  to record, deduplicate, recall and review an issue. Ubuntu checked
+  installed files and JSON output. Claude retained cached files after removal.
   Codex reported one enabled skill and two untrusted plugin hooks. In a
   separate Mac profile, the old user hook registration survived an upgrade
   with a missing target. Checking it before upgrade and removing it with
