@@ -1,5 +1,9 @@
 # Review one proposed fix
 
+For several active projects, use [supervised mode](SUPERVISED.md). It
+checks a single source file with operator-supplied tests and skips repeated
+work. The instructions below use the full committed tree for one issue.
+
 Use this **source-only experiment** in a small, trusted, disposable
 checkout. The [normal plugin](../README.md) already supports an interactive
 fix on all three hosts. This separate launcher can finish **one approved

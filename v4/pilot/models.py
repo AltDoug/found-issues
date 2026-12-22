@@ -1,5 +1,6 @@
 """One tool-free proposal from the selected signed-in host, with explicit metering."""
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -12,11 +13,20 @@ import time
 from .process import decode, digest, encode, executable, invoke, paths
 
 
-def prompt(spec, source, test):
+def window(source, line, radius):
+    start = max(1, line - radius)
+    # Rust's str::lines splits only at LF (including CRLF). Preserve the
+    # original terminators for exact replacements and excerpt limits.
+    lines = list(io.StringIO(source, newline="\n"))
+    if not 1 <= line <= len(lines):
+        raise ValueError("source line no longer exists")
+    excerpt = "".join(lines[start - 1:line + radius])
+    return start, excerpt, lines[line-1].strip()
+
+
+def prompt(spec, source, test, *, radius=32):
     issue = spec["issue"]
-    line = issue["line"]
-    start = max(1, line - 32)
-    excerpt = "".join(source.splitlines(keepends=True)[start - 1:line + 32])
+    start, excerpt, cited = window(source, issue["line"], radius)
     data = dict(issue=issue, case=spec["case"], failure=spec["expect"],
                 source_start=start, source=excerpt, test_path=spec["test"], tests=test)
     message = (
@@ -28,8 +38,12 @@ def prompt(spec, source, test):
         "Return only JSON with one exact, unique source substring and its replacement, "
         '{"old":"...","new":"..."}, or {} to abstain. Change one contiguous block at the cited '
         "line. An insertion immediately before or after also works. Do not modify tests, suppress "
-        "errors or hardcode test answers. The caller will verify the proposal.\n"
-    ) + encode(data).decode()
+        "errors or hardcode test answers. The caller will verify the proposal."
+    )
+    if cited and source.count(cited) > 1:
+        message += (" The cited text repeats elsewhere. Include unchanged adjacent context in "
+                    "both strings to identify this occurrence uniquely.")
+    message += "\n" + encode(data).decode()
     if len(message.encode()) > 12288:
         raise ValueError("use a smaller proof, prompt exceeds 12 KiB")
     return message

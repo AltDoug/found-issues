@@ -11,8 +11,10 @@ There is no 4.0 release or automatic upgrade.
 For daily use alongside 3.x, [install the standalone command](RELEASE.md#try-fi4-locally).
 Run `fi4` in a project to see five open issues. `fi4 upgrade` reports earlier
 jobs. `fi4 review next` suggests a candidate. None of these starts a model.
-The [separate repair pilot](pilot/README.md) needs explicit approval for
-one provider invocation and produces a local patch for review.
+The [single repair pilot](pilot/README.md) can try one approved proposal.
+The [supervised pilot](pilot/SUPERVISED.md) can check several projects
+in one foreground run. It needs a private test for each issue and fresh
+approval before using a subscription. Both leave local patches for review.
 
 ## Try a local archive
 

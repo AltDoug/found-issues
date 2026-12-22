@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from . import models, sandbox
-from .process import check_stop, decode, digest, encode, executable, invoke, paths
+from .process import NotLaunched, check_stop, decode, digest, encode, executable, invoke, paths
 
 APPROVAL_LIFETIME = 15 * 60
 
@@ -108,11 +108,13 @@ def identity(opts):
     return pins, source, test
 
 
-def folder():
+def folder(*, projects=None):
     root = Path.home().resolve(strict=True)
+    if projects is None:
+        projects = [Path.cwd()]
     for name in (".local", "state", "found-issues", "pilot"):
         root = root / name
-        if root.is_relative_to(Path.cwd()):
+        if any(root.is_relative_to(p) for p in projects):
             raise ValueError("the private state must be outside the repository")
         root.mkdir(mode=0o700, exist_ok=True)
         meta = root.lstat()
@@ -159,9 +161,15 @@ def save(folder, result):
     os.replace(f.name, folder / "result.json")
 
 
-def patch(data, edit, name, scratch):
+def exact_edit(data, edit):
     old, new = edit["old"], edit["new"]
-    if not old.strip() or old == new or data.find(old) < 0 or data.find(old, data.find(old)+1) >= 0:
+    first = data.find(old)
+    return bool(old.strip()) and old != new and first >= 0 and data.find(old, first + 1) < 0
+
+
+def patch(data, edit, name, scratch, *, source_executable=False):
+    old, new = edit["old"], edit["new"]
+    if not exact_edit(data, edit):
         raise ValueError("need one exact, unique edit")
     # Build the review file independently. Never export bytes supplied as a
     # patch by the proposer, the container, a test or the ledger.
@@ -171,6 +179,8 @@ def patch(data, edit, name, scratch):
             f = Path(tmp) / side / name
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(text.encode())
+            if source_executable:
+                f.chmod(0o700)
         result = subprocess.run([executable("git"), "diff", "--no-index", "--no-prefix",
                                  "--no-ext-diff", "--no-textconv", "--no-color", "--",
                                  "a/" + name, "b/" + name], env=env, cwd=tmp,
@@ -221,11 +231,11 @@ def verified_cases(proof, before, guard):
             and (not guard or counts(proof.get("guard"), 0, 1)))
 
 
-def run(opts, spec, source):
+def run(opts, spec, source, *, selection=None):
     scratch, stop = Path(spec["scratch"]), Path(spec["stop_file"])
     def fresh():
         check_stop(stop)
-        current = identity(opts)[0]
+        current = identity(opts)[0] if selection is None else selection.recheck()
         if any(current[k] != spec[k] for k in current):
             raise ValueError("checkout or ticket changed")
         check_stop(stop)
@@ -238,10 +248,14 @@ def run(opts, spec, source):
                   started=int(time.time()), guard_file=spec["guard"], path=spec["issue"]["path"],
                   source_sha256=digest(source.encode()), effort=spec["effort"],
                   publish=False, merge=False)
+    if selection is not None:
+        result.update(mode="supervised", project=spec["project"], branch=spec["branch"],
+                      target=spec["remotes"], check=spec["tree"], source_executable=spec["source_executable"])
     save(scratch, result)
     try:
-        data = dict(pack=snapshot(spec["tree"]),
-                    runner=base64.b64encode(opts.linux.read_bytes()).decode())
+        data = (dict(pack=snapshot(spec["tree"])) if selection is None
+                else dict(files=selection.files))
+        data["runner"] = base64.b64encode(opts.linux.read_bytes()).decode()
         probe = sandbox.check(spec, data, None)
         before = probe.get("before") or {}
         result["before"] = before
@@ -251,23 +265,43 @@ def run(opts, spec, source):
         fresh()
         if models.identify(opts, scratch.parent) != spec["host"]:
             raise ValueError("model account or executable changed")
+        if selection is not None and sandbox.identify(spec["image"], scratch, stop) != spec["runtime"]:
+            raise ValueError("isolated runtime changed before the call")
         fresh()
         if time.time() >= spec["expires"]:
             raise ValueError("approval expired before the call")
-        result.update(status="request_reserved", calls=1)
-        save(scratch, result)
+        # A hard crash at the launch boundary leaves a conservative on-disk
+        # reservation. A confirmed failure before launch records zero calls.
+        result["status"] = "request_reserved"
+        reserved = int(time.time())
+        save(scratch, dict(result, calls=1, reserved=reserved))
         check_stop(stop)
+        result.update(calls=1, reserved=reserved)
         try:
             text, result["usage"] = models.propose(spec)
+        except NotLaunched as exc:
+            result["calls"] = 0
+            result.pop("reserved")
+            raise ValueError(str(exc)) from None
         except models.Rejected as exc:
             result.update(status="unverified", reason=str(exc), usage=exc.usage)
             return result
         result["status"] = "verifying"
         save(scratch, result)
         fresh()
-        edit = models.proposal(text)
+        try:
+            edit = models.proposal(text)
+        except (ValueError, RecursionError):
+            result.update(status="unverified", reason="not a single source edit")
+            return result
         if not edit:
             result.update(status="abstained")
+            return result
+        if not exact_edit(source, edit):
+            result.update(status="unverified", reason="need one exact, unique edit")
+            return result
+        if selection is not None and not selection.within_window(edit):
+            result.update(status="unverified", reason="edit exceeds the approved source window")
             return result
         verified = sandbox.check(spec, data, edit)
         fresh()
@@ -276,11 +310,16 @@ def run(opts, spec, source):
         if not verified_cases(verified, before, spec["guard"]):
             result.update(status="unverified", reason=verified.get("reason", "incomplete proof or changed cases"))
             return result
-        diff = patch(source, edit, spec["issue"]["path"], scratch)
+        diff = patch(source, edit, spec["issue"]["path"], scratch,
+                     source_executable=spec.get("source_executable", False))
         fresh()
         dest = scratch / "review.patch"
-        with dest.open("xb") as f:
+        with tempfile.NamedTemporaryFile(dir=scratch) as f:
             f.write(diff)
+            f.flush()
+            os.fsync(f.fileno())
+            check_stop(stop)
+            os.link(f.name, dest)
         candidate = source.replace(edit["old"], edit["new"], 1)
         result.update(status="review", patch=str(dest), sha256=digest(diff),
                       candidate_sha256=digest(candidate.encode()))
@@ -306,6 +345,11 @@ def process(argv):
 def main(argv):
     os.umask(0o077)
     try:
+        if argv[:1] == ["supervised"]:
+            from . import supervised
+            result = supervised.process(argv[1:])
+            print(json.dumps(result, indent=2))
+            return supervised.exit_code(result)
         result = process(argv)
         print(json.dumps(result, indent=2))
         return 0 if result["status"] in ("plan", "review") else 1
