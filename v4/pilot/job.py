@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from . import models, sandbox
-from .process import NotLaunched, check_stop, decode, digest, encode, executable, invoke, paths
+from .process import HARMLESS_GIT, NotLaunched, check_stop, decode, digest, encode, executable, invoke, paths
 
 APPROVAL_LIFETIME = 15 * 60
 
@@ -67,7 +67,7 @@ def tracked(path, revision):
 
 
 def identity(opts):
-    if (any(k.startswith("GIT_") and k not in ("GIT_EDITOR", "GIT_PAGER", "GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM")
+    if (any(k.startswith("GIT_") and k not in HARMLESS_GIT
             for k in os.environ)
             or Path(git("rev-parse", "--show-toplevel").decode().rstrip("\n")) != Path.cwd()):
         raise ValueError("start in the actual checkout root without Git path overrides")
@@ -232,31 +232,37 @@ def verified_cases(proof, before, guard):
             and (not guard or counts(proof.get("guard"), 0, 1)))
 
 
-def judge(spec, source, text, before, *, data, selection, fresh):
+def judge(spec, source, text, before, *, data, selection, fresh, final):
     """Check one answer. Return (status, reason, correction or None, edit or None, evidence)."""
+    untested = dict(after=None, guard=None)
+
+    def correct(kind, output=None):
+        return None if final else models.correction(kind, output)
+
     try:
         edit = models.proposal(text)
     except (ValueError, RecursionError):
-        return "unverified", "not a single source edit", models.correction("format"), None, {}
+        return "unverified", "not a single source edit", correct("format"), None, untested
     if not edit:
-        return "abstained", None, None, None, {}
-    if not exact_edit(source, edit) or (selection is not None and not selection.within_window(edit)):
+        return "abstained", None, None, None, untested
+    exact = exact_edit(source, edit)
+    if not exact or (selection is not None and not selection.within_window(edit)):
+        reason = "edit exceeds the approved source window" if exact else "need one exact, unique edit"
         kind = "same" if edit["old"] == edit["new"] else "match"
-        reason = ("edit exceeds the approved source window" if exact_edit(source, edit)
-                  else "need one exact, unique edit")
-        return "unverified", reason, models.correction(kind), edit, {}
+        return "unverified", reason, correct(kind), edit, untested
     fresh()
     verified = sandbox.check(spec, data, edit)
     fresh()
-    proof = {k: verified.get(k) for k in ("after", "guard")}
+    proof = {k: verified.get(k) for k in untested}
     if verified_cases(verified, before, spec["guard"]):
         return "verified", None, None, edit, proof
-    reason = verified.get("reason", "incomplete proof or changed cases")
-    if verified.get("visible_failed") is True:
-        return "unverified", reason, models.correction("tests", shown(spec, data, edit)), edit, proof
+    message = None
+    if verified.get("visible_failed") is True and not final:
+        message = correct("tests", shown(spec, data, edit))
+    elif verified.get("out_of_scope") is True:
+        message = correct("scope")
     # Never describe a guard failure to the model. The guard stays independent.
-    scoped = verified.get("attempts") == 0 and "contiguous" in reason
-    return "unverified", reason, models.correction("scope") if scoped else None, edit, proof
+    return "unverified", verified.get("reason", "incomplete proof or changed cases"), message, edit, proof
 
 
 def shown(spec, data, edit):
@@ -285,6 +291,54 @@ def export(scratch, stop, diff):
     return dest
 
 
+def converse(spec, source, result, *, data, selection, fresh):
+    """Ask until an edit is verified or no request is left. Keep the receipt current. Return the edit."""
+    scratch, stop, before = Path(spec["scratch"]), Path(spec["stop_file"]), result["before"]
+    answers, spent = [], [0, 0, 0]
+    message = spec["prompt"] + models.evidence(shown(spec, data, None))
+    with models.conversation(spec) as ask:
+        for left in range(spec["follow_ups"], -1, -1):
+            fresh()
+            if time.time() >= spec["expires"]:
+                if not answers:
+                    raise ValueError("approval expired before the call")
+                return None
+            # A hard crash at the launch boundary leaves a conservative on-disk
+            # reservation. A confirmed failure before launch records no call.
+            known = dict(result)
+            result.update(status="request_reserved", calls=result["calls"] + 1, reserved=int(time.time()),
+                          usage=None, after=None, guard=None)
+            save(scratch, result)
+            try:
+                check_stop(stop, before_launch=True)
+                text, used = ask(message)
+            except NotLaunched as exc:
+                result.clear()
+                result.update(known)
+                raise ValueError(str(exc)) from None
+            except models.Rejected as exc:
+                result.update(status="unverified", reason=str(exc), usage=add(spent, exc.usage))
+                return None
+            spent = add(spent, used)
+            result.update(status="verifying", usage=spent)
+            save(scratch, result)
+            answers.append(dict(text=text, usage=used))
+            save(scratch, answers, "answers.json")
+            room = spec.get("token_room")
+            final = not left or spent is None or (room is not None and sum(spent) >= room)
+            status, reason, message, edit, proof = judge(
+                spec, source, text, before, data=data, selection=selection, fresh=fresh, final=final)
+            result.update(proof)
+            answers[-1].update(status=status, reason=reason)
+            save(scratch, answers, "answers.json")
+            if status == "verified":
+                result.pop("reason", None)
+                return edit
+            result.update(status=status, reason=reason)
+            if message is None:
+                return None
+
+
 def run(opts, spec, source, *, selection=None):
     scratch, stop = Path(spec["scratch"]), Path(spec["stop_file"])
     def fresh():
@@ -306,7 +360,6 @@ def run(opts, spec, source, *, selection=None):
         result.update(mode="supervised", project=spec["project"], branch=spec["branch"],
                       target=spec["remotes"], check=spec["tree"], source_executable=spec["source_executable"])
     save(scratch, result)
-    answers, spent = [], [0, 0, 0]
     try:
         data = (dict(pack=snapshot(spec["tree"])) if selection is None
                 else dict(files=selection.files))
@@ -322,51 +375,9 @@ def run(opts, spec, source, *, selection=None):
             raise ValueError("model account or executable changed")
         if selection is not None and sandbox.identify(spec["image"], scratch, stop) != spec["runtime"]:
             raise ValueError("isolated runtime changed before the call")
-        message = spec["prompt"] + models.evidence(shown(spec, data, None))
-        with models.conversation(spec) as ask:
-            for _ in range(1 + spec["follow_ups"]):
-                fresh()
-                if time.time() >= spec["expires"]:
-                    if not answers:
-                        raise ValueError("approval expired before the call")
-                    break
-                # A hard crash at the launch boundary leaves a conservative on-disk
-                # reservation. A confirmed failure before launch records no call.
-                reserved = int(time.time())
-                known = dict(result)
-                result.update(status="request_reserved", calls=result["calls"] + 1, reserved=reserved, usage=None,
-                              after=None, guard=None)
-                save(scratch, result)
-                try:
-                    check_stop(stop, before_launch=True)
-                    text, used = ask(message)
-                except NotLaunched as exc:
-                    result.clear()
-                    result.update(known)
-                    raise ValueError(str(exc)) from None
-                except models.Rejected as exc:
-                    result.update(status="unverified", reason=str(exc), usage=add(spent, exc.usage))
-                    return result
-                spent = add(spent, used)
-                result.update(status="verifying", usage=spent)
-                save(scratch, result)
-                answers.append(dict(text=text, usage=used))
-                save(scratch, answers, "answers.json")
-                status, reason, message, edit, proof = judge(
-                    spec, source, text, before, data=data, selection=selection, fresh=fresh)
-                # Describe the latest answer only, even if it never reached a test.
-                result.update(after=proof.get("after"), guard=proof.get("guard"))
-                answers[-1].update(status=status, reason=reason)
-                save(scratch, answers, "answers.json")
-                if status == "verified":
-                    break
-                result.update(status=status, reason=reason)
-                room = spec.get("token_room")
-                if message is None or spent is None or (room is not None and sum(spent) >= room):
-                    break
-        if not answers or answers[-1].get("status") != "verified":
+        edit = converse(spec, source, result, data=data, selection=selection, fresh=fresh)
+        if edit is None:
             return result
-        result.pop("reason", None)
         diff = patch(source, edit, spec["issue"]["path"], scratch,
                      source_executable=spec.get("source_executable", False))
         fresh()

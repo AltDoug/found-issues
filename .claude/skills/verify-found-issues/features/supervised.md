@@ -5,7 +5,7 @@ sources:
   - v4/pilot/
 proven: 2026-12-22
 proven-hash: 8effea19d3c5
-proven-sources: 61104da7a659
+proven-sources: 34c58b2253e0
 ---
 
 ## What it is

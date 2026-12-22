@@ -235,6 +235,8 @@ class Supervised(Checkout):
         self.assertEqual(("unverified", 2), (row["status"], row["calls"]))
         self.assertNotIn("patch", row)
         self.assertEqual(2, self.proposal.call_count)
+        # Output for the first prompt and one correction. None after the last answer.
+        self.assertEqual(2, self.output.call_count)
 
     def test_invalid_edits_are_corrected_without_a_test_run(self):
         good = self.proposal.return_value
@@ -255,7 +257,7 @@ class Supervised(Checkout):
         for old in ("def rows(text):", "absent text"):
             verdict = job.judge(dict(guard="hidden.py"), (self.root / "reader.py").read_text(),
                                 json.dumps(dict(old=old, new="x")), self.before, data=None,
-                                selection=self.selected(), fresh=lambda: None)
+                                selection=self.selected(), fresh=lambda: None, final=False)
             self.assertEqual(models.correction("match"), verdict[2])
         self.run_tests.side_effect = [self.probe, self.failed(), self.green]
         self.assertEqual("review", self.approved(plan)["results"][0]["status"])
@@ -301,7 +303,7 @@ class Supervised(Checkout):
 
     def test_a_scattered_change_is_told_the_scope_rule(self):
         self.run_tests.side_effect = [self.probe, self.failed(
-            attempts=0, after=None, visible_failed=False,
+            attempts=0, after=None, visible_failed=False, out_of_scope=True,
             reason="Need one contiguous change at the cited line and a replayable patch up to 64 KiB."), self.green]
         self.assertEqual("review", self.approved()["results"][0]["status"])
         self.assertIn("one unbroken run", self.proposal.call_args.args[0])

@@ -99,9 +99,13 @@ class Rpc(Lines):
     """The Codex app server. A request before a turn starts never reaches a model."""
     count = 0
 
-    def call(self, method, params):
+    def request(self, method, params):
         self.count += 1
         self.send(dict(id=self.count, method=method, params=params))
+        return self.count
+
+    def call(self, method, params):
+        self.request(method, params)
         for _ in range(200):
             event = self.receive()
             if event.get("id") == self.count and "method" not in event:
@@ -134,21 +138,21 @@ class Codex:
 
     def __init__(self, args, spec, instructions, **limits):
         self.spec, self.total = spec, [0, 0, 0]
-        self.rpc = Rpc(args, **limits)
+        self.lines = Rpc(args, **limits)
         try:
             self.start(instructions, limits["cwd"])
         except ValueError as exc:
-            self.rpc.close()
+            self.lines.close()
             # No turn was requested, so nothing was sent to a model.
             raise NotLaunched(str(exc)) from None
         except BaseException:
-            self.rpc.close()
+            self.lines.close()
             raise
 
     def start(self, instructions, cwd):
-        self.rpc.initialize()
-        self.rpc.config()
-        reply = self.rpc.call("thread/start", dict(
+        self.lines.initialize()
+        self.lines.config()
+        reply = self.lines.call("thread/start", dict(
             isolatedDynamicTools=True, ephemeral=True, environments=[], dynamicTools=[],
             baseInstructions=instructions, developerInstructions="Reply with the JSON object only.",
             model=self.spec["model"], approvalPolicy="never", sandbox="read-only", cwd=str(cwd)))
@@ -166,14 +170,12 @@ class Codex:
         return used
 
     def ask(self, message):
-        self.rpc.count += 1
-        request = self.rpc.count
-        self.rpc.send(dict(id=request, method="turn/start", params=dict(
+        request = self.lines.request("turn/start", dict(
             threadId=self.thread, input=[dict(type="text", text=message)],
-            effort=self.spec["effort"], outputSchema=self.EDIT)))
+            effort=self.spec["effort"], outputSchema=self.EDIT))
         texts, meter, clean = [], None, True
         while True:
-            event = self.rpc.receive()
+            event = self.lines.receive()
             method, params = event.get("method"), event.get("params") or {}
             if method is None:
                 if event.get("id") == request and "result" not in event:
@@ -199,7 +201,7 @@ class Codex:
         return texts[0], usage
 
     def close(self):
-        self.rpc.close()
+        self.lines.close()
 
 
 class Claude:

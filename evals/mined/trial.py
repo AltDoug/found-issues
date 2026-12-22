@@ -14,7 +14,7 @@ import time
 import corpus
 
 sys.path.insert(0, str(corpus.REPO / "v4"))
-from pilot import context, models, process  # noqa: E402
+from pilot import context, job, models, process  # noqa: E402
 
 
 def one_run(case, candidate):
@@ -43,9 +43,8 @@ def grade(case, text):
         return "format", models.correction("format"), False
     if not edit:
         return "abstained", None, False
-    count = case["bug"].count(edit["old"]) if edit["old"].strip() else 0
     shown = context.excerpts(case["bug"], case["line"], hints=case["test"])
-    if edit["old"] == edit["new"] or count != 1 or not any(edit["old"] in t for _, t in shown):
+    if not job.exact_edit(case["bug"], edit) or not any(edit["old"] in t for _, t in shown):
         kind = "same" if edit["old"] == edit["new"] else "match"
         return kind, models.correction(kind), False
     candidate = case["bug"].replace(edit["old"], edit["new"], 1)

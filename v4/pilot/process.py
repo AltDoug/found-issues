@@ -10,6 +10,10 @@ import tempfile
 import time
 
 
+# Agent hosts and terminals export these. They cannot change what the pilot reads.
+HARMLESS_GIT = frozenset(("GIT_EDITOR", "GIT_PAGER", "GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM"))
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 

@@ -149,6 +149,8 @@ def main():
     result["visible_failed"] = req["edit"] is not None and (
         answer["status"] != "checks_passed" and answer.get("attempts") == 1
         and (answer.get("after") or {}).get("failed") != 0)
+    # The native CLI refuses a scattered or distant change before it runs a test.
+    result["out_of_scope"] = answer.get("attempts") == 0 and "contiguous" in answer.get("reason", "")
     print(json.dumps(result))
 
 

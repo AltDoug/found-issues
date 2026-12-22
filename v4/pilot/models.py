@@ -170,8 +170,7 @@ def conversation(spec):
                 client = {"codex": Codex, "claude": Claude}[host](
                     args, spec, INSTRUCTIONS, cwd=private, env=environment(private),
                     stop=spec["stop_file"], seconds=spec["timeout_seconds"])
-            channel = client.rpc if host == "codex" else client.lines
-            channel.renew(spec["timeout_seconds"])
+            client.lines.renew(spec["timeout_seconds"])
             return client.ask(message)
         try:
             yield ask

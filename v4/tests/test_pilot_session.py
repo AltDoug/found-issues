@@ -107,14 +107,14 @@ class Conversations(unittest.TestCase):
             host.ask("fix")
         stop.unlink()
         host = self.open(session.Codex, CODEX, "silent")
-        host.rpc.renew(0.3)
+        host.lines.renew(0.3)
         with self.assertRaisesRegex(ValueError, "deadline"):
             host.ask("fix")
 
     def test_output_limit_applies_to_each_request_and_fragments_are_declined(self):
         host = self.open(session.Codex, CODEX, "loud")
         for n in (1, 2, 3):
-            host.rpc.renew(5)
+            host.lines.renew(5)
             self.assertEqual(f"answer {n}", host.ask("fix")[0])
         quiet = json.loads((self.root / "init.json").read_text())["params"]["capabilities"]
         self.assertIn("item/agentMessage/delta", quiet["optOutNotificationMethods"])

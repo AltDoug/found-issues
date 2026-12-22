@@ -7,7 +7,7 @@ import re
 import stat
 
 from . import context, job, models
-from .process import decode, digest, encode, executable, invoke, paths
+from .process import HARMLESS_GIT, decode, digest, encode, executable, invoke, paths
 
 
 MAX_PROJECTS = 8
@@ -71,9 +71,9 @@ def validate(rule):
 def checkout(path):
     # job.git and job.tracked already resolve tools relative to the checkout.
     # A round is strictly serial. Always put the caller back, including on stop.
-    allowed = {"GIT_EDITOR", "GIT_PAGER", "GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM"}
+    allowed = HARMLESS_GIT
     if os.environ.get("GIT_ALLOW_PROTOCOL") == "file":
-        allowed.add("GIT_ALLOW_PROTOCOL")
+        allowed = allowed | {"GIT_ALLOW_PROTOCOL"}
     if (not path.is_absolute() or path.resolve(strict=True) != path
             or any(k.startswith("GIT_") and k not in allowed for k in os.environ)):
         raise ValueError("use a canonical project root without Git overrides")
