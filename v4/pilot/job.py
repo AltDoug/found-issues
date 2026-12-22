@@ -67,7 +67,7 @@ def tracked(path, revision):
 
 
 def identity(opts):
-    if (any(k.startswith("GIT_") and k not in ("GIT_PAGER", "GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM")
+    if (any(k.startswith("GIT_") and k not in ("GIT_EDITOR", "GIT_PAGER", "GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM")
             for k in os.environ)
             or Path(git("rev-parse", "--show-toplevel").decode().rstrip("\n")) != Path.cwd()):
         raise ValueError("start in the actual checkout root without Git path overrides")
@@ -145,7 +145,8 @@ def plan(opts):
     prompt = models.prompt(pins, source, test)
     code = {p.name: digest(p.read_bytes()) for p in Path(__file__).parent.glob("*.py")}
     consent = dict(pins, pilot=digest(encode(code)), prompt=prompt, host=models.identify(opts, root),
-                   runtime=sandbox.identify(opts.image, root), max_calls=1,
+                   runtime=sandbox.identify(opts.image, root), max_calls=1, follow_ups=0,
+                   instructions=models.INSTRUCTIONS,
                    effort="medium", expires=expires,
                    budget="One host invocation. The active subscription may charge for overages. No dollar cap.",
                    publish=False, merge=False, timeout_seconds=180, scratch=str(path),
@@ -153,12 +154,12 @@ def plan(opts):
     return dict(consent, approval=f"{expires}-{digest(encode(consent))}", status="plan"), source
 
 
-def save(folder, result):
+def save(folder, result, name="result.json"):
     with tempfile.NamedTemporaryFile(dir=folder, delete=False) as f:
         f.write(encode(result) + b"\n")
         f.flush()
         os.fsync(f.fileno())
-    os.replace(f.name, folder / "result.json")
+    os.replace(f.name, folder / name)
 
 
 def exact_edit(data, edit):
@@ -231,6 +232,59 @@ def verified_cases(proof, before, guard):
             and (not guard or counts(proof.get("guard"), 0, 1)))
 
 
+def judge(spec, source, text, before, *, data, selection, fresh):
+    """Check one answer. Return (status, reason, correction or None, edit or None, evidence)."""
+    try:
+        edit = models.proposal(text)
+    except (ValueError, RecursionError):
+        return "unverified", "not a single source edit", models.correction("format"), None, {}
+    if not edit:
+        return "abstained", None, None, None, {}
+    if not exact_edit(source, edit) or (selection is not None and not selection.within_window(edit)):
+        kind = "same" if edit["old"] == edit["new"] else "match"
+        reason = ("edit exceeds the approved source window" if exact_edit(source, edit)
+                  else "need one exact, unique edit")
+        return "unverified", reason, models.correction(kind), edit, {}
+    fresh()
+    verified = sandbox.check(spec, data, edit)
+    fresh()
+    proof = {k: verified.get(k) for k in ("after", "guard")}
+    if verified_cases(verified, before, spec["guard"]):
+        return "verified", None, None, edit, proof
+    reason = verified.get("reason", "incomplete proof or changed cases")
+    if verified.get("visible_failed") is True:
+        return "unverified", reason, models.correction("tests", shown(spec, data, edit)), edit, proof
+    # Never describe a guard failure to the model. The guard stays independent.
+    scoped = verified.get("attempts") == 0 and "contiguous" in reason
+    return "unverified", reason, models.correction("scope") if scoped else None, edit, proof
+
+
+def shown(spec, data, edit):
+    """Visible test output for the model, or None. Losing it never discards an answer."""
+    if not spec.get("share_output"):
+        return None
+    try:
+        return sandbox.observe(spec, data["files"], edit)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        check_stop(Path(spec["stop_file"]))
+        return None
+
+
+def add(usage, more):
+    return None if usage is None or more is None else [a + b for a, b in zip(usage, more)]
+
+
+def export(scratch, stop, diff):
+    dest = scratch / "review.patch"
+    with tempfile.NamedTemporaryFile(dir=scratch) as f:
+        f.write(diff)
+        f.flush()
+        os.fsync(f.fileno())
+        check_stop(stop)
+        os.link(f.name, dest)
+    return dest
+
+
 def run(opts, spec, source, *, selection=None):
     scratch, stop = Path(spec["scratch"]), Path(spec["stop_file"])
     def fresh():
@@ -252,6 +306,7 @@ def run(opts, spec, source, *, selection=None):
         result.update(mode="supervised", project=spec["project"], branch=spec["branch"],
                       target=spec["remotes"], check=spec["tree"], source_executable=spec["source_executable"])
     save(scratch, result)
+    answers, spent = [], [0, 0, 0]
     try:
         data = (dict(pack=snapshot(spec["tree"])) if selection is None
                 else dict(files=selection.files))
@@ -267,59 +322,55 @@ def run(opts, spec, source, *, selection=None):
             raise ValueError("model account or executable changed")
         if selection is not None and sandbox.identify(spec["image"], scratch, stop) != spec["runtime"]:
             raise ValueError("isolated runtime changed before the call")
-        fresh()
-        if time.time() >= spec["expires"]:
-            raise ValueError("approval expired before the call")
-        # A hard crash at the launch boundary leaves a conservative on-disk
-        # reservation. A confirmed failure before launch records zero calls.
-        result["status"] = "request_reserved"
-        reserved = int(time.time())
-        save(scratch, dict(result, calls=1, reserved=reserved))
-        check_stop(stop)
-        result.update(calls=1, reserved=reserved)
-        try:
-            text, result["usage"] = models.propose(spec)
-        except NotLaunched as exc:
-            result["calls"] = 0
-            result.pop("reserved")
-            raise ValueError(str(exc)) from None
-        except models.Rejected as exc:
-            result.update(status="unverified", reason=str(exc), usage=exc.usage)
+        message = spec["prompt"] + models.evidence(shown(spec, data, None))
+        with models.conversation(spec) as ask:
+            for _ in range(1 + spec["follow_ups"]):
+                fresh()
+                if time.time() >= spec["expires"]:
+                    if not answers:
+                        raise ValueError("approval expired before the call")
+                    break
+                # A hard crash at the launch boundary leaves a conservative on-disk
+                # reservation. A confirmed failure before launch records no call.
+                reserved = int(time.time())
+                known = dict(result)
+                result.update(status="request_reserved", calls=result["calls"] + 1, reserved=reserved, usage=None,
+                              after=None, guard=None)
+                save(scratch, result)
+                try:
+                    check_stop(stop, before_launch=True)
+                    text, used = ask(message)
+                except NotLaunched as exc:
+                    result.clear()
+                    result.update(known)
+                    raise ValueError(str(exc)) from None
+                except models.Rejected as exc:
+                    result.update(status="unverified", reason=str(exc), usage=add(spent, exc.usage))
+                    return result
+                spent = add(spent, used)
+                result.update(status="verifying", usage=spent)
+                save(scratch, result)
+                answers.append(dict(text=text, usage=used))
+                save(scratch, answers, "answers.json")
+                status, reason, message, edit, proof = judge(
+                    spec, source, text, before, data=data, selection=selection, fresh=fresh)
+                # Describe the latest answer only, even if it never reached a test.
+                result.update(after=proof.get("after"), guard=proof.get("guard"))
+                answers[-1].update(status=status, reason=reason)
+                save(scratch, answers, "answers.json")
+                if status == "verified":
+                    break
+                result.update(status=status, reason=reason)
+                room = spec.get("token_room")
+                if message is None or spent is None or (room is not None and sum(spent) >= room):
+                    break
+        if not answers or answers[-1].get("status") != "verified":
             return result
-        result["status"] = "verifying"
-        save(scratch, result)
-        fresh()
-        try:
-            edit = models.proposal(text)
-        except (ValueError, RecursionError):
-            result.update(status="unverified", reason="not a single source edit")
-            return result
-        if not edit:
-            result.update(status="abstained")
-            return result
-        if not exact_edit(source, edit):
-            result.update(status="unverified", reason="need one exact, unique edit")
-            return result
-        if selection is not None and not selection.within_window(edit):
-            result.update(status="unverified", reason="edit exceeds the approved source window")
-            return result
-        verified = sandbox.check(spec, data, edit)
-        fresh()
-        result["after"] = verified.get("after")
-        result["guard"] = verified.get("guard")
-        if not verified_cases(verified, before, spec["guard"]):
-            result.update(status="unverified", reason=verified.get("reason", "incomplete proof or changed cases"))
-            return result
+        result.pop("reason", None)
         diff = patch(source, edit, spec["issue"]["path"], scratch,
                      source_executable=spec.get("source_executable", False))
         fresh()
-        dest = scratch / "review.patch"
-        with tempfile.NamedTemporaryFile(dir=scratch) as f:
-            f.write(diff)
-            f.flush()
-            os.fsync(f.fileno())
-            check_stop(stop)
-            os.link(f.name, dest)
+        dest = export(scratch, stop, diff)
         candidate = source.replace(edit["old"], edit["new"], 1)
         result.update(status="review", patch=str(dest), sha256=digest(diff),
                       candidate_sha256=digest(candidate.encode()))

@@ -4,8 +4,8 @@ also-called: supervised scan, status, stop, resume
 sources:
   - v4/pilot/
 proven: 2026-12-22
-proven-hash: a738bc74ecfb
-proven-sources: b240972bbd6d
+proven-hash: 8effea19d3c5
+proven-sources: 61104da7a659
 ---
 
 ## What it is
@@ -74,7 +74,7 @@ scan | jq -e ".ready == 1 and .calls == 0 and .projects[0].checks[0].ready"
 pilot stop | jq -e ".paused"
 if scan >"$SB/blocked"; then exit 1; fi
 grep -F "stopped by request" "$SB/blocked"
-pilot status | jq -e ".paused and .attempts == 0 and .remaining_calls == 0"
+pilot status | jq -e ".paused and .attempts == 0 and .remaining_fixes == 0"
 pilot resume | jq -e ".paused == false"
 scan | jq -e ".ready == 1"
 git diff --exit-code -- src/util.py
@@ -97,4 +97,7 @@ attempts or calls. Inspect the transcript and the final sandbox snapshot.
 Not driven: the container probe, provider approval, proposal, export and
 later review outcomes require separate checks. The offline tests in
 `v4/tests/test_supervised.py` use stand-ins for Docker and the provider.
+Corrections and host sessions have stand-ins in `v4/tests/test_pilot_session.py`.
+An agent session can export `GIT_*` variables. Any beyond the few harmless
+ones makes every project unreadable, and `reason` in the scan says so.
 Never run the paid workflow from this kit.

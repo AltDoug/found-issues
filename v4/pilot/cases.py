@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import stat
 
-from . import job, models
+from . import context, job, models
 from .process import decode, digest, encode, executable, invoke, paths
 
 
@@ -51,8 +51,8 @@ def validate(rule):
     if (not keys <= set(rule) <= keys | {"line", "radius"}
             or not all(isinstance(rule[k], str) for k in keys)):
         raise ValueError("expected source, test, guard, case, expect and optional line and radius")
-    if type(rule.get("radius", 16)) is not int or not 0 <= rule.get("radius", 16) <= 16:
-        raise ValueError("choose a source radius of zero to sixteen lines")
+    if "radius" in rule and (type(rule["radius"]) is not int or not 0 <= rule["radius"] <= 16):
+        raise ValueError("omit the source radius or choose zero to sixteen lines")
     source = rule["source"]
     if (not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_. /()@+-]{0,511}", source)
             or str(Path(source)) != source or any(p.startswith(".") for p in Path(source).parts)
@@ -71,7 +71,7 @@ def validate(rule):
 def checkout(path):
     # job.git and job.tracked already resolve tools relative to the checkout.
     # A round is strictly serial. Always put the caller back, including on stop.
-    allowed = {"GIT_PAGER", "GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM"}
+    allowed = {"GIT_EDITOR", "GIT_PAGER", "GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM"}
     if os.environ.get("GIT_ALLOW_PROTOCOL") == "file":
         allowed.add("GIT_ALLOW_PROTOCOL")
     if (not path.is_absolute() or path.resolve(strict=True) != path
@@ -147,13 +147,15 @@ def select(opts, rule, row):
                 branch=job.git("symbolic-ref", "--quiet", "HEAD").decode().strip(),
                 remotes=digest(job.git("remote", "-v")), revision=oid, ticket=report["ticket"],
                 issue=issue, source_executable=source_executable, version=VERSION,
+                # A radius limits every byte of source. Tracebacks quote other lines.
+                share_output="radius" not in rule,
                 tree=digest(encode(dict(files=files, source_executable=source_executable))),
                 native=digest(Path(executable(opts.native)).read_bytes()),
                 **{k: rule[k] for k in ("test", "guard", "case", "expect")})
     # The proof binds the exact ledger entry. The provider gets only the
     # approved test, diagnostic and local source window, never ledger prose.
     visible = dict(pins, issue={"path": issue["path"], "line": issue["line"]})
-    prompt = models.prompt(visible, source, test, radius=rule.get("radius", 16))
+    prompt = models.prompt(visible, source, test, radius=rule.get("radius"))
     return Selection(opts, rule, pins, files, prompt)
 
 
@@ -170,8 +172,9 @@ class Selection:
         return self.files[self.rule["source"]]
 
     def within_window(self, edit):
-        _, excerpt, _ = models.window(self.source, self.pins["issue"]["line"], self.rule.get("radius", 16))
-        return edit["old"] in excerpt
+        parts = context.excerpts(self.source, self.pins["issue"]["line"], radius=self.rule.get("radius"),
+                                 hints=self.files[self.rule["test"]])
+        return any(edit["old"] in text for _, text in parts)
 
     @property
     def key(self):

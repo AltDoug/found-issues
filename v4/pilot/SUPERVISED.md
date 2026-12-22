@@ -2,9 +2,10 @@
 
 Run a foreground round from a trusted copy of this directory on macOS
 or Linux. You choose which files have trustworthy checks. The pilot
-matches open issues, reproduces failures, asks for at most one edit per
-project and tests it in a fresh container. It saves a local patch only
-when the original tests and an independent check pass.
+matches open issues, reproduces failures, works on one issue per project
+and tests each proposed edit in a fresh container. A failed edit can get
+up to two corrections. It saves a local patch only when the original
+tests and an independent check pass.
 
 **Nothing starts on installation.** Each paid round needs a new approval.
 There is no timer, worker service, application of patches to your project,
@@ -52,17 +53,22 @@ selected file, one ledger entry, the two test files and dependencies
 already present in the image. Review the tests as executable code.
 
 List up to eight projects with up to 32 checks each, in priority order.
-Omit `line` only when the path identifies a unique open report. `radius`
-means the number of lines on each side of the cited line, from 0 to 16
-(default 16). The source must be a regular UTF-8 file of at most 1 MiB.
-Use a separate review for issues without suitable tests.
+Omit `line` only when the path identifies a unique open report. The
+source must be a regular UTF-8 file of at most 1 MiB. Use a separate
+review for issues without suitable tests.
+
+**Choose how much source to share.** Omit `radius` to send a small file
+in full, or up to 16,000 bytes of a larger one: the function around the
+cited line and the helpers it uses. This finds more fixes. Set `radius`
+from 0 to 16 to send only that many lines on each side. Test output can
+quote other lines, so it stays local when you set a radius.
 
 Start this Bash example at the Found Issues source root. Set `checks`
 to the absolute path of your private manifest first.
 
 ```bash
 pilot=(python3 -IB "$PWD/v4/pilot" supervised)
-selection=(--file "$checks" --native "$HOME/.local/bin/fi4" --max-calls 1)
+selection=(--file "$checks" --native "$HOME/.local/bin/fi4" --max-fixes 1)
 "${pilot[@]}" scan "${selection[@]}"
 "${pilot[@]}" status
 ```
@@ -95,12 +101,22 @@ Use an available model on your subscription. Claude Code also supports
 `--provider claude --model sonnet`. Both use medium effort. For Gemini
 use the interactive Antigravity command. Keep the plan private.
 
-Read **every** `cases[].prompt`. The pilot sends the relative path, line,
-source excerpt, visible test, case and expected diagnostic. Ledger prose,
-the rest of the checkout and the guard stay out of the pilot prompt.
-Hosts can add their own instructions, skills and other context. The pilot
-does no automatic redaction. Do not proceed if the provider should not
-receive any of the text. A 12 KiB prompt cap does not cap host usage.
+Read **every** `cases[].prompt` and the shared `instructions`. The pilot
+sends the relative path, line, source excerpts, visible test, case and
+expected diagnostic. Without a radius it adds up to 1,800 bytes of output
+from the visible tests to each request. That output comes from a second
+container with only the source and that test. Ledger prose, the rest of the
+checkout and the guard stay out, and a guard failure is never described.
+The pilot does no automatic redaction. Do not proceed if the provider
+should not receive any of the text. Prompts are capped at 32 KiB.
+
+**The host's own context stays out too.** Codex runs in an isolated thread
+without your `AGENTS.md`, skills, MCP servers or tools. The pilot refuses
+a Codex version that does not confirm this, or a profile that redirects
+the OpenAI provider, before it sends anything. Claude Code runs without
+tools or customizations and with the pilot's short instructions in place
+of its own. It reports its tools only after it receives the prompt. The
+pilot ends the request if any are listed.
 
 Only after review, enter the plan's `approval` value at the prompt.
 
@@ -115,19 +131,25 @@ round. A blocked check or a confirmed failure to start the host consumes
 the local attempt but no model call. A crash at launch or an interrupted
 call can still use the subscription and counts against the limit.
 
-- The default is one invocation. Increase `--max-calls` up to four in
+- The default is one issue. Increase `--max-fixes` up to four in
   `selection` before scanning. Only one supervised round runs at a time.
-- Over a rolling 24 hours, the local limit is four supervised calls and
-  one per project. Worktrees of a clone and clones with identical remote
+- Each issue can use three model requests: the first proposal and two
+  corrections. `max_calls` in the plan is the total. Add `--follow-ups 0`
+  to `round` to allow only the first. Failed visible tests, an edit that
+  does not match the file and a scattered change can be corrected. An
+  abstention or a failed guard ends the attempt.
+- Over a rolling 24 hours, the local limit is four issues and one per
+  project. Worktrees of a clone and clones with identical remote
   configurations share a limit. Different state directories, machines
   or remote spellings can hide earlier work. Other tools have their own limits.
-- Set `--stop-after-tokens 50000` in `selection` to stop starting calls
-  once the last 24 hours reach that many reported tokens, including cache
+- Set `--stop-after-tokens 50000` in `selection` to stop starting calls,
+  including corrections, once the last 24 hours reach that many reported tokens, including cache
   reads. A single call can exceed the threshold. Unknown usage stops new
   calls for the rest of that window. No dollar cap is guaranteed.
 - A pending patch blocks more calls for the project. The same clone,
   source bytes, location and symptom share one attempt even after an
-  unrelated commit. There are no automatic retries.
+  unrelated commit. A finished attempt is never retried automatically.
+  Its `answers.json` keeps every rejected edit for your own diagnosis.
 
 ## Stop and review
 

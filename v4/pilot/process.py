@@ -45,7 +45,7 @@ def paths():
 
 
 class NotLaunched(ValueError):
-    """The subprocess never started. There is no ambiguous call to account for."""
+    """No model request was sent. There is no ambiguous call to account for."""
 
 
 def check_stop(stop, *, before_launch=False):
