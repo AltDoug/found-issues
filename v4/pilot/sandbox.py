@@ -48,6 +48,8 @@ def check(spec, data, edit):
     # Keep agent paths, actual remotes, account data and other host context
     # out of both the image and proposal. All project data travels over stdin.
     headers = {k: spec[k] for k in ("test", "case", "expect", "issue", "tree", "version", "guard")}
+    if "files" in data:
+        headers["source_executable"] = spec["source_executable"]
     payload = encode(dict(data, spec=headers, edit=edit))
     name = "fi-proof-" + secrets.token_hex(16)
     command = ["run", "--rm", "-i", "--init", "--name", name,

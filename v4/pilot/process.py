@@ -44,21 +44,31 @@ def paths():
                            if p.is_absolute() and not p.resolve().is_relative_to(Path.cwd()))
 
 
-def check_stop(stop):
+class NotLaunched(ValueError):
+    """The subprocess never started. There is no ambiguous call to account for."""
+
+
+def check_stop(stop, *, before_launch=False):
     if stop and os.path.lexists(stop):
+        if before_launch:
+            raise NotLaunched("stopped by request")
         raise ValueError("stopped by request")
 
 
 def invoke(args, *, cwd, env, data=b"", stop=None, seconds=15, limit=2**20, label="command"):
     """Never print provider output, environment or diagnostics on an error."""
-    check_stop(stop)
+    check_stop(stop, before_launch=True)
     deadline = time.monotonic() + seconds
     with tempfile.TemporaryFile() as src, tempfile.TemporaryFile() as out:
         src.write(data)
         src.seek(0)
-        check_stop(stop)
-        proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=src, stdout=out,
-                                stderr=subprocess.DEVNULL, start_new_session=True)
+        check_stop(stop, before_launch=True)
+        try:
+            proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=src, stdout=out,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
+        except (OSError, ValueError):
+            # Limit this to process creation. Never refund an error after exec.
+            raise NotLaunched(f"{label} could not start") from None
         try:
             while proc.poll() is None:
                 check_stop(stop)
