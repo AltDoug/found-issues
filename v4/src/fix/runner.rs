@@ -22,6 +22,44 @@ pub struct Suite<'a> {
 }
 
 impl<'a> Suite<'a> {
+    pub fn guard(&self, file: &'a String) -> Option<Self> {
+        let ext = match self.format {
+            Format::Unittest => ".py",
+            Format::Tap => ".bats",
+        };
+        if !file.ends_with(ext) || file.starts_with('-') || !project::relative(file) {
+            return None;
+        }
+        Some(Self {
+            format: self.format,
+            executable: self.executable.clone(),
+            flags: self.flags,
+            targets: std::slice::from_ref(file),
+        })
+    }
+
+    // unittest converts a file argument to a module name. Reject names
+    // that can import another package or a native extension instead.
+    pub fn unambiguous_import(dir: &Path, target: &str) -> bool {
+        let file = dir.join(target);
+        let Some(stem) = file.file_stem().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        if stem == "__init__" || file.with_extension("").is_dir() {
+            return false;
+        }
+        let prefix = format!("{stem}.");
+        std::fs::read_dir(file.parent().unwrap()).is_ok_and(|mut entries| {
+            entries.all(|e| {
+                e.is_ok_and(|e| {
+                    let name = e.file_name();
+                    let name = name.to_string_lossy();
+                    !(name.starts_with(&prefix) && name.ends_with(".so"))
+                })
+            })
+        })
+    }
+
     pub fn parse(args: &'a [String]) -> Option<Self> {
         let (tool, args) = args.split_first()?;
         let path = Path::new(tool);

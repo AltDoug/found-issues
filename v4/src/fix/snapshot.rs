@@ -87,6 +87,10 @@ impl Snapshot {
             .ok_or_else(invalid)
     }
 
+    pub fn is_regular(&self, path: &str) -> bool {
+        self.target(path).is_ok()
+    }
+
     pub fn has_python_cache(&self) -> bool {
         self.0.iter().any(|b| {
             b.path

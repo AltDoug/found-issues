@@ -76,6 +76,7 @@ class Bundle(unittest.TestCase):
                 self.assertIn("untrusted", meta)
                 self.assertIn("review", meta)
                 self.assertIn("--regression", meta)
+                self.assertIn("--guard", meta)
                 self.assertIn("proof", meta)
                 config = json.loads((root / hooks).read_text())
                 events = config["found-issues" if host == "agy" else "hooks"]

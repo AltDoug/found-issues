@@ -12,4 +12,5 @@ cargo test --locked -- --test-threads=1
 bash build.bash
 export FI_PREVIEW="$target/release/found-issues"
 "$FI_PREVIEW" --version
+python3 -B -m unittest discover -s ../evals/tracking
 python3 -B -m unittest discover -s tests

@@ -4,6 +4,12 @@ This is an opt-in developer build for disposable checkouts. The marketplace
 plugin, its settings and the [3.x CLI](../bin/found-issues) remain unchanged.
 There is no 4.0 release or automatic upgrade.
 
+For daily use alongside 3.x, [install the standalone command](RELEASE.md#try-fi4-locally).
+Run `fi4` in a project to see five open issues. `fi4 upgrade` reports earlier
+jobs. `fi4 review next` suggests a candidate. None of these starts a model.
+The [separate repair pilot](pilot/README.md) needs explicit approval for
+one provider invocation and produces a local patch for review.
+
 ## Try a local archive
 
 Choose the archive for your host and computer. The preview builder targets
@@ -18,11 +24,13 @@ Claude Code exposes `/found-issues:inbox`, Codex exposes `$fi` and Antigravity
 exposes `/found-issues`. The host and its trust settings determine whether
 hooks run. Explicit actions work without them.
 
-To **build** all three archives locally, run `bash v4/build.bash` and check
-the executable against your approved build. Supply its SHA-256 as follows.
+To **build** all three archives locally, use an absolute target directory.
+Check the executable against your approved build before supplying its SHA-256.
 
 ```bash
-python3 -B v4/distribute.py "${CARGO_TARGET_DIR:-v4/target}/release/found-issues" "$approved_sha256" "$new_output"
+export CARGO_TARGET_DIR="$PWD/v4/target"
+bash v4/build.bash
+python3 -B v4/distribute.py "$CARGO_TARGET_DIR/release/found-issues" "$approved_sha256" "$new_output"
 ```
 
 The new output folder contains three archives and `SHA256SUMS`. Repeat builds
@@ -67,8 +75,9 @@ the repository root, run the following in a fresh shell.
 
 ```sh
 set -eu
+export CARGO_TARGET_DIR="$PWD/v4/target"
 bash v4/check.bash
-fi_bin="${CARGO_TARGET_DIR:-$PWD/v4/target}/release/found-issues"
+fi_bin="$CARGO_TARGET_DIR/release/found-issues"
 fi_bin="$(cd "$(dirname "$fi_bin")" && pwd -P)/found-issues"
 demo="$(mktemp -d "${TMPDIR:-/tmp}/fi-demo.XXXXXX")"
 (
@@ -184,7 +193,18 @@ sandbox for isolation. Never take a test command from the ledger.
   skipped tests, changed test names, unexpected failures, changed tracked
   inputs, fixture failures, stale tickets and output over 512 KiB. The
   default timeout is 30 seconds per test invocation. Use `--timeout` for
-  1 to 120 seconds.
+  1 to 120 seconds. For an explicit Python filename, avoid same-named
+  packages or compiled modules that could run in its place. Compare
+  `before.cases_id` across runs to check that the same test names ran
+  in the same order. The pilot checks this automatically.
+- For additional coverage, approve a separate tracked `--guard FILE` for the
+  same runner on both commands. Keep it out of the proposal. The candidate
+  runs the guard alone in a fresh copy after the original suite turns green.
+  Require a nonempty, complete pass with distinct names. Check the reported
+  count against the expected cases. The guard can exercise other examples
+  of the bug, so it need not pass on the original. With committed tests,
+  each direct invocation stands alone. A command without `--guard` checks
+  only its named tests. The pilot binds the guard to the approval.
 - Inspect the JSON status. Exit zero means the CLI could report a result.
   Only `checks_passed` includes a Git-root-relative patch. The proof covers
   these checks on this commit. It cannot establish broader correctness,

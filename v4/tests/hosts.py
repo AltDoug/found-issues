@@ -128,7 +128,14 @@ class Profile:
         git("init", "-q")
         (self.base / "reader.py").write_text(SOURCE)
         (self.base / "test_rows.py").write_text(REGRESSION)
-        git("add", "reader.py", "test_rows.py")
+        (self.base / "test_guard.py").write_text(r'''import unittest
+from reader import rows
+
+class Guard(unittest.TestCase):
+    def test_only_lf_separates_rows(self):
+        self.assertEqual(rows("A\u2028B"), ["A\u2028B"])
+''')
+        git("add", "reader.py", "test_rows.py", "test_guard.py")
         git("-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "-qm", "seed")
         git("config", "found-issues.autofix", "true")
         git("worktree", "add", "--detach", "-q", self.repo, "HEAD")
@@ -140,7 +147,8 @@ class Profile:
         self.ledger.parent.mkdir()
         self.ledger.write_text("# Existing history\n\n")
         self.keep = {p: sha(p) for p in (self.base / ".git/config", self.ledger, queue,
-                                         self.repo / "reader.py", self.repo / "test_rows.py")}
+                                         self.repo / "reader.py", self.repo / "test_rows.py",
+                                         self.repo / "test_guard.py")}
         self.checkout = self.checkout_state()
 
     def checkout_state(self):
@@ -225,17 +233,23 @@ class Profile:
 
     def prove_fix(self, cli, ticket):
         start = ["fix", ticket, "--case", "test_rows.Rows.test_keep_unterminated_row",
-                 "--expect", "Lists differ"]
+                 "--expect", "Lists differ", "--guard", "test_guard.py"]
         suite = ["--", "python3", "-B", "-m", "unittest", "-v", "test_rows"]
         probe = json.loads(cli(*start, *suite))
         assert probe["status"] == "reproduced" and probe["attempts"] == 0, probe
         edit = self.home / "proposed edit.json"
         change = {"old": "return parts[:-1]", "new": "return parts[:-1] if not parts[-1] else parts"}
+        edit.write_text(json.dumps(dict(change, new="return text.splitlines()")))
+        rejected = json.loads(cli(*start, "--edit", edit, *suite))
+        assert rejected["status"] == "blocked" and "patch" not in rejected
+        assert rejected["after"]["failed"] == 0 and "guard" in rejected["reason"]
         edit.write_text(json.dumps(change))
         result = json.loads(cli(*start, "--edit", edit, *suite))
         assert result["status"] == "checks_passed" and result["attempts"] == 1, result
         assert (result["before"]["failed"], result["after"]["failed"]) == (1, 0)
         assert result["before"]["total"] == result["after"]["total"] == 4
+        assert result["guard"] == {"total": 1, "failed": 0}
+        print(self.host, "guard rejected splitlines and accepted the exact change", flush=True)
         assert result["permissions"] == [] and result["background_calls"] == 0
         patch = result["patch"].encode()
         self.run("git", "apply", "--check", "-", cwd=self.repo, data=patch)

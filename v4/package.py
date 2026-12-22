@@ -13,7 +13,7 @@ HOSTS = {"claude": ("claude", "inbox"), "codex": ("codex", "fi"),
 
 
 MARKET = "found-issues-local"
-VERSION = "4.0.0-alpha.1"
+VERSION = "4.0.0-alpha.3"
 
 
 def catalog(host, root):

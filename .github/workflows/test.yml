@@ -153,6 +153,7 @@ jobs:
               - '.github/workflows/test.yml'
             preview:
               - 'v4/**'
+              - 'evals/tracking/**'
 
   bats:
     needs: changes

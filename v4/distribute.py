@@ -92,17 +92,20 @@ permissions.
 """
 
 
+def architecture(data):
+    if data[:8] == b"\xcf\xfa\xed\xfe\x0c\0\0\x01":
+        return "darwin-arm64"
+    if data[:6] == b"\x7fELF\x02\x01" and data[18:20] == b"\x3e\0":
+        return "linux-x86_64"
+    raise ValueError("unsupported binary, expected Apple silicon or x86-64 Linux")
+
+
 def target(binary, approved):
     # Never run a candidate until its bytes match the trusted build.
     data = binary.read_bytes()
     if hashlib.sha256(data).hexdigest() != approved:
         raise ValueError("binary mismatch")
-    if data[:8] == b"\xcf\xfa\xed\xfe\x0c\0\0\x01":
-        platform = "darwin-arm64"
-    elif data[:6] == b"\x7fELF\x02\x01" and data[18:20] == b"\x3e\0":
-        platform = "linux-x86_64"
-    else:
-        raise ValueError("unsupported binary, expected Apple silicon or x86-64 Linux")
+    platform = architecture(data)
     # A concurrent rebuild can replace the source after the digest check.
     with tempfile.TemporaryDirectory() as private:
         verified = Path(private) / "found-issues"

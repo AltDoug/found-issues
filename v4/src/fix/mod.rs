@@ -19,7 +19,7 @@ use workspace::Workspace;
 
 pub const HELP: &str = "found-issues fix TICKET --case NAME --expect TEXT [--edit /absolute/file]
   [--regression /absolute/test] [--scratch /absolute/dir] [--timeout SECONDS]
-  [--patch /absolute/dir/review.patch]
+  [--patch /absolute/dir/review.patch] [--guard path/to/another_test.py]
   -- python3 -B -m unittest -v MODULE
   or use -- bats --tap FILE
 
@@ -32,6 +32,10 @@ outside Git with {\"old\":\"unique text\",\"new\":\"replacement\"} (64 KiB maxim
 Use one contiguous change at the cited line. Repeat with --edit and the same inputs.
 The committed suite must have a passing control and exactly the named failure.
 The same tests must all pass with the replacement.
+
+For extra coverage use --guard on both runs with a separate committed .py
+or .bats file for the same runner. Keep its contents out of the proposal.
+Only the candidate runs this additional suite. Every case must be new and pass.
 
 If the test is missing, show it for approval first. Supply one .py or .bats
 test outside Git (UTF-8, 64 KiB maximum) with --regression on both commands.
@@ -64,6 +68,7 @@ struct Request<'a> {
     patch: Option<&'a Path>,
     timeout: Duration,
     suite: Suite<'a>,
+    guard: Option<Suite<'a>>,
 }
 
 struct Project<'a> {
@@ -129,6 +134,7 @@ impl<'a> Request<'a> {
         }
         let separator = args.iter().position(|s| s == "--")?;
         let suite = Suite::parse(&args[separator + 1..])?;
+        let mut guard = None;
         let mut regression = None;
         let mut scratch = None;
         let mut patch = None;
@@ -137,6 +143,7 @@ impl<'a> Request<'a> {
             let [key, val] = pair else { return None };
             match key.as_str() {
                 "--case" if case.is_none() && label(val) => case = Some(val.as_str()),
+                "--guard" if guard.is_none() => guard = Some(suite.guard(val)?),
                 "--expect" if expect.is_none() && label(val) && val.chars().count() >= 4 => {
                     expect = Some(val.as_str())
                 }
@@ -171,6 +178,7 @@ impl<'a> Request<'a> {
             scratch,
             patch,
             suite,
+            guard,
             timeout: Duration::from_secs(timeout.unwrap_or(30)),
         })
     }
@@ -188,6 +196,7 @@ impl<'a> Request<'a> {
         project: &Project<'_>,
         change: Option<&[u8]>,
         run: Run,
+        suite: &Suite<'_>,
     ) -> Result<Report, &'static str> {
         let space = project.workspace.create()?;
         let dir = space.0.join("project");
@@ -200,10 +209,31 @@ impl<'a> Request<'a> {
             test.check_slot(&dir)
                 .map_err(|_| "Cannot add the regression without shadowing project files.")?;
         }
+        // The pilot shares the exact primary file with the proposer. A
+        // same-named package can otherwise run in its place during the probe.
+        let python_file = |name: &str| {
+            project.snapshot.has_python_target(&dir, name) && Suite::unambiguous_import(&dir, name)
+        };
+        if matches!(self.suite.format, Format::Unittest)
+            && self.suite.targets.iter().any(|name| {
+                name.ends_with(".py") && (!project.snapshot.is_regular(name) || !python_file(name))
+            })
+        {
+            return Err("Choose an unambiguous committed Python test file.");
+        }
+        if let Some(guard) = &self.guard {
+            let file = &guard.targets[0];
+            if !project.snapshot.is_regular(file)
+                || (matches!(guard.format, Format::Unittest) && !python_file(file))
+            {
+                return Err("Use a separate committed guard file for this runner.");
+            }
+            self.suite.protect_tests(&dir, file, [self.case])?;
+            guard.protect_tests(&dir, project.path, [self.case])?;
+        }
         if run == Run::Controls
-            && matches!(self.suite.format, Format::Unittest)
-            && !self
-                .suite
+            && matches!(suite.format, Format::Unittest)
+            && !suite
                 .targets
                 .iter()
                 .all(|s| project.snapshot.has_python_target(&dir, s))
@@ -218,13 +248,13 @@ impl<'a> Request<'a> {
             test.stage(&dir)
                 .map_err(|_| "Cannot stage the approved test.")?;
         }
-        self.suite.protect_tests(&dir, project.path, [self.case])?;
+        suite.protect_tests(&dir, project.path, [self.case])?;
         self.fresh()?;
         if let Some(test) = &project.regression {
             test.check_inputs(project.checkout, &self.suite.executable)?;
         }
         project.workspace.unchanged()?;
-        let (code, text) = self.suite.run(
+        let (code, text) = suite.run(
             project.checkout,
             &dir,
             self.timeout,
@@ -244,8 +274,8 @@ impl<'a> Request<'a> {
         if let Some(test) = &project.regression {
             test.check_inputs(project.checkout, &self.suite.executable)?;
         }
-        let report = checks::parse(self.suite.format, run, &text, code, self.case, self.expect)?;
-        if run == Run::Controls && matches!(self.suite.format, Format::Unittest) {
+        let report = checks::parse(suite.format, run, &text, code, self.case, self.expect)?;
+        if run == Run::Controls && matches!(suite.format, Format::Unittest) {
             for case in &report.cases {
                 let module = case.rsplitn(3, '.').nth(2);
                 if !module.is_some_and(|name| project.snapshot.has_python_target(&dir, name)) {
@@ -253,8 +283,7 @@ impl<'a> Request<'a> {
                 }
             }
         }
-        self.suite
-            .protect_tests(&dir, project.path, report.cases.iter().map(String::as_str))?;
+        suite.protect_tests(&dir, project.path, report.cases.iter().map(String::as_str))?;
         Ok(report)
     }
 
@@ -266,12 +295,12 @@ impl<'a> Request<'a> {
     ) -> Result<Report, &'static str> {
         let start = Instant::now();
         let report = if project.regression.is_some() {
-            let controls = self.run_suite(project, change, Run::Controls)?;
-            let mut regression = self.run_suite(project, change, Run::Regression)?;
+            let controls = self.run_suite(project, change, Run::Controls, &self.suite)?;
+            let mut regression = self.run_suite(project, change, Run::Regression, &self.suite)?;
             regression.cases.extend(controls.cases);
             regression
         } else {
-            self.run_suite(project, change, Run::Combined)?
+            self.run_suite(project, change, Run::Combined, &self.suite)?
         };
         *summary = json!({"total":report.cases.len(), "failed":usize::from(report.failed),
                           "milliseconds":start.elapsed().as_millis()});
@@ -325,12 +354,17 @@ impl<'a> Request<'a> {
             return Err("Not reproduced. The requested check already passes.");
         }
         self.fresh()?;
+        // Separate probes can run in separate containers. Preserve the
+        // identity of the cases without exposing test names or their output.
+        let cases_id = project::fingerprint(&checkout, |input| {
+            input.write_all(&serde_json::to_vec(&before.cases)?)
+        })
+        .map_err(|_| "Cannot identify the approved test cases.")?;
+        result["before"]["cases_id"] = json!(cases_id);
         let proof = project
             .regression
             .as_ref()
-            .map(|test| test.proof(&checkout, &before.cases))
-            .transpose()
-            .map_err(|_| "Cannot identify the approved test cases.")?;
+            .map(|test| test.proof(&cases_id));
         let Some(Proposal {
             data,
             patch,
@@ -350,6 +384,22 @@ impl<'a> Request<'a> {
         let after = self.check(&project, Some(&data), &mut result["after"])?;
         if after.failed || after.cases != before.cases {
             return Err("The regression still fails or the suite changed.");
+        }
+        result["after"]["cases_id"] = json!(cases_id);
+        if let Some(guard) = &self.guard {
+            let extra = self
+                .run_suite(&project, Some(&data), Run::Controls, guard)
+                .map_err(|_| "The independent guard did not pass in full.")?;
+            let primary: std::collections::HashSet<_> = after.cases.iter().collect();
+            let module = guard.targets[0].trim_end_matches(".py").replace('/', ".");
+            if extra.cases.iter().any(|case| {
+                primary.contains(case)
+                    || (matches!(guard.format, Format::Unittest)
+                        && case.rsplitn(3, '.').nth(2) != Some(module.as_str()))
+            }) {
+                return Err("Use independent guard cases with distinct names.");
+            }
+            result["guard"] = json!({"total":extra.cases.len(), "failed":0});
         }
         self.fresh()?;
         workspace.unchanged()?;

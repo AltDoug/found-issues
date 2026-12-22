@@ -12,8 +12,8 @@ sources:
   - v4/help.md
   - v4/Cargo.toml
 proven: 2026-12-21
-proven-hash: 35431a1a126e
-proven-sources: 3293b0ea9b2c
+proven-hash: 25643e946e87
+proven-sources: 6d66585e9c04
 ---
 
 ## What it is
@@ -26,6 +26,7 @@ with a deterministic edit. It uses no model or unattended 3.x worker.
 
 - Choose one eligible issue and recheck the selection against Git.
 - Prove the original failure, check the edit and return a diff.
+- Withhold a tempting fix that fails a separate approved test.
 - Verify a new test separately and reject an edit if the test changes.
 - Block stale work without changing source or closing the issue.
 
@@ -73,9 +74,13 @@ class Extra(unittest.TestCase):
         except IndexError:
             self.fail("empty tuple raised IndexError")
 PY
+cp "$SB/extra.py" "$SB/repo/test_extra.py"
+cat >"$SB/incomplete.json" <<'JSON'
+{"old":"return items[0]","new":"return None if items == [] else items[0]"}
+JSON
 $F run "$SB" 'set -e
 p="$FI_ROOT/v4/target/release/found-issues"
-git add test_first.py
+git add test_first.py test_extra.py
 git commit -qm "Exercise empty input"
 found-issues log "src/util.py:first — legacy label on first"
 "$p" list | grep -F "src/util.py:first — legacy label on first"
@@ -89,18 +94,25 @@ ticket=$("$p" review next | jq -er ".ticket | strings")
 proof() {
   "$p" fix "$ticket" --case test_first.First.test_empty --expect "empty list raised IndexError" "$@" -- python3 -B -m unittest -v test_first
 }
-proof >"$SB/before"
+proof --guard test_extra.py >"$SB/before"
 jq -e ".status == \"reproduced\" and .attempts == 0 and .before.failed == 1" "$SB/before"
-proof --edit "$SB/change.json" >"$SB/after"
+proof --guard test_extra.py --edit "$SB/incomplete.json" >"$SB/incomplete"
+jq -e ".status == \"blocked\" and .after.total == 2 and .after.failed == 0 and .patch == null and
+  .reason == \"The independent guard did not pass in full.\"" "$SB/incomplete"
+proof --guard test_extra.py --edit "$SB/change.json" >"$SB/after"
+jq -e ".guard.total == 1 and .guard.failed == 0" "$SB/after"
+jq -es ".[0].before.cases_id as \$id | (\$id | type) == \"string\" and
+  .[1].before.cases_id == \$id and .[1].after.cases_id == \$id" "$SB/before" "$SB/after"
+echo "Independent guard blocked an incomplete patch."
 jq -e ".status == \"checks_passed\" and .attempts == 1 and .after.total == 2 and .after.failed == 0" "$SB/after"
 jq -er ".patch" "$SB/after" >"$SB/review.patch"
 git apply --check "$SB/review.patch"
 mkdir "$SB/replay"
-cp -R src test_first.py "$SB/replay/"
+cp -R src test_first.py test_extra.py "$SB/replay/"
 (
   cd "$SB/replay"
   git apply "$SB/review.patch"
-  python3 -B -m unittest -v test_first
+  python3 -B -m unittest -v test_first test_extra
 )
 git diff --exit-code HEAD
 echo "Patch applies. Source untouched."
@@ -131,6 +143,7 @@ cmp docs/found-issues.md "$SB/original"
 echo "Stale work blocked. Ledger preserved."'
 $F rc "$SB" 0
 $F has "$SB" 'Legacy label visible. No repair ticket.'
+$F has "$SB" 'Independent guard blocked an incomplete patch.'
 $F has "$SB" 'Patch applies. Source untouched.'
 $F has "$SB" 'Separate test passed. Changed test blocked.'
 $F has "$SB" 'Stale work blocked. Ledger preserved.'
@@ -139,8 +152,9 @@ $F has "$SB" 'Stale work blocked. Ledger preserved.'
 ## What proves it works
 
 A 3.x label stays visible without selecting a local file or authorizing a fix.
-The first check reproduces the error, the proposed patch passes both tests
-and Git accepts the diff. A second proof with an external test returns the
+The first check reproduces the error. An edit that handles only lists passes
+both visible checks but fails on an empty tuple. The corrected patch passes
+all three tests and Git accepts it. A second proof with an external test returns the
 same patch. Changing that test blocks the edit. A later source change blocks
 the original ticket. The ledger stays byte-identical.
 

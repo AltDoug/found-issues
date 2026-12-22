@@ -50,6 +50,13 @@ The CLI replays the patch in scratch space, checks the original again and
 tests the edit on a fresh copy. It returns a patch only if all the same
 tests pass. Your checkout stays unchanged and the issue stays open.
 
+If you have another committed test file, add `--guard tests/extra.bats`
+or `--guard test_extra.py` on both runs. Use the same runner. Keep those
+tests out of the proposal prompt. The CLI runs the guard only against
+the candidate. It rejects empty or incomplete reports, repeated case
+names, skips and failures. A guard can cover other examples of the bug.
+Check the returned guard count. Only a command with `--guard` runs it.
+
 For a review file, approve a private writable folder outside Git (0700)
 and give its absolute path as `--scratch` on both runs. With `--edit`, add
 `--patch /absolute/folder/review.patch` for a new file in that folder.

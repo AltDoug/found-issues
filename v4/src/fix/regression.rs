@@ -79,6 +79,9 @@ impl Regression {
         // the actual private folder even if an ancestor is later redirected.
         let inputs = project::fingerprint(checkout, |input| {
             input.write_all(&key)?;
+            if let Some(guard) = &request.guard {
+                input.write_all(&serde_json::to_vec(&("guard", guard.targets))?)?;
+            }
             if request.scratch.is_some() {
                 let info = workspace.handle.metadata()?;
                 input.write_all(&serde_json::to_vec(&(
@@ -108,10 +111,8 @@ impl Regression {
         })
     }
 
-    pub fn proof(&self, checkout: &Path, cases: &[String]) -> io::Result<String> {
-        let bytes = serde_json::to_vec(cases)?;
-        let names = project::fingerprint(checkout, |input| input.write_all(&bytes))?;
-        Ok(format!("{}.{names}", self.inputs))
+    pub fn proof(&self, cases_id: &str) -> String {
+        format!("{}.{cases_id}", self.inputs)
     }
 
     pub fn check_inputs(&self, checkout: &Path, executable: &Path) -> Result<(), &'static str> {
