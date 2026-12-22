@@ -161,6 +161,57 @@ Cost per durable fix remains unknown. Only the **historical fixes**
 have independent passing checks on revisions 7.05–9.94 days later.
 None of the new proposals was merged or counted as a lasting fix.
 
+### Fewer tokens and more verified repairs
+
+On December 22, 2026 we traced the cost of the supervised pilot. Its four
+prompts held about 12 KB of text and were billed as 143,965 input tokens.
+Codex had added its own instructions, a 68 KB global `AGENTS.md` and a
+list of skills to every request. The pilot now asks for an isolated Codex
+thread and replaces Claude Code's system prompt. The same public example
+bug used 1,158 tokens on Codex and 1,983 on Claude Code in a complete
+round with the native verifier, a local container and a separate guard.
+
+We then rebuilt [53 bugs](../evals/mined/README.md) from this repository's
+history. We chose the prompt, context size and number of corrections on
+26 of them and scored the other 27 once per row below. "Correct" means
+the edit met the one-change rule and passed the visible tests, the guard
+and an audit that never influenced a decision. Codex used `gpt-6.2-sol`
+at medium effort.
+
+| Held-out bugs | Correct | Accepted but wrong | Tokens, all requests |
+| --- | ---: | ---: | ---: |
+| Previous prompt, isolated thread | 9/27 | 2 | 43,995 |
+| Current pilot | 17/27 | 2 | 218,110 |
+
+The current pilot fixed eight bugs the previous prompt missed and lost
+none. A prototype of the same design scored 18/27. On a fixed subset of
+eight we also ran the previous pilot exactly as shipped.
+
+| Same eight bugs | Correct | Tokens | Tokens per correct fix |
+| --- | ---: | ---: | ---: |
+| Previous pilot | 5/8 | 295,141 | 59,028 |
+| Current pilot | 7/8 | 54,734 | 7,819 |
+
+- **Context did most of the work.** The previous 33-line excerpt made the
+  model abstain on 13 of the 26 tuning bugs. The pilot now sends the cited
+  function and the helpers it uses, up to 16,000 bytes.
+- **Corrections were cheap.** They fixed two more held-out bugs. Most of
+  their input was read from the cache.
+- **A cheaper model was not cheaper.** `gpt-6-luna` fixed 8 of the 26
+  tuning bugs and used more tokens per correct fix.
+- Claude Code with `sonnet` fixed 9 of a fixed subset of ten held-out bugs
+  with 133,693 tokens. Codex fixed 8 of the same ten with 67,923.
+
+**Limits.** These bugs come from one Bash project and were rebuilt from
+its own fixes. The cited line always sits at the original fix, which a
+real report cannot promise. Results on the tuning set varied by two or
+three bugs between identical runs. The audit catches some wrong edits,
+not all. Two accepted edits were still wrong, so every patch needs review.
+No edit here was merged or observed for seven days. After scoring we
+tightened isolation, output handling and one correction message, then
+repeated only the complete rounds on the public example. All experiments
+together used about 2.3 million tokens, including cache reads.
+
 ### One approved call
 
 The earlier pilot used one live call each on the same Python reader

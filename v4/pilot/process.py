@@ -10,6 +10,10 @@ import tempfile
 import time
 
 
+# Agent hosts and terminals export these. They cannot change what the pilot reads.
+HARMLESS_GIT = frozenset(("GIT_EDITOR", "GIT_PAGER", "GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM"))
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -45,7 +49,7 @@ def paths():
 
 
 class NotLaunched(ValueError):
-    """The subprocess never started. There is no ambiguous call to account for."""
+    """No model request was sent. There is no ambiguous call to account for."""
 
 
 def check_stop(stop, *, before_launch=False):

@@ -1,4 +1,5 @@
 """Offline tests for a bounded, operator-started round. No live model, Docker or remote."""
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -6,13 +7,13 @@ import shutil
 import sys
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from examples import ISSUE, REGRESSION
 from test_tracking import BIN, Checkout
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pilot import cases, inside, job, models, process, receipts, sandbox, supervised
+from pilot import cases, context, inside, job, models, process, receipts, sandbox, supervised
 
 
 class Supervised(Checkout):
@@ -41,9 +42,12 @@ class Supervised(Checkout):
         self.host = self.enter(patch.object(models, "identify", return_value={"id": "sub"}))
         self.runtime = self.enter(patch.object(sandbox, "identify", return_value={"id": "local"}))
         self.run_tests = self.enter(patch.object(sandbox, "check"))
-        self.proposal = self.enter(patch.object(models, "propose", return_value=(
+        self.output = self.enter(patch.object(sandbox, "observe", return_value="visible-sentinel"))
+        self.proposal = Mock(return_value=(
             json.dumps({"old": "return parts[:-1]", "new": "return parts[:-1] if not parts[-1] else parts"}),
-            [12, 47, 6])))
+            [12, 47, 6]))
+        self.talk = self.enter(patch.object(models, "conversation",
+                                            side_effect=lambda spec: nullcontext(self.proposal)))
         self.before = dict(failed=1, total=4, cases_id="a"*40)
         self.probe = dict(status="reproduced", before=self.before)
         self.green = dict(status="checks_passed", verified=True, attempts=1, before=self.before,
@@ -143,8 +147,8 @@ class Supervised(Checkout):
         shutil.copytree(self.root, other)
         self.projects.append(dict(root=str(other), checks=[self.check]))
         self.write()
-        self.assertEqual(1, self.plan()["max_calls"])
-        self.args.extend(["--max-calls", "2"])
+        self.assertEqual((1, 3), (self.plan()["max_fixes"], self.plan()["max_calls"]))
+        self.args.extend(["--max-fixes", "2"])
         self.run_tests.side_effect = [self.probe, dict(self.green, guard={"total": 1, "failed": 1}),
                                      self.probe, self.green]
         result = self.approved()
@@ -181,11 +185,12 @@ class Supervised(Checkout):
         self.assertEqual(1, stopped["interrupted"])
         self.assertEqual("interrupted", stopped["results"][0]["status"])
         self.assertIsNone(stopped["usage"])
-        self.assertEqual(0, stopped["remaining_calls"])
+        self.assertEqual(0, stopped["remaining_fixes"])
         self.assertEqual(0, self.do("scan", *self.scan)["ready"])
 
     def test_bad_model_response_cannot_export_a_patch_or_spend_again(self):
         self.proposal.return_value = ("not json", [42, 0, 7])
+        self.args.extend(["--follow-ups", "0"])
         first = self.approved()["results"][0]
         self.assertEqual("unverified", first["status"])
         self.assertNotIn("patch", first)
@@ -193,11 +198,135 @@ class Supervised(Checkout):
         self.assertEqual(1, self.do("status")["calls_without_review"])
         self.assertEqual(0, self.do("scan", *self.scan)["ready"])
 
+    def failed(self, **changes):
+        report = dict(status="blocked", attempts=1, visible_failed=True, reason="The regression still fails or the suite changed.",
+                      before=self.before, after=dict(failed=1, total=4))
+        return dict(report, **changes)
+
+    def test_visible_failure_gets_a_correction_in_the_same_conversation(self):
+        self.output.side_effect = ["first-sentinel", "visible-sentinel"]
+        self.run_tests.side_effect = [self.probe, self.failed(), self.green]
+        row = self.approved()["results"][0]
+        self.assertEqual(("review", 2, [24, 94, 12]), (row["status"], row["calls"], row["usage"]))
+        self.assertNotIn("reason", row)
+        first, second = [c.args[0] for c in self.proposal.call_args_list]
+        self.assertIn("first-sentinel", first)
+        self.assertIn("visible-sentinel", second)
+        self.assertNotIn("def rows", second)
+        self.assertEqual(1, self.talk.call_count)
+        status = self.do("status")
+        self.assertEqual((2, 1, 3), (status["calls"], status["attempts"], status["remaining_fixes"]))
+        saved = json.loads((Path(row["patch"]).parent / "answers.json").read_text())
+        self.assertEqual(["unverified", "verified"], [a["status"] for a in saved])
+
+    def test_guard_failure_is_final_and_never_described(self):
+        self.run_tests.side_effect = [self.probe, self.failed(
+            reason="The independent guard did not pass in full.", after=dict(failed=0, total=4),
+            visible_failed=False)]
+        row = self.approved()["results"][0]
+        self.assertEqual(("unverified", 1), (row["status"], row["calls"]))
+        self.assertEqual(1, self.proposal.call_count)
+
+    def test_corrections_stop_at_the_approved_count(self):
+        self.args.extend(["--follow-ups", "1"])
+        self.assertEqual(2, self.plan()["max_calls"])
+        self.run_tests.side_effect = [self.probe, self.failed(), self.failed(), self.green]
+        row = self.approved()["results"][0]
+        self.assertEqual(("unverified", 2), (row["status"], row["calls"]))
+        self.assertNotIn("patch", row)
+        self.assertEqual(2, self.proposal.call_count)
+        # Output for the first prompt and one correction. None after the last answer.
+        self.assertEqual(2, self.output.call_count)
+
+    def test_invalid_edits_are_corrected_without_a_test_run(self):
+        good = self.proposal.return_value
+        repeated = json.dumps(dict(old="parts", new="rows"))
+        self.proposal.side_effect = [("nonsense", [1, 0, 1]), (repeated, [1, 0, 1]), good]
+        row = self.approved()["results"][0]
+        self.assertEqual(("review", 3), (row["status"], row["calls"]))
+        self.assertEqual(2, self.run_tests.call_count)
+        self.assertIn("only once", self.proposal.call_args_list[2].args[0])
+
+    def test_a_radius_keeps_test_output_and_outside_matches_private(self):
+        self.assertTrue(self.plan()["cases"][0]["share_output"])
+        self.check.update(radius=0)
+        self.write()
+        plan = self.plan()
+        self.assertFalse(plan["cases"][0]["share_output"])
+        # Text that occurs only outside the window gets the same answer as absent text.
+        for old in ("def rows(text):", "absent text"):
+            verdict = job.judge(dict(guard="hidden.py"), (self.root / "reader.py").read_text(),
+                                json.dumps(dict(old=old, new="x")), self.before, data=None,
+                                selection=self.selected(), fresh=lambda: None, final=False)
+            self.assertEqual(models.correction("match"), verdict[2])
+        self.run_tests.side_effect = [self.probe, self.failed(), self.green]
+        self.assertEqual("review", self.approved(plan)["results"][0]["status"])
+        second = self.proposal.call_args.args[0]
+        self.assertEqual(models.correction("tests"), second)
+        self.output.assert_not_called()
+
+    def selected(self):
+        opts = supervised.parse(["scan", *self.scan])
+        projects, opts.manifest_hash = cases.manifest(opts.file)
+        state = job.folder(projects=[self.root])
+        choice, = supervised.candidates(opts, projects, state, int(time.time()))[0]
+        return choice
+
+    def test_an_abstention_does_not_keep_evidence_from_an_earlier_edit(self):
+        self.run_tests.side_effect = [self.probe, self.failed()]
+        self.proposal.side_effect = [self.proposal.return_value, ("{}", [1, 0, 1])]
+        row = self.approved()["results"][0]
+        self.assertEqual(("abstained", None, None), (row["status"], row["after"], row["guard"]))
+        self.assertIsNone(row["reason"])
+
+    def test_a_rejected_correction_does_not_keep_earlier_evidence_or_lose_the_answer(self):
+        self.run_tests.side_effect = [self.probe, self.failed()]
+        self.proposal.side_effect = [self.proposal.return_value, models.Rejected([1, 2, 3])]
+        row = self.approved()["results"][0]
+        self.assertEqual(("unverified", None, [13, 49, 9]), (row["status"], row["after"], row["usage"]))
+        state = job.folder(projects=[self.root]) / row["id"]
+        self.assertEqual(1, len(json.loads((state / "answers.json").read_text())))
+
+    def test_lost_test_output_still_allows_a_correction(self):
+        self.output.side_effect = ValueError("isolated check failed or exceeded its output limit")
+        self.run_tests.side_effect = [self.probe, self.failed(), self.green]
+        self.assertEqual("review", self.approved()["results"][0]["status"])
+
+    def test_an_answer_is_saved_before_its_check_can_fail(self):
+        self.run_tests.side_effect = [self.probe, ValueError("isolated check failed")]
+        with self.assertRaisesRegex(ValueError, "isolated"):
+            self.approved()
+        row, = self.do("status")["results"]
+        self.assertEqual(("interrupted", 1, [12, 47, 6]), (row["status"], row["calls"], row["usage"]))
+        saved, = json.loads((job.folder(projects=[self.root]) / row["id"] / "answers.json").read_text())
+        self.assertIn("return parts", saved["text"])
+
+    def test_a_scattered_change_is_told_the_scope_rule(self):
+        self.run_tests.side_effect = [self.probe, self.failed(
+            attempts=0, after=None, visible_failed=False, out_of_scope=True,
+            reason="Need one contiguous change at the cited line and a replayable patch up to 64 KiB."), self.green]
+        self.assertEqual("review", self.approved()["results"][0]["status"])
+        self.assertIn("one unbroken run", self.proposal.call_args.args[0])
+
+    def test_token_threshold_also_stops_corrections(self):
+        self.args.extend(["--stop-after-tokens", "60"])
+        self.run_tests.side_effect = [self.probe, self.failed(), self.green]
+        row = self.approved()["results"][0]
+        self.assertEqual(("unverified", 1), (row["status"], row["calls"]))
+
+    def test_lost_correction_makes_all_usage_unknown(self):
+        self.run_tests.side_effect = [self.probe, self.failed()]
+        self.proposal.side_effect = [self.proposal.return_value, ValueError("model call ended early")]
+        with self.assertRaisesRegex(ValueError, "ended early"):
+            self.approved()
+        status = self.do("status")
+        self.assertEqual((2, 1, 0), (status["calls"], status["unknown_usage"], status["remaining_fixes"]))
+
     def test_cooled_down_clone_needs_review_and_cannot_repeat_same_attempt(self):
         result = self.approved()["results"][0]
         later = result["finished"] + receipts.DAY + 2
         with patch.object(time, "time", return_value=later):
-            self.assertEqual(4, self.do("status")["remaining_calls"])
+            self.assertEqual(4, self.do("status")["remaining_fixes"])
             self.assertEqual(0, self.do("scan", *self.scan)["ready"])
             self.cli("log", "display.py:2 — format the count")
             self.projects[0]["checks"].append(dict(self.check, source="display.py", line=2))
@@ -215,8 +344,8 @@ class Supervised(Checkout):
         shutil.copytree(self.root, other)
         self.projects.append(dict(root=str(other), checks=[self.check]))
         self.write()
-        self.args.extend(["--max-calls", "2"])
-        self.assertEqual(1, self.plan()["max_calls"])
+        self.args.extend(["--max-fixes", "2"])
+        self.assertEqual((1, 3), (self.plan()["max_fixes"], self.plan()["max_calls"]))
         self.proposal.return_value = ("{}", [12, 3, 4])
         self.approved()
         self.assertEqual(0, self.do("scan", *self.scan)["ready"])
@@ -274,37 +403,36 @@ class Supervised(Checkout):
         self.proposal.assert_not_called()
         self.do("resume")
         status = self.do("status")
-        self.assertEqual((0, 0, 4), (status["calls"], status["unknown_usage"], status["remaining_calls"]))
+        self.assertEqual((0, 0, 4), (status["calls"], status["unknown_usage"], status["remaining_fixes"]))
         self.assertEqual(0, self.do("scan", *self.scan)["ready"])
 
     def test_invocation_refused_before_spawn_is_free_but_an_unknown_invocation_is_not(self):
-        def refuse(spec):
+        def refuse(message):
             self.do("stop")
-            process.invoke([sys.executable, "-c", "raise SystemExit(1)"], cwd=self.base, env={},
-                           stop=spec["stop_file"])
+            process.check_stop(job.folder(projects=[self.root]) / "STOP", before_launch=True)
         self.proposal.side_effect = refuse
         with self.assertRaisesRegex(ValueError, "stopped"):
             self.approved()
         self.assertEqual(0, self.do("status")["calls"])
 
     def test_missing_executable_does_not_consume_the_daily_limit(self):
-        def missing(spec):
+        def missing(message):
             process.invoke([str(self.base / "absent")], cwd=self.base, env={}, label="model call")
         self.proposal.side_effect = missing
         with self.assertRaises((OSError, ValueError)):
             self.approved()
         status = self.do("status")
-        self.assertEqual((0, 0, 4), (status["calls"], status["unknown_usage"], status["remaining_calls"]))
+        self.assertEqual((0, 0, 4), (status["calls"], status["unknown_usage"], status["remaining_fixes"]))
         self.assertEqual(0, self.do("scan", *self.scan)["ready"])
 
     def test_nonzero_exit_after_spawn_is_still_a_reserved_call(self):
-        def exited(spec):
+        def exited(message):
             process.invoke([sys.executable, "-IB", "-c", "raise SystemExit(1)"], cwd=self.base, env={})
         self.proposal.side_effect = exited
         with self.assertRaisesRegex(ValueError, "failed"):
             self.approved()
         status = self.do("status")
-        self.assertEqual((1, 1, 0), (status["calls"], status["unknown_usage"], status["remaining_calls"]))
+        self.assertEqual((1, 1, 0), (status["calls"], status["unknown_usage"], status["remaining_fixes"]))
 
     def test_interrupted_export_stays_pending_even_after_the_cooldown(self):
         link = os.link
@@ -436,7 +564,7 @@ class Supervised(Checkout):
         shutil.copytree(self.root, other)
         self.projects.append(dict(root=str(other), checks=[self.check]))
         self.write()
-        self.args.extend(["--max-calls", "2", "--stop-after-tokens", "65"])
+        self.args.extend(["--max-fixes", "2", "--stop-after-tokens", "65"])
         result = self.approved()
         self.assertEqual(("stopped", 1), (result["status"], result["calls"]))
         self.assertEqual(65, self.do("status")["tokens_last_24h"])
@@ -447,10 +575,9 @@ class Supervised(Checkout):
         self.check.update(radius=0)
         self.write()
         prompt = self.plan()["cases"][0]["prompt"]
-        data = json.loads(prompt.split("\n", 1)[1])
-        self.assertEqual({"path": "reader.py", "line": 4}, data["issue"])
-        self.assertEqual("return parts[:-1]", data["source"].strip())
-        self.assertEqual(4, data["source_start"])
+        self.assertIn("Cited line: reader.py:4\n", prompt)
+        self.assertIn(" reader.py lines 4-4 of ", prompt)
+        self.assertNotIn("def rows", prompt.split("tests in visible.py")[0])
         for bad in [dict(radius=17), dict(radius=True), dict(source="../escape"),
                     dict(test="x/visible.py"), dict(guard="Visible.py")]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -464,9 +591,10 @@ class Limits(unittest.TestCase):
     def test_excerpts_follow_lf_boundaries_even_with_other_unicode_separators(self):
         for separator in ("\f", "\v", "\r", "\x85", "\u2028"):
             text = "prefix" + separator + "outside-window\ncited\r\nnext"
-            self.assertEqual((2, "cited\r\n", "cited"), models.window(text, 2, 0))
-        with self.assertRaises(ValueError):
-            models.window("one\n", 2, 0)
+            self.assertEqual([(2, "cited\r\n")], context.excerpts(text, 2, radius=0))
+        for radius in (0, None):
+            with self.assertRaises(ValueError):
+                context.excerpts("one\n", 2, radius=radius)
 
     def test_unverified_check_and_unverified_round_exit_nonzero(self):
         self.assertEqual(1, supervised.exit_code(dict(status="probe", reproduced=0, results=[{}])))

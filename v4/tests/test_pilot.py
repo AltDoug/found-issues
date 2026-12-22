@@ -4,7 +4,8 @@ import json
 import os
 from pathlib import Path
 import sys
-from unittest.mock import patch
+from contextlib import nullcontext
+from unittest.mock import Mock, patch
 
 from examples import ISSUE, REGRESSION
 from test_tracking import BIN, Checkout
@@ -34,7 +35,8 @@ class Pilot(Checkout):
         self.providers = self.swap(models, "identify", return_value={"path": "/opt/cli", "id": "owned"})
         self.sandbox = self.swap(sandbox, "identify", return_value={"id": "approved-image"})
         self.check = self.swap(sandbox, "check", return_value={"status": "blocked"})
-        self.ask = self.swap(models, "propose")
+        self.ask = Mock()
+        self.swap(models, "conversation", side_effect=lambda spec: nullcontext(self.ask))
         self.probe = dict(status="reproduced", before={"total": 4, "failed": 1, "cases_id": "a" * 40})
         self.edit = dict(old="return parts[:-1]", new="return parts[:-1] if not parts[-1] else parts")
 
@@ -263,8 +265,8 @@ class Pilot(Checkout):
     def test_abstention_is_metered_once_and_never_published(self):
         plan = self.plan()
         self.check.return_value = self.probe
-        def abstain(spec):
-            saved = json.loads(Path(spec["receipt"]).read_text())
+        def abstain(message):
+            saved = json.loads(Path(plan["receipt"]).read_text())
             self.assertEqual(("request_reserved", 1), (saved["status"], saved["calls"]))
             return "{}", [100, 10, 2]
         self.ask.side_effect = abstain

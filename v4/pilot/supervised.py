@@ -21,7 +21,8 @@ def parse(argv):
         cmd = commands.add_parser(name, allow_abbrev=False)
         cmd.add_argument("--file", type=Path, required=True, help="absolute path to private check manifest")
         cmd.add_argument("--native", default="fi4")
-        cmd.add_argument("--max-calls", type=int, choices=range(1, receipts.LIMIT+1), default=1)
+        cmd.add_argument("--max-fixes", type=int, choices=range(1, receipts.LIMIT+1), default=1,
+                         help="issues to attempt in this round, one per project")
         cmd.add_argument("--stop-after-tokens", type=int,
                          help="skip further calls once reported tokens in 24 hours reach this value")
         if name != "scan":
@@ -30,6 +31,8 @@ def parse(argv):
         if name in ("plan", "run"):
             cmd.add_argument("--provider", required=True, choices=["claude", "codex"])
             cmd.add_argument("--model", required=True)
+            cmd.add_argument("--follow-ups", type=int, choices=range(receipts.MAX_CALLS),
+                             default=receipts.MAX_CALLS - 1, help="corrections allowed for each issue")
         if name == "run":
             cmd.add_argument("--approve", required=True, help="approval from the exact plan")
     decision = commands.add_parser("outcome", allow_abbrev=False)
@@ -51,7 +54,7 @@ def candidates(opts, projects, state, now):
     # An explicitly requested local reproduction never asks for an edit.
     # Rechecking it must not reset paid reservations or depend on capacity.
     local_only = opts.command == "probe"
-    limit = opts.max_calls if local_only else min(remaining, opts.max_calls)
+    limit = opts.max_fixes if local_only else min(remaining, opts.max_fixes)
     selected, report, seen = [], [], set()
     for project in projects:
         path = Path(project["root"])
@@ -77,7 +80,7 @@ def candidates(opts, projects, state, now):
                     elif not local_only and keys & pending:
                         check["reason"] = "review an outstanding patch first"
                     elif keys & seen or (not local_only and keys & cooldown):
-                        check["reason"] = "one call per project in 24 hours"
+                        check["reason"] = "one fix per project in 24 hours"
                     elif len(selected) >= limit:
                         check["reason"] = "round or daily limit, token threshold or unknown usage"
                     else:
@@ -88,7 +91,7 @@ def candidates(opts, projects, state, now):
             summary["reason"] = str(error) if type(error) is ValueError else "cannot inspect this checkout"
     return selected, dict(status="scan", ready=len(selected), projects=report,
                           tokens_last_24h=receipts.tokens_today(rows, now),
-                          remaining_calls=remaining, calls=0, publish=False, merge=False)
+                          remaining_fixes=remaining, calls=0, publish=False, merge=False)
 
 
 def approval_time(opts, now):
@@ -135,17 +138,19 @@ def plan(opts, state, selected, expires):
     code = {p.name: digest(p.read_bytes()) for p in Path(__file__).parent.glob("*.py")}
     common = dict(runtime(opts, state, selected), host=models.identify(opts, state),
                   provider=opts.provider, model=opts.model, effort="medium",
-                  timeout_seconds=180, publish=False, merge=False,
+                  timeout_seconds=180, follow_ups=opts.follow_ups, publish=False, merge=False,
                   expires=expires)
     attempts = []
     for choice in selected:
         scratch = state / choice.key
         attempts.append(dict(choice.pins, prompt=choice.prompt, scratch=str(scratch),
                              receipt=str(scratch / "result.json")))
-    consent = dict(common, cases=attempts, mode="supervised", max_calls=len(attempts),
+    consent = dict(common, cases=attempts, mode="supervised", max_fixes=len(attempts),
+                   max_calls=len(attempts) * (1 + opts.follow_ups),
+                   instructions=models.INSTRUCTIONS, adds=models.ADDS,
                    stop_after_tokens=opts.stop_after_tokens,
-                   cap=opts.max_calls, pilot=digest(encode(code)), manifest=opts.manifest_hash,
-                   budget="One invocation per selected project. Subscription overages may apply. No dollar cap.")
+                   cap=opts.max_fixes, pilot=digest(encode(code)), manifest=opts.manifest_hash,
+                   budget="Up to max_calls model requests. Subscription overages may apply. No dollar cap.")
     token = f"{expires}-{digest(encode(consent))}"
     return dict(consent, status="plan", approval=token), common
 
@@ -161,11 +166,13 @@ def execute(opts, state, choice_list, plan_data, common):
         check_stop(state / "STOP")
         if time.time() >= common["expires"]:
             break
-        remaining, pending, recent = receipts.capacity(list(receipts.records(state)), int(time.time()),
-                                                       opts.stop_after_tokens)
+        rows, now = list(receipts.records(state)), int(time.time())
+        remaining, pending, recent = receipts.capacity(rows, now, opts.stop_after_tokens)
         if not remaining or receipts.scopes(item) & (pending | recent):
             break
         spec = dict(item, **common, approval=opts.approve)
+        if opts.stop_after_tokens is not None:
+            spec["token_room"] = opts.stop_after_tokens - receipts.tokens_today(rows, now)
         result = job.run(opts, spec, choice.source, selection=choice)
         results.append(dict(result, id=choice.key))
         if result["calls"] and not receipts.metered(result):

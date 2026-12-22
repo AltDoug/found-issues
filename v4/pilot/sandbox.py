@@ -37,20 +37,13 @@ def identify(image, directory, stop=None):
     return dict(command=command, id=entry["Id"], script=digest(SCRIPT.read_bytes()))
 
 
-def check(spec, data, edit):
+def launch(spec, payload):
     directory = Path(spec["scratch"])
     stop = Path(spec["stop_file"])
     runtime = identify(spec["image"], directory, stop)
     script = SCRIPT.read_bytes()
-    if (runtime != spec["runtime"] or digest(script) != runtime["script"]
-            or digest(base64.b64decode(data["runner"])) != spec["linux"]):
+    if runtime != spec["runtime"] or digest(script) != runtime["script"]:
         raise ValueError("runner changed")
-    # Keep agent paths, actual remotes, account data and other host context
-    # out of both the image and proposal. All project data travels over stdin.
-    headers = {k: spec[k] for k in ("test", "case", "expect", "issue", "tree", "version", "guard")}
-    if "files" in data:
-        headers["source_executable"] = spec["source_executable"]
-    payload = encode(dict(data, spec=headers, edit=edit))
     name = "fi-proof-" + secrets.token_hex(16)
     command = ["run", "--rm", "-i", "--init", "--name", name,
                "--log-driver=none", "--no-healthcheck",
@@ -67,7 +60,7 @@ def check(spec, data, edit):
         client = [*runtime["command"], "--config", config]
         env = dict(environment(), HOME=config)
         try:
-            return decode(invoke([*client, *command], cwd=directory, env=env, data=payload,
+            return decode(invoke([*client, *command], cwd=directory, env=env, data=encode(payload),
                                  stop=stop, seconds=155, label="isolated check"))
         except BaseException:
             # We know the job's random name before Docker creates its ID file.
@@ -77,3 +70,21 @@ def check(spec, data, edit):
             if cleanup.returncode and b"No such container" not in cleanup.stderr:
                 raise ValueError(f"could not confirm removal of {name}") from None
             raise
+
+
+def check(spec, data, edit):
+    if digest(base64.b64decode(data["runner"])) != spec["linux"]:
+        raise ValueError("runner changed")
+    # Keep agent paths, actual remotes, account data and other host context
+    # out of both the image and proposal. All project data travels over stdin.
+    headers = {k: spec[k] for k in ("test", "case", "expect", "issue", "tree", "version", "guard")}
+    if "files" in data:
+        headers["source_executable"] = spec["source_executable"]
+    return launch(spec, dict(data, spec=headers, edit=edit))
+
+
+def observe(spec, files, edit):
+    """Collect visible test output in a container that never holds the guard or ledger."""
+    names = (spec["issue"]["path"], spec["test"])
+    headers = dict(test=spec["test"], issue=dict(path=names[0]), source_executable=spec["source_executable"])
+    return launch(spec, dict(observe=True, files={n: files[n] for n in names}, spec=headers, edit=edit)).get("output")

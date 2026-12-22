@@ -12,6 +12,7 @@ from .process import decode, digest, encode
 
 DAY = 86400
 LIMIT = 4
+MAX_CALLS = 3
 ID = re.compile("[a-f0-9]{64}")
 STOP = b"Paused by Found Issues supervised mode\n"
 IN_PROGRESS = {"checking", "request_reserved", "verifying"}
@@ -48,7 +49,7 @@ def records(root):
         row = decode(cases.read_owned(receipt, 2**20))
         if row.get("mode") != "supervised":
             continue
-        if (type(row["calls"]) is not int or row["calls"] not in (0, 1)
+        if (type(row["calls"]) is not int or not 0 <= row["calls"] <= MAX_CALLS
                 or not ID.fullmatch(row["project"]) or type(row["started"]) is not int
                 or (row["calls"] and type(row["reserved"]) is not int)):
             raise ValueError("ambiguous supervised receipt")
@@ -116,8 +117,8 @@ def status(root):
     available, outstanding, _ = capacity(rows, now)
     durable = sum(r.get("outcome") == "held" for r in rows)
     paused = os.path.lexists(root / "STOP")
-    return dict(status="status", paused=paused, busy=busy, remaining_calls=0 if paused or busy else available,
-                attempts=len(rows), calls=len(calls), usage=usage,
+    return dict(status="status", paused=paused, busy=busy, remaining_fixes=0 if paused or busy else available,
+                attempts=len(rows), calls=sum(r["calls"] for r in calls), usage=usage,
                 interrupted=sum(r["status"] == "interrupted" for r in rows),
                 blocked_before_call=sum(not r["calls"] and r["status"] not in IN_PROGRESS for r in rows),
                 calls_without_review=sum(r["status"] not in IN_PROGRESS | {"review"} for r in calls),

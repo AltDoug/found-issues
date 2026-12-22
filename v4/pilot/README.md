@@ -80,14 +80,15 @@ The first command checks the signed-in account and local Docker image.
 It can contact the provider for account information. It neither asks a
 model to propose a patch nor runs project tests. Read the entire plan,
 including `prompt`, model, paths, expiration and `stop_file`. Treat it as
-private. A proposal shares the issue, up to 65 source lines, the selected
-test file, case and expected error with that provider. The prompt limit
-is 12 KiB. The guard file is omitted. Stop if any of that data should
-stay local.
+private. A proposal shares the issue, up to 16,000 bytes of the source
+file, the selected test file, case and expected error with that provider.
+Test output stays local. The prompt limit is 32 KiB. The guard file is
+omitted. Stop if any of that data should stay local.
 
-**One invocation is the entire budget.** Providers can charge overages,
-use internal retries and add context. The cap does not guarantee a fixed
-token count or dollar amount. No automatic fallback or second proposal
+**One invocation is the entire budget.** The pilot removes the host's own
+instructions, skills and tools from the request. Providers can still
+charge overages and use internal retries. The cap does not guarantee a
+fixed token count or dollar amount. No automatic fallback or second proposal
 is allowed. To proceed, personally copy the plan's `approval` value
 into `approval` below and rerun this exact request within 15 minutes.
 
@@ -132,4 +133,5 @@ reads, and output. A null value is unknown.
 
 The [pilot tests](../tests/test_pilot.py) and
 [host tests](../tests/test_pilot_hosts.py) exercise these rules without
-calling a live model.
+calling a live model. The [session tests](../tests/test_pilot_session.py)
+use stand-in hosts.

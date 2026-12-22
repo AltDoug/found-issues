@@ -28,45 +28,14 @@ open("orphan", "w").close()
             time.sleep(0.8)
             self.assertFalse((Path(folder) / "orphan").exists())
 
-    def test_usage_is_normalized_without_counting_cache_reads_twice(self):
-        events = [
-            dict(type="item.completed", item={"type": "agent_message", "text": "{}"}),
-            dict(type="turn.completed", usage=dict(input_tokens=95, cached_input_tokens=55, output_tokens=7))]
-        self.assertEqual(("{}", [40, 55, 7]), models.response("codex", "\n".join(map(json.dumps, events))))
-        data = dict(num_turns=1, status="SUCCESS", result="{}", response="{}",
-                    usage=dict(input_tokens=40, output_tokens=7, cache_read_tokens=55))
-        data.update(usage=dict(input_tokens=30, output_tokens=7, cache_read_input_tokens=55,
-                               cache_creation_input_tokens=10))
-        self.assertEqual(("{}", [40, 55, 7]), models.response("claude", json.dumps(data)))
-        for value in (-1, 0.25, True):
-            data["usage"]["input_tokens"] = value
-            with self.assertRaises(ValueError):
-                models.response("claude", json.dumps(data))
-
-    def test_tool_use_or_multiple_turns_is_not_a_proposal(self):
-        events = [
-            dict(type="item.completed", item={"type": "command_execution"}),
-            dict(type="item.completed", item={"type": "agent_message", "text": "{}"}),
-            dict(type="turn.completed", usage=dict(input_tokens=95, cached_input_tokens=55, output_tokens=7))]
-        with self.assertRaises(models.Rejected) as err:
-            models.response("codex", "\n".join(map(json.dumps, events)))
-        self.assertEqual([40, 55, 7], err.exception.usage)
-        data = dict(num_turns=1, status="SUCCESS", result="{}", response="{}",
-                    usage=dict(input_tokens=40, output_tokens=7, cache_read_input_tokens=55,
-                               server_tool_use=dict(web_search_requests=1)))
-        with self.assertRaises(models.Rejected) as err:
-            models.response("claude", json.dumps(data))
-        self.assertEqual([40, 55, 7], err.exception.usage)
-        data["usage"]["server_tool_use"]["web_search_requests"] = 0
-        self.assertEqual(("{}", [40, 55, 7]), models.response("claude", json.dumps(data)))
-        with self.assertRaises(models.Rejected):
-            models.response("claude", json.dumps(dict(data, num_turns=2)))
-
     def test_exact_edit_or_abstain_only(self):
-        self.assertIsNone(models.proposal("{}"))
+        for answer in ("{}", '{"old":"","new":""}'):
+            self.assertIsNone(models.proposal(answer))
         self.assertEqual({"old": "a", "new": "b"},
                          models.proposal('```json\n{"old":"a","new":"b"}\n```'))
-        for value in ('{"old":"a","new":4}', '{"old":"a","new":"b","more":2}', 'yes',
+        self.assertEqual({"old": "a", "new": "b"},
+                         models.proposal('Here is the fix.\n\n```json\n{"old":"a","new":"b"}\n```\nDone.'))
+        for value in ('```\n{"old":"a","new":"b"}\n```\n```\n{"old":"a","new":"c"}\n```', '{"old":"a","new":4}', '{"old":"a","new":"b","more":2}', 'yes',
                       '{"old":"a","new":"b","new":"c"}', '{"old":"a","new":"' + "x"*65536 + '"}'):
             with self.assertRaises(ValueError):
                 models.proposal(value)
@@ -76,11 +45,13 @@ open("orphan", "w").close()
                                      "GOOGLE_API_KEY": "sentinel", "CUSTOM": "sentinel"}):
             self.assertNotIn("sentinel", models.environment(Path("/tmp")).values())
         codex = models.arguments("codex", "/tmp/client", "chosen")
-        for item in ("--ignore-user-config", "--ephemeral", "read-only", "shell_tool", "hooks"):
+        for item in ("notify=[]", "project_doc_max_bytes=0", "shell_tool", "hooks", "plugins"):
             self.assertIn(item, codex)
         claude = models.arguments("claude", "/tmp/client", "chosen")
         self.assertEqual("", claude[claude.index("--tools")+1])
         self.assertEqual("1", claude[claude.index("--max-turns")+1])
+        for item in ("--safe-mode", "--restricted", "--strict-mcp-config", "--no-session-persistence"):
+            self.assertIn(item, claude)
         self.assertIn('cli_auth_credentials_store="keyring"',
                       models.arguments("codex", "/tmp/client", "chosen", "keyring"))
         with self.assertRaises(ValueError):
