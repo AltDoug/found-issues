@@ -70,6 +70,13 @@ establish the identity of a publisher.
 
 ## Apple distribution
 
+This step covers the prebuilt command-line program inside a downloadable
+Mac plugin. It helps Gatekeeper verify the publisher and check the download.
+It involves no Mac App Store listing. Local builds and the Linux archives
+can be tested independently. An Apple developer account alone does not
+confirm that this Mac has a usable [Developer ID certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
+and its private key. Check with `security find-identity -v -p codesigning`.
+
 Use an authorized Mac and an existing Developer ID Application identity.
 Sign the final executable with a secure timestamp and the hardened runtime.
 Submit a ZIP containing that signed executable to Apple's notary service
@@ -95,14 +102,12 @@ the build private. Never ask testers to disable Gatekeeper.
 ## Before publishing
 
 1. On each target, set `FI_PREVIEW` to the absolute final executable path
-   (including the signed bytes on Mac). For each host run the
-   [host check](README.md#local-plugin-checks) with `--archive FILE` for
-   that exact host and platform. Repeat with both `--archive FILE` and
-   `--legacy PATH`. Check fresh-session recall, a reviewed patch, removal,
-   rollback and ledger preservation.
-2. Check the [trial results](TRIALS.md) against the [beta criteria](BETA.md).
-   Count failed, skipped and unverified work separately. Review actual
-   host trust prompts and first-time users' results.
+   (including the signed bytes on Mac). Run the [six local checks](BETA.md#install-upgrade-and-roll-back)
+   against the final archives. Check actual host trust prompts and
+   fresh-session recall separately. Never grant trust on a user's behalf.
+2. Check the [trial results](TRIALS.md) against the [tracking and repair
+   criteria](BETA.md#matched-tasks). Count failed, skipped and unverified
+   work separately. Only make usability claims backed by direct observations.
 3. Check release versions, changelog, compatibility notes, recovery steps,
    signed artifacts and marketplace entries together. Obtain release
    approval before creating a public version or changing the catalog.

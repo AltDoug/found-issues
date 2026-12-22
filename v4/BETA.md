@@ -1,32 +1,64 @@
-# Private beta checklist
+# Validate the preview locally
 
-Keep the preview in a separate profile and a disposable project. Use builds
-with independently checked hashes. Get consent for any model use. Use no
-remotes or live automation in the onboarding exercise. No plugin collects
-these observations. Keep individual records outside Git.
+Run the installation checks yourself on each supported platform. You
+need no other testers, account sign-ins or model calls for these checks.
+Use trusted builds with independently checked hashes. Keep project data
+and individual trial records outside Git. The plugin collects no results.
+
+## Install, upgrade and roll back
+
+Use the [three local archives](README.md#try-a-local-archive) for the
+current platform and the three host CLIs on PATH. From a trusted source
+checkout containing the 3.16.1 release commit, set `archives` to the
+archive directory and `FI_PREVIEW` to the absolute path of the verified
+executable used to build them. This also needs Python 3.9+, Bash, Git,
+tar, jq and the 3.x prerequisites.
+
+```bash
+set -euo pipefail
+export FI_PREVIEW="${FI_PREVIEW:?Set FI_PREVIEW to the verified executable}"
+legacy="$(mktemp -d)"
+git archive 229e9022c04aa5ddf634ace139e5507312a9f7c5 | tar -xf - -C "$legacy"
+python3 -B v4/tests/hosts.py all --archive "$archives" --legacy "$legacy"
+```
+
+Require six passing checks per platform. Each host gets two separate
+temporary profiles and local projects without remotes. The runner compares
+each archive with a reconstruction before unpacking it. It removes the
+profiles on exit. You can remove the extracted 3.16.1 copy afterward.
+
+- **Fresh install.** Start without a ledger. Record one bug twice, find it
+  once in a fresh process and recover the exact evidence after uninstall.
+- **Upgrade.** Log a bug with 3.16.1 in a path containing a space. Upgrade,
+  confirm the old record survives without duplication, add a second bug,
+  roll back and check both records. Write a third bug with 3.16.1 and
+  recover all three after uninstall. Preserve the queue marker, Git
+  settings and unrelated Codex hook.
+- **Both paths.** Check the installed command, replay file events across
+  two session IDs, reject an incomplete fix and independently apply and
+  test the accepted diff in a copy. Keep the original project unchanged
+  except for the intended records.
+
+Stop on any failed or missing check. These exercises verify the plugin
+managers and event handlers. They cannot tell whether a host will trust
+and deliver events, or how easily a new user can complete setup. Check
+those separately and leave unobserved behavior marked unknown.
+
+## Use it on your projects
+
+Run `fi4 upgrade` in the profile that ran 3.x. Compare `fi4` and
+`fi4 list --path FILE` with known issues in the existing Markdown. Use
+`fi4 review next` to check eligibility. If earlier work overlaps, leave
+that queue alone. Use only one version at a time to write to a ledger.
+For a rehearsal, use a historical revision in a separate
+disposable project with no remote. Never count a rehearsal as a landed fix.
+Get explicit approval before any [model call](pilot/README.md).
 
 The [tracking and repair experiments](TRIALS.md#tracking-and-repair-experiments)
 tested a structured task and historical examples. Keep those diagnostics
 separate from first-time installs and seven-day outcomes. The
 [tracking replay](../evals/tracking/README.md) and
 [reference checks](../evals/repairs/README.md) run without paid calls.
-
-## First five minutes
-
-Give each newcomer only the right archive, the verified checksum and
-this task. Start the timer when they have the files.
-
-> Install the preview in your test profile. Record a reproducible issue.
-> Open a fresh session in the same project. Find the location and explain
-> what happened. Then remove the preview without losing the issue.
-
-Observe silently. Stop on an unexpected write, permission request the tester
-doesn't understand, or a possible charge outside the agreed test. Count one
-first attempt per person, including abandoned attempts. Score retrieval only
-after a fresh host session identifies the correct location and evidence.
-Set `recovered` only for that success. Note any removal failure in the
-private trial log. Keep the beta small until at least 10 newcomers across
-all three hosts have tried it and 90% succeed unaided within 300 seconds.
 
 ## Matched tasks
 
@@ -57,7 +89,12 @@ Run `python3 -B v4/tests/beta.py < /path/to/observations.jsonl` from the
 source checkout. Python 3.9+ suffices. The scorer only reads standard input
 and prints aggregate counts. It ships in none of the plugin archives.
 
-Use one JSON object per line. These **fictional** examples show the shapes.
+Use one JSON object per line. Optional `install` observations describe a
+person's first attempt to install, record and find the exact issue in a
+fresh host session. Count abandoned attempts too. The scorer reports the
+number who finished unaided within five minutes. There is no recruitment
+quota or pass threshold. Never enter automated checks as people.
+These **fictional** examples show the shapes.
 
 ```jsonl
 {"kind":"install","host":"codex","id":"person-1","incidents":0,"seconds":251,"recovered":true,"helped":false}

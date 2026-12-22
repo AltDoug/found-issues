@@ -36,9 +36,8 @@ def onboarding(rows):
         host["tested"] += 1
         host["unaided"] += count(row["seconds"]) <= 300 and recovered and not helped
     passed = sum(h["unaided"] for h in totals.values())
-    covered = len(rows) >= 10 and all(h["tested"] for h in totals.values())
-    target = passed * 10 >= len(rows) * 9 if covered else None
-    return dict(tested=len(rows), unaided=passed, by_host=totals, meets_target=target)
+    # Optional human observations are independent of the local package checks.
+    return dict(tested=len(rows), unaided=passed, by_host=totals)
 
 
 def captures(rows, arm, seeded):

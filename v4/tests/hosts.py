@@ -1,7 +1,7 @@
 """Manual, local installation checks. Never send a prompt or change a real profile.
 
-Run one host at a time, with its signed-out CLI on PATH. Optional --legacy
-takes a trusted local copy of the 3.16.1 runtime for a round trip.
+Run a single host or use 'all' for a fresh install and an upgrade on
+each host. --legacy takes a trusted local copy of the 3.16.1 runtime.
 """
 import argparse
 import hashlib
@@ -15,13 +15,16 @@ import sys
 import tempfile
 
 from examples import ISSUE, REGRESSION, SOURCE
+from test_recall import event as file_event
 from test_tracking import BIN
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from distribute import bundle, target
-from package import HOSTS, MARKET, catalog, stage
+from package import HOSTS, MARKET, VERSION, catalog, stage
 
 NAME = "found-issues@" + MARKET
+OLD_ISSUE = "old reader.py:4 — observed two rows where three were expected"
+ROLLBACK_ISSUE = "reader.py:1 — recorded after restoring the earlier version"
 
 
 def sha(path):
@@ -88,8 +91,9 @@ def unpack(root, host, artifact):
 
 
 class Profile:
-    def __init__(self, root, host, artifact=None):
+    def __init__(self, root, host, artifact=None, *, upgrading=False):
         self.host = host
+        self.upgrading = upgrading
         self.home = root / "test home"
         self.market = root / "local market"
         self.home.mkdir(mode=0o700)
@@ -135,26 +139,29 @@ class Guard(unittest.TestCase):
     def test_only_lf_separates_rows(self):
         self.assertEqual(rows("A\u2028B"), ["A\u2028B"])
 ''')
-        git("add", "reader.py", "test_rows.py", "test_guard.py")
+        files = ["reader.py", "test_rows.py", "test_guard.py"]
+        if self.upgrading:
+            (self.base / "old reader.py").write_text(SOURCE)
+            files.append("old reader.py")
+            git("config", "found-issues.autofix", "true")
+        git("add", *files)
         git("-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "-qm", "seed")
-        git("config", "found-issues.autofix", "true")
         git("worktree", "add", "--detach", "-q", self.repo, "HEAD")
         assert (self.repo / ".git").is_file() and not git("remote")
-        queue = self.home / ".claude/found-issues/autofix/queue/test-marker"
-        queue.parent.mkdir(parents=True)
-        queue.write_text("pending work")
         self.ledger = self.repo / "docs/found-issues.md"
-        self.ledger.parent.mkdir()
-        self.ledger.write_text("# Existing history\n\n")
-        self.keep = {p: sha(p) for p in (self.base / ".git/config", self.ledger, queue,
-                                         self.repo / "reader.py", self.repo / "test_rows.py",
-                                         self.repo / "test_guard.py")}
+        keep = [self.base / ".git/config", *(self.repo / name for name in files)]
+        if self.upgrading:
+            queue = self.home / ".claude/found-issues/autofix/queue/test-marker"
+            queue.parent.mkdir(parents=True)
+            queue.write_text("pending work")
+            keep.append(queue)
+        self.keep = {p: sha(p) for p in keep}
         self.checkout = self.checkout_state()
 
     def checkout_state(self):
         return tuple(self.run("git", *args, cwd=self.repo) for args in (
             ("rev-parse", "HEAD"), ("ls-files", "--stage", "-z"),
-            ("status", "--porcelain", "-uall", "-z")))
+            ("status", "--porcelain", "-uall", "-z", "--", ".", ":(exclude)docs/found-issues.md")))
 
     def plugin(self, *args):
         return self.run(self.host, "plugin", *args)
@@ -212,24 +219,68 @@ class Guard(unittest.TestCase):
 
         def cli(*args, **options):
             return self.run(exe, *args, cwd=self.repo, **options)
-        assert b"paused" in cli()
-        assert b"Recorded" in cli("log", ISSUE)
+        if self.upgrading:
+            assert b"paused" in cli()
+            old = json.loads(cli("list", "--summary", "--path", "old reader.py"))
+            assert old["open"] == 1 and old["items"][0]["blocked"]
+            assert b"Already recorded" in cli("log", OLD_ISSUE)
+            self.unchanged()
+        else:
+            assert b"No open issues" in cli() and not self.ledger.exists()
+        assert b"Tracking only. No automatic fixes or merges." in cli()
+        assert b"No PR or merge permission." in cli("upgrade")
+        self.unchanged()
+        ticket = self.record(cli)
+        self.recover(exe)
+        self.recall(cli)
+        self.prove_fix(cli, ticket)
+
+    def record(self, cli):
+        before = self.ledger.read_bytes() if self.ledger.exists() else b""
+        assert b"Recorded. No fix scheduled." in cli("log", ISSUE)
+        assert self.ledger.read_bytes().startswith(before)
         self.keep[self.ledger] = sha(self.ledger)
         assert b"Already recorded" in cli("log", ISSUE)
         summary = json.loads(cli("list", "--summary", "--path", "reader.py",
                                  env=dict(self.env, PATH="/nonexistent")))
         assert summary["open"] == 1 and summary["items"][0]["line"] == 4
-        preflight = json.loads(cli("review", "3"))
+        preflight = json.loads(cli("review", str(summary["items"][0]["line_no"])))
         assert preflight["status"] == "candidate" and preflight["permissions"] == []
         assert preflight["background_calls"] == 0 and preflight["verified"] is None
         assert json.loads(cli("review", "next")) == preflight
-        self.prove_fix(cli, preflight["ticket"])
+        return preflight["ticket"]
+
+    def recover(self, exe, *, rolled_back=False):
+        rows = json.loads(self.run(exe, "list", "--json", "--status", "all", cwd=self.repo,
+                                   env=dict(self.env, PATH="/nonexistent")))
+        expected = [OLD_ISSUE, ISSUE] if self.upgrading else [ISSUE]
+        if rolled_back:
+            expected.append(ROLLBACK_ISSUE)
+        assert [f"{r['path']}:{r['line']} — {r['symptom']}" for r in rows] == expected
+        assert all(r["status"] == "open" for r in rows)
+
+    def recall(self, cli):
         msg = (dict(hookEventName="SessionStart", conversationId="probe") if self.host == "agy"
                else dict(hook_event_name="SessionStart", session_id="probe"))
         event = json.dumps(dict(msg, cwd=str(self.repo))).encode()
         first = json.loads(cli("hook", data=event))
         assert "Found Issues" in str(first) and "reader.py" not in str(first)
         assert not cli("hook", data=event)
+        # Replay host events in new processes. Never grant hook trust to run a test.
+        for session in ("probe", "another"):
+            info = file_event(self.host, self.repo, "reader.py")
+            info["conversationId" if self.host == "agy" else "session_id"] = session
+            for repeated in (False, True):
+                notice = cli("hook", data=json.dumps(info).encode())
+                if self.host == "agy":
+                    assert not notice
+                    pre = dict(hookEventName="PreInvocation", conversationId=session, cwd=str(self.repo))
+                    notice = cli("hook", data=json.dumps(pre).encode())
+                if repeated:
+                    assert not notice
+                else:
+                    message = str(json.loads(notice))
+                    assert "· 1 open " in message and "receives two" not in message
 
     def prove_fix(self, cli, ticket):
         start = ["fix", ticket, "--case", "test_rows.Rows.test_keep_unterminated_row",
@@ -343,8 +394,24 @@ class Missing(unittest.TestCase):
             self.unchanged()
             if old:
                 assert len(list(dest.rglob("SKILL.md"))) > 1 or (dest / "commands").is_dir()
-                if i == 0 and self.host == "codex":
-                    self.codex_transition(dest)
+                exe = dest / "bin/found-issues"
+                if i == 0:
+                    if self.host == "codex":
+                        self.codex_transition(dest)
+                    self.run(exe, "log", "--manual", "check the original rows", OLD_ISSUE, cwd=self.repo)
+                    assert OLD_ISSUE in self.ledger.read_text()
+                    self.keep[self.ledger] = sha(self.ledger)
+                else:
+                    # 3.x truncates paths with spaces in JSON. Its raw Markdown must survive.
+                    old_row, new_row = json.loads(self.run(exe, "list", "--json", cwd=self.repo))
+                    assert OLD_ISSUE in old_row["raw"] and ISSUE in new_row["raw"]
+                    assert new_row["path"] == "reader.py" and new_row["line"] == 4
+                    self.unchanged()
+                    before = self.ledger.read_bytes()
+                    self.run(exe, "log", ROLLBACK_ISSUE, cwd=self.repo)
+                    assert self.ledger.read_bytes().startswith(before)
+                    self.keep[self.ledger] = sha(self.ledger)
+                    self.recover(BIN, rolled_back=True)
             else:
                 self.check(dest)
             self.unchanged()
@@ -358,29 +425,47 @@ class Missing(unittest.TestCase):
             assert self.local_catalogs() == [] and self.source.is_dir()
             print(self.host, "test catalog removed", flush=True)
         self.unchanged()
+        self.recover(BIN, rolled_back=self.upgrading)
+        self.unchanged()
         print(self.host, "unregistered, retained cache", dest.exists(), flush=True)
 
     def unchanged(self):
+        assert not self.ledger.is_symlink() and self.ledger.exists() == (self.ledger in self.keep)
         assert self.keep == {p: sha(p) for p in self.keep}
         assert self.checkout_state() == self.checkout
 
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("host", choices=HOSTS)
-    args.add_argument("--archive", type=Path, help="archive made with this local build")
+    args.add_argument("host", choices=[*HOSTS, "all"])
+    args.add_argument("--archive", type=Path, help="local archive file, or directory for 'all'")
     args.add_argument("--legacy", type=Path, help="trusted 3.16.1 runtime only")
     opts = args.parse_args()
     if not __debug__:
         args.error("Assertions must be enabled.")
-    if not shutil.which(opts.host):
-        args.error("Install the requested host first.")
+    all_hosts = opts.host == "all"
+    if all_hosts and not (opts.archive and opts.archive.is_dir() and opts.legacy):
+        args.error("'all' requires --archive DIRECTORY and --legacy DIRECTORY.")
+    hosts = list(HOSTS) if all_hosts else [opts.host]
+    for host in hosts:
+        if not shutil.which(host):
+            args.error(f"Install {host} first.")
     if opts.legacy:
         manifest = opts.legacy / ".claude-plugin/plugin.json"
         if json.loads(manifest.read_text())["version"] != "3.16.1" or (opts.legacy / ".git").exists():
             args.error("Use a clean extracted 3.16.1 runtime without .git.")
-    with tempfile.TemporaryDirectory(prefix="found issues test ") as tmp:
-        Profile(Path(tmp).resolve(), opts.host, opts.archive).cycle(opts.legacy)
+    if all_hosts:
+        platform = target(BIN, sha(BIN))
+    for host in hosts:
+        archive = opts.archive
+        if all_hosts:
+            archive = archive / f"found-issues-{VERSION}-{host}-{platform}.tar.gz"
+        for legacy in ([None, opts.legacy] if all_hosts else [opts.legacy]):
+            print(host, "upgrade and rollback" if legacy else "fresh install", flush=True)
+            with tempfile.TemporaryDirectory(prefix="found issues test ") as tmp:
+                Profile(Path(tmp).resolve(), host, archive, upgrading=bool(legacy)).cycle(legacy)
+    if all_hosts:
+        print(f"{2 * len(hosts)} local installation checks passed on {platform}.")
 
 
 if __name__ == "__main__":

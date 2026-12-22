@@ -31,27 +31,27 @@ def fix(n):
 class Beta(unittest.TestCase):
     def test_no_data_means_no_claim(self):
         data = score([], NOW)
-        self.assertIsNone(data["onboarding"]["meets_target"])
+        self.assertEqual(0, data["onboarding"]["tested"])
+        self.assertNotIn("meets_target", data["onboarding"])
         for host in ("claude", "codex", "agy"):
             info = data[host]
             self.assertIsNone(info["tracking"]["meets_target"])
             self.assertIsNone(info["fixes"]["token_savings"])
             self.assertEqual(0, info["fixes"]["eligible"])
 
-    def test_first_attempts_only_and_incidents_stay_visible(self):
+    def test_optional_first_attempts_are_descriptive_and_incidents_stay_visible(self):
         tests = [row("install", n, seconds=300, recovered=True, helped=False)
                  for n in range(10)]
         tests[-1]["helped"] = True
         tests[-1]["host"] = "agy"
-        self.assertIsNone(score(tests, NOW)["onboarding"]["meets_target"])
         tests[3]["host"] = "claude"
         self.assertEqual(8, score(tests, NOW)["onboarding"]["by_host"]["codex"]["tested"])
-        self.assertIsNone(score(tests[:-1], NOW)["onboarding"]["meets_target"])
-        self.assertTrue(score(tests, NOW)["onboarding"]["meets_target"])
+        self.assertEqual(9, score(tests, NOW)["onboarding"]["unaided"])
+        self.assertNotIn("meets_target", score(tests, NOW)["onboarding"])
         tests[0]["seconds"] = 301
         tests[2]["incidents"] = 1
         self.assertEqual(8, score(tests, NOW)["onboarding"]["unaided"])
-        self.assertFalse(score(tests, NOW)["onboarding"]["meets_target"])
+        self.assertNotIn("meets_target", score(tests, NOW)["onboarding"])
         self.assertEqual(1, score(tests, NOW)["codex"]["incidents"])
         with self.assertRaises(ValueError):
             score(tests + [dict(tests[0], host="claude")], NOW)
