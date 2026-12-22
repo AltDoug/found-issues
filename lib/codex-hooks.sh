@@ -20,12 +20,14 @@
 
 # === Subcommands: install-codex-hooks / uninstall-codex-hooks ===
 #
-# Codex CLI 0.144.5 removed the plugin_hooks feature (ledger:
-# .codex-plugin/plugin.json:14) — a plugin's own hooks.json manifest
-# pointer never loads there. The stable alternative is Codex's user-level
-# hooks file, $CODEX_HOME/hooks.json (the `hooks` feature, which stayed
-# stable). This installer merges found-issues' own hook entries into that
-# file, preserving every entry that isn't ours.
+# Codex CLI 0.144.5 stopped loading a plugin's own hooks (ledger:
+# .codex-plugin/plugin.json:14) and 0.179.0 loads them again. Ours go in
+# Codex's user-level hooks file, $CODEX_HOME/hooks.json, in every version:
+# trust in a plugin's hooks is void after each update, and hooks/hooks.json
+# names Claude Code's tools. The Codex manifest therefore points at the
+# empty hooks/codex.json, or each hook would run twice (3.16.2). This
+# installer merges found-issues' own hook entries into the user file,
+# preserving every entry that isn't ours.
 #
 # Ownership rule for "is this entry ours?": its command string starts
 # with our literal sentinel prefix, `env FOUND_ISSUES_HARNESS=codex `
@@ -387,7 +389,7 @@ cmd_uninstall_codex_hooks() {
 # === Codex wiring check (2.10.0) ===
 #
 # found-issues can sit installed in Codex for months with no hook ever firing:
-# Codex dropped plugin-shipped hooks in 0.144.5, `install-codex-hooks` is a
+# the plugin registers no Codex hooks itself, `install-codex-hooks` is a
 # manual step, and Codex silently skips hook entries nobody has trusted via
 # its /hooks review. Observed 2026-10-03 on the author's own machine (plugin
 # 2.8.0 enabled, zero entries in ~/.codex/hooks.json). doctor and the Claude

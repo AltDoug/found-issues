@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # tests/cli-codex-hooks.bats — install-codex-hooks / uninstall-codex-hooks
 #
-# Codex CLI 0.144.5 removed plugin_hooks (ledger: .codex-plugin/plugin.json:14),
-# so found-issues hooks must be installed into Codex's stable user-level
+# The plugin registers no Codex hooks itself (see lib/codex-hooks.sh), so
+# found-issues hooks must be installed into Codex's stable user-level
 # $CODEX_HOME/hooks.json instead. These tests exercise the merge/strip
 # logic in bin/found-issues directly (no real Codex binary required).
 

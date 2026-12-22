@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.16.2] - 2026-12-22
+
+### Fixed
+- Codex no longer lists every Found Issues hook twice. Codex 0.179.0 loads a plugin's own hooks again, next to the ones `found-issues install-codex-hooks` writes. Trusting both ran each hook twice and added the rules to a session twice. The plugin now registers none in Codex, so your existing user entries keep working and need no new review. If you only trusted the plugin entries, run `found-issues install-codex-hooks` once and review the new entries in `/hooks`.
+
 ## [3.16.1] - 2026-12-20
 
 ### Fixed

@@ -79,9 +79,8 @@ fi_cli="$fi_root/bin/found-issues" &&
 "$fi_cli" install-codex-hooks --codex-home "${CODEX_HOME:-$HOME/.codex}"
 ```
 
-Start a fresh Codex session and open `/hooks`. For 3.x, review the **user**
-entries that start with `env FOUND_ISSUES_HARNESS=codex`. These include
-Codex patch handling. Leave the duplicate plugin entries off. Trust only
+Start a fresh Codex session and open `/hooks`. Review the nine **user**
+entries that start with `env FOUND_ISSUES_HARNESS=codex`. Trust only
 commands you recognize. Use `$fi-status` to check the shared Markdown ledger.
 
 To check wiring and trust from the same terminal, run
@@ -291,7 +290,7 @@ and a Windows regression report is welcome.
 
 ## Status
 
-**v3.16.1** — opt-in auto-fix and auto-sweep on top of the ledger;
+**v3.16.2** — opt-in auto-fix and auto-sweep on top of the ledger;
 actively developed and dogfooded (this repo's own ledger is maintained by
 the plugin). End-to-end runtime probes exercise the generated statusline
 shims against synthetic Claude Code stdin on every CI run, and stand-in

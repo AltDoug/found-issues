@@ -179,14 +179,17 @@ The hook *scripts* themselves are shared, not adapted — every script in
 `hooks/` runs unmodified on both harnesses; the same JSON payload shape
 arrives on stdin either way. Registration differs, though: on Claude
 Code, `hooks/hooks.json` (the plugin manifest) auto-wires them at
-install time. On Codex, that path is dead — Codex CLI 0.144.5 removed
-the `plugin_hooks` feature, so a plugin's `hooks.json` pointer never
-loads (`.codex-plugin/plugin.json`'s `"hooks"` key is inert there). The
-same scripts still work on Codex; they just have to be registered a
-different way: `found-issues install-codex-hooks` writes six hook
-entries (SessionStart, the format enforcer, the branch-delete guard, the
-PostToolUse annotator, first-touch and the Stop nudge) into Codex's own
-stable user-level `$CODEX_HOME/hooks.json`, each command prefixed with
+install time. On Codex the plugin registers none. Codex CLI 0.144.5
+stopped loading a plugin's hooks and 0.179.0 loads them again, but that
+file names Claude Code's tools and Codex voids trust in a plugin's hooks
+at every update. So `.codex-plugin/plugin.json` points at
+`hooks/codex.json`, which is empty. Without the key Codex would find
+`hooks/hooks.json` by itself and run every hook twice. The same scripts
+are registered a different way: `found-issues install-codex-hooks` writes
+nine hook entries (SessionStart, the format enforcer, the branch-delete
+guard, the PostToolUse annotator for Bash and T3 Code's pull-request
+tools, first-touch, the Stop nudge and the prompt reminder) into Codex's
+own stable user-level `$CODEX_HOME/hooks.json`, each command prefixed with
 `env FOUND_ISSUES_HARNESS=codex` so the script self-identifies without
 needing `PLUGIN_DATA` (which a hook run outside the plugin manifest
 never receives). Since 2.10.3 each entry runs a stable shim under
