@@ -912,7 +912,7 @@ sweep_branch() { printf 'fi/sweep/%s-%s' "${SID%%-*}" "${SID##*-}"; }
   sweep_queue
   "$FI_BIN" autofix run "$SID" --engine claude || true
   grep -q '^ship_tries=1$' "$ST/queue/$SID"
-  [ "$(find "$ST/queue" "$ST/done" -type f | wc -l | tr -d ' ')" = 1 ]
+  [ "$(find "$ST/queue" "$ST/done" -type f ! -name ".*" | wc -l | tr -d ' ')" = 1 ]
   ! grep -q '^cont=' "$ST"/queue/* "$ST"/done/* 2>/dev/null || false
   # The retry ships the same commits; the rest waits for the next sweep.
   git config --unset remote.origin.pushurl
@@ -920,7 +920,8 @@ sweep_branch() { printf 'fi/sweep/%s-%s' "${SID%%-*}" "${SID##*-}"; }
   fi_af_item_set "$ST/queue/$SID" wait_next ""
   "$FI_BIN" autofix run "$SID" --engine claude
   grep -q '^result=shipped: PR #[0-9]*, 2 fixed' "$ST/done/$SID"
-  [ "$(find "$ST/queue" "$ST/done" -type f | wc -l | tr -d ' ')" = 1 ]
+  # The detached merge watcher stamps the done item through a hidden temp file.
+  [ "$(find "$ST/queue" "$ST/done" -type f ! -name ".*" | wc -l | tr -d ' ')" = 1 ]
   ! grep -q '^cont=' "$ST"/queue/* "$ST"/done/* 2>/dev/null || false
 }
 

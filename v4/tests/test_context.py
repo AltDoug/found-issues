@@ -105,7 +105,12 @@ class Context(Checkout):
         self.assertIn("2 open", result["additionalContext"])
         self.assertEqual({}, self.hook(self.event))
         self.assertEqual({}, self.hook(dict(self.event, tool_name="Edit")))
-        self.assertIn("hookSpecificOutput", self.hook(dict(self.event, session_id="two")))
+        for other in ("two", "three", "four", "five"):
+            self.assertIn("hookSpecificOutput", self.hook(dict(self.event, session_id=other)))
+            if len(list((self.base / "cache").rglob("*.seen"))) == 2:
+                break
+            # Now and then both sessions hash to one of the 256 slots. The first is forgotten.
+            self.assertIn("hookSpecificOutput", self.hook(self.event))
         self.write_ledger(self.data + b"\n# unrelated edit\n")
         self.assertEqual({}, self.hook(self.event))
         self.write_ledger(self.data.replace(b"UNTRUSTED", b"new symptom"))
