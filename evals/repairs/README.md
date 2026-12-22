@@ -42,7 +42,7 @@ The check rejects a missing case, a skip or a different failure.
    fixing revision's `test` file on the original, candidate and reference
    implementations. Check the surrounding suite for regressions. Record
    every failed, skipped and inconclusive run, including baseline failures.
-   Use the [beta criteria](../../v4/BETA.md) for later merged outcomes.
+   Use the [repair criteria](../../v4/BETA.md#matched-tasks) for later merged outcomes.
 
 The focused files preserve the original trial inputs. For example, the
 visible failure-streak exercise uses a short command hint. The independent

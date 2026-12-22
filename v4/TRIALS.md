@@ -3,6 +3,78 @@
 December 21, 2026. These are development checks. The preview remains outside
 the marketplace. No trial authorized a commit, a push or a merge by a test agent.
 
+## Local installation and recovery
+
+The [local checks](BETA.md#install-upgrade-and-roll-back) passed all six
+scenarios on Apple silicon macOS and all six on emulated x86-64 Debian 12
+with networking disabled in the container. Both used alpha.3 archives,
+Codex 0.179.0 and Antigravity 1.6.1. Claude Code was 2.1.354 on Mac and
+2.1.353 on Linux. These checks sent no model prompts.
+
+Each host started once without a ledger and once with a real 3.16.1
+installation. In the upgrade run, 3.16.1 logged an issue at
+`old reader.py:4`. The preview found the full location without duplicating
+the issue, preserved the manual tag and appended a second record. The
+rollback check read that new record with the old CLI. Its existing JSON
+path truncation for the first record remains a 3.x limitation. After
+rollback, 3.16.1 wrote a third issue. The preview recovered all three
+records from Markdown after removal.
+
+Separately, two disposable copies of existing project histories held
+379 open, deferred and fixed records in total. In each copy we appended
+one issue with 3.16.1, one with the preview and one after rolling back to
+3.16.1. The preview suppressed all six duplicate attempts. Both readers
+returned the original lines and line numbers plus the six new records.
+The existing Markdown in each copy stayed byte-for-byte intact. These
+writes were sequential. The two versions do not share a write lock.
+
+Claude retained a cache after uninstall. Codex showed one enabled skill
+and two untrusted hooks. We replayed events against each installed CLI
+with two session IDs. This checks reminder delivery by the handler and
+repeat suppression. Actual host trust decisions, first-time usability
+and Apple verification of a downloaded binary remain separate checks.
+
+On Mac we also ran the two shell examples from each verified archive's
+`INSTALL.md` in zsh with spaces and non-ASCII characters in the paths.
+Each manager registered the preview. The installed command retrieved
+the demo issue in a fresh process and refused to prepare an edit to the
+uncommitted example. After removal the bundled command recovered the
+same issue and the Markdown was byte-for-byte unchanged.
+
+### Supervised repair rehearsals
+
+We used the published 3.16.1 code and its open `lib/defer.sh:49` report
+in a disposable repository. The preview reproduced an empty `--until=`
+silently deferring an issue. An edit that only handled the inline form
+passed all three focused tests. A separate guard caught `--until ""` and
+the verifier withheld the patch. An edit covering both forms passed the
+three tests and all three guard cases. Applying that patch to another
+copy passed those six cases and 64 existing tests in `cli-defer.bats`,
+`autofix-tags.bats` and `cli-promote-deferred.bats`.
+
+The two edits were supplied for the exercise. This tested the verifier,
+left the issue open and did not cover the report's separate help-text
+request. It contributes no model-quality or landed-fix observation.
+
+We then tested an actual in-progress 3.x proposal for the same issue.
+Its two new tests passed. Replaying its exact change to the parser
+through 4.0 passed the focused suite but failed the separate-argument
+guard above. The verifier produced no patch. We supplied a one-line
+follow-up in a copy of that proposal. It passed three focused cases,
+six separate checks and 66 existing tests after independent replay.
+This was a local review. It left the original worker and branch alone.
+
+In a second project, an old Python issue still marked as needing a
+decision correctly stopped before any attempt. We recreated the choice
+the project subsequently made in a disposable copy. The original fix
+included a comment separated from the code change by an unchanged line.
+The verifier refused that two-part diff. Citing the exact sort key and
+supplying just the one-line correction passed three focused tests and
+three guard cases. Its Python syntax tree matched the historical fix.
+The project's original regression test failed before the edit and passed
+on the replay, the historical fix and a later revision. This tests one
+known correction with synthetic inputs, without any new model proposal.
+
 ## Tracking and repair experiments
 
 **The 4.0 reader recovered more records. The first 4.0 repair prompt

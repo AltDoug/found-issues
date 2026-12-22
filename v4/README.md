@@ -1,5 +1,9 @@
 # Found Issues 4.0 development preview
 
+Found Issues stays inside your coding assistant. Each plugin bundles a
+small command-line program that reads and writes the project's Markdown.
+You don't need to open another app or install Rust to use a built package.
+
 This is an opt-in developer build for disposable checkouts. The marketplace
 plugin, its settings and the [3.x CLI](../bin/found-issues) remain unchanged.
 There is no 4.0 release or automatic upgrade.
@@ -274,8 +278,9 @@ target platform. No download or global settings edit occurs during staging.
 | Codex | `fi` | Session start and successful patches, subject to trust in `/hooks` |
 | Gemini through Antigravity CLI | `found-issues` | Session start, file tools and the next invocation |
 
-See [the installed help](help.md), [test evidence](TRIALS.md) and
-[private beta checklist](BETA.md). Do not
+For fresh installs, upgrades and rollbacks on all three hosts, run the
+[local validation checklist](BETA.md#install-upgrade-and-roll-back).
+See [the installed help](help.md) and [test evidence](TRIALS.md). Do not
 replace an active 3.x profile. Legacy Codex user hooks can outlive the
 version they point to. Check with `doctor --codex`. Existing workers and
 already armed merges can continue outside this preview. A 3.x rollback can
