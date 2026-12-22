@@ -47,8 +47,11 @@ Place two different trusted Python unittest files or two Bats files
 beside the manifest. Use simple filenames. The [example project](README.md#before-spending-anything)
 contains `test_rows.py` and a separate `test_hidden.py` you can copy as
 `extra.py`. The test needs one named assertion failure with the expected
-diagnostic and at least one passing control. Use the guard for additional
-inputs that can expose a partial fix. The tests must work with only the
+diagnostic and at least one passing control. Add the existing tests that
+already pass for the same code, so an edit that breaks them can be
+corrected. Use the guard for additional inputs that can expose a partial
+fix. The model can only follow a rule that the source or the visible test
+shows. The tests must work with only the
 selected file, one ledger entry, the two test files and dependencies
 already present in the image. Review the tests as executable code.
 

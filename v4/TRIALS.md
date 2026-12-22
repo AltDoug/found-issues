@@ -212,6 +212,34 @@ tightened isolation, output handling and one correction message, then
 repeated only the complete rounds on the public example. All experiments
 together used about 2.3 million tokens, including cache reads.
 
+### What did not raise the score further
+
+Later the same day we tried five ideas on the 26 tuning bugs, twice each,
+with up to three requests per bug. The last two rows also showed every
+passing test.
+
+| Tuning bugs | Correct, two runs | Tokens per correct fix |
+| --- | ---: | ---: |
+| Current pilot | 18 and 17 | 10,619 and 11,307 |
+| High instead of medium effort | 17 and 16 | 13,687 and 15,184 |
+| `gpt-6.3-astra`, a much more expensive model | 19 and 18 | 8,592 and 9,032 |
+| Every test in the file that already passes | 20 and 18 | 9,547 and 9,419 |
+| Ask again after the model gives up | 20 and 18 | 10,328 and 11,532 |
+| Name the scattered lines in the correction | 19 and 19 | 9,819 and 10,200 |
+
+Only the extra tests looked promising. In all six runs without them, edits
+to the same two bugs broke behaviour that existing tests covered. In all
+six runs with them, both were fixed. Then we ran the held-out bugs once more. The
+current pilot scored 18/27 with 217,361 tokens. With the extra tests it
+scored 17/27 with 228,465. Few of those bugs had more tests to add. We
+did not change the pilot.
+
+Three bugs failed in all twelve tuning runs. For two of them, every edit
+was accepted but missed a rule that neither the source nor the visible
+tests stated. A stronger model did not find it either. Clearer checks look
+more promising than more model effort. These experiments used about 2.8
+million tokens, including cache reads.
+
 ### One approved call
 
 The earlier pilot used one live call each on the same Python reader
