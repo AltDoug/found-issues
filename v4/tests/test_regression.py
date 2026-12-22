@@ -51,6 +51,19 @@ class Regression(ProofFixture):
         for term in ("--regression", "test_fi_regression", "proof", "control"):
             self.assertIn(term, help_text)
 
+    def test_a_guard_cannot_be_dropped_after_the_probe(self):
+        guard = "test_extra.py"
+        (self.root / guard).write_text(CONTROL.replace("test_terminated", "test_guard"))
+        self.commit_inputs()
+        opts = ["--regression", str(self.extra), "--guard", guard]
+        probe = self.proof(*opts, case=CASE, expect=DIAGNOSTIC, candidate=False)
+        self.propose(probe)
+        self.assertEqual("blocked", self.check(edit=True)["status"])
+        result = self.proof(*opts, case=CASE, expect=DIAGNOSTIC)
+        self.assertEqual("checks_passed", result["status"])
+        self.assertIs(result["verified"], True)
+        self.assertEqual({"total": 1, "failed": 0}, result["guard"])
+
     def test_new_case_catches_the_bug_and_independent_committed_control_stays_green(self):
         self.assertEqual("blocked", self.proof(candidate=False, case=CASE, expect=DIAGNOSTIC)["status"])
         probe = self.check()

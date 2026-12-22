@@ -5,6 +5,12 @@ with independently checked hashes. Get consent for any model use. Use no
 remotes or live automation in the onboarding exercise. No plugin collects
 these observations. Keep individual records outside Git.
 
+The [tracking and repair experiments](TRIALS.md#tracking-and-repair-experiments)
+tested a structured task and historical examples. Keep those diagnostics
+separate from first-time installs and seven-day outcomes. The
+[tracking replay](../evals/tracking/README.md) and
+[reference checks](../evals/repairs/README.md) run without paid calls.
+
 ## First five minutes
 
 Give each newcomer only the right archive, the verified checksum and

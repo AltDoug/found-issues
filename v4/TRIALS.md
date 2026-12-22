@@ -3,7 +3,116 @@
 December 21, 2026. These are development checks. The preview remains outside
 the marketplace. No trial authorized a commit, a push or a merge by a test agent.
 
-## What the agents actually did
+## Tracking and repair experiments
+
+**The 4.0 reader recovered more records. The first 4.0 repair prompt
+produced fewer proposals that passed independent checks.** Keep tracking
+as the default. These 140 subscription invocations are separate from
+the earlier experiments below. No first-time human installer took part.
+
+### Tracking
+
+We used the [same 200 programs](../evals/tracking/README.md) on each
+host, giving 600 host and program pairs. Half had a known defect. The
+agents assigned workers by memory and could request a separate report.
+They saw a location, contract, sample input and recorded output. We
+rotated no instruction, 3.16.1 startup text and alpha.1 startup text
+over ten packets per host and arm. That used 90 invocations. The caller
+ran the CLI actions in disposable projects. Scores require an exact match
+from a fresh JSON listing. Replaying the decisions with alpha.3 gave
+the same scores.
+
+| Host | Retrieved with 3.16.1 | Same old ledger read by 4.0 | Recorded and read with 4.0 | New input + output, 3.16.1 → 4.0 |
+| --- | ---: | ---: | ---: | ---: |
+| Claude Code | 77/100 | 99/100 | 100/100 | 43,365 → 29,235 |
+| Codex | 77/100 | 99/100 | 87/100 | 333,889 → 324,359 |
+| Gemini via Antigravity | 78/100 | 100/100 | 100/100 | 264,158 → 288,369 |
+| Total | 232/300 | 298/300 | 287/300 | 641,412 → 641,963 |
+
+- With the old instruction, agents requested 299 records, including one
+  wrong observation. The old JSON listing truncated 66 paths containing
+  spaces. The new reader recovered them all from unchanged Markdown.
+- The preview requested 287 correct records with zero wrong or duplicate
+  reports and no losses. One Codex packet contained all 13 misses. That
+  host missed the 90% recall target. Both plugin arms completed all 600
+  worker assignments. The control scored 580 because an extra ID invalidated
+  one Claude packet, even though its 20 requested assignments were correct.
+  Antigravity requested reports even in the control.
+- After clarifying the instruction, a separate alpha.2 trial used 12 more
+  invocations on fresh inputs. Codex recovered 100/100 defects in 200
+  cases. Claude recovered 13/13 and Antigravity 11/11 in 20 cases each.
+  None reported a clean case. Repeat the matched comparison with 3.x on
+  fresh inputs before drawing conclusions about the revised instruction.
+
+The models were `claude-sonnet-5-6`, `gpt-6.2-sol` and
+`gemini-4-neon-medium` at medium effort. Including cache reads, tracking
+used 898,215 tokens with 3.16.1 and 861,832 with the preview. Cache state
+varied. Totals include host overhead and cannot establish dollar savings.
+Packets contain related examples. The wrapper offered an explicit way to
+request a record. Discovery in ordinary coding sessions remains unmeasured.
+
+### Repair proposals
+
+We reproduced [six historical bugs](../evals/repairs/README.md) before
+asking for edits. We alternated adapted 3.16.1 instructions and a short
+preview prompt for each host and bug. Both arms used the same source
+window, failing test, two controls, one-edit limit and 4.0 verifier. These
+36 calls compare prompts. Neither arm ran a full unattended deployment.
+
+| Host | Passed focused and historical regression, 3.x → 4.0 | Also passed the extra guard, 3.x → 4.0 |
+| --- | ---: | ---: |
+| Claude Code | 6 → 6 | 6 → 5 |
+| Codex | 5 → 5 | 5 → 4 |
+| Gemini via Antigravity | 6 → 6 | 5 → 4 |
+| Total proposals | 17/18 → 17/18 | 16/18 → 13/18 |
+
+Two proposals exceeded the one-change scope. Guards added after the
+initial runs stopped five more proposals that passed both earlier checks.
+Three depended on PATH utilities for a statusline helper. Two discarded
+user text while changing issue tags. All six landed reference files passed
+the guards. We replayed all six baselines and 36 frozen proposals on
+alpha.3, then strengthened the assertions and repeated the replay. Both
+runs agreed, including the patch digests. The revised prompt asking for
+compatibility still needs a fresh comparison on other projects and languages.
+
+Across 29 distinct proposed file versions and six landed references,
+the surrounding historical suites ran 1,221 tests. Four executions
+failed, all the same age-sensitive fixture on the reference and three
+variants of `fb7f8f2`. Those four passed when rerun with
+`FOUND_ISSUES_STALE_DAYS=365`. No tests were skipped. We observed no
+additional failures relative to the references in these suites.
+
+New input plus output fell from 295,521 to 245,733 tokens. Per proposal
+passing every check it rose from 18,470 to 18,903, rounded to whole
+tokens. Including cache reads, the totals were 529,583 and 532,547.
+Cost per durable fix remains unknown. Only the **historical fixes**
+have independent passing checks on revisions 7.05–9.94 days later.
+None of the new proposals was merged or counted as a lasting fix.
+
+### One approved call
+
+The earlier pilot used one live call each on the same Python reader
+problem in Codex and Claude Code. Both patches passed four tests and
+21,845 additional inputs on replay. We then replayed the saved edits
+with the [current launcher](pilot/README.md) and a separate guard in
+local Linux containers. Both passed again. An incomplete edit passed
+the first four tests but failed the guard and produced no review file.
+Repeated approvals were refused and the original projects stayed clean.
+No fresh model call was made with the final launcher. Antigravity
+remains interactive only.
+
+Fresh Mac profiles exercised all three alpha.3 archives and all three
+3.16.1 upgrade and rollback paths. Each rejected an incomplete edit and
+accepted the intended change. Claude retained cache files on removal.
+The six Mac and Linux archives matched reconstruction from the pinned
+builds. Mac distribution signing and notarization remain open.
+
+## Earlier preview checks
+
+The following checks predate this comparison. In particular, the startup
+text, package versions and measured prompt sizes have changed.
+
+### What the agents actually did
 
 Twelve subscription turns used disposable Git checkouts without remotes.
 Every agent received the [same small Python problem](tests/examples.py),

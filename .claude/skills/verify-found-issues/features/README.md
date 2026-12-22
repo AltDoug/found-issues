@@ -23,7 +23,7 @@ Every user-facing feature, one file each. Find it by the command or the message 
 | [One test run at a time, at low priority](test-slot.md) | testSlot, niceness, waiting for the test slot |
 | [Codex hook wiring](codex-install.md) | install-codex-hooks |
 | [Setup, the /fi shortcut and uninstall](install-and-uninstall.md) | /found-issues:setup, /fi, /found-issues:uninstall |
-| [Verify a requested 4.0 patch](preview-fix.md) | review next, fix --edit, proof |
+| [Verify a requested 4.0 patch](preview-fix.md) | review next, fix --edit, --guard, proof |
 
 ## Shared code
 

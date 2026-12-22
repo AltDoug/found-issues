@@ -26,7 +26,7 @@ dependencies = [
 
 [[package]]
 name = "found-issues"
-version = "4.0.0-alpha.1"
+version = "4.0.0-alpha.3"
 dependencies = [
  "found-issues-reader",
  "rustix",

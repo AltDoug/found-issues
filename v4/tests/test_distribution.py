@@ -65,7 +65,7 @@ class Distribution(unittest.TestCase):
             def version(args, **kwargs):
                 self.assertNotEqual(BIN.resolve(), Path(args[0]).resolve())
                 self.assertEqual(BIN.read_bytes(), Path(args[0]).read_bytes())
-                return subprocess.CompletedProcess(args, 0, b"found-issues 4.0.0-alpha.1\n", b"")
+                return subprocess.CompletedProcess(args, 0, b"found-issues 4.0.0-alpha.3\n", b"")
             run.side_effect = version
             distribute.target(BIN, self.digest)
             run.assert_called_once()
@@ -87,7 +87,7 @@ class Distribution(unittest.TestCase):
             self.assertEqual(digest, hashlib.sha256(archive.read_bytes()).hexdigest())
             self.assertEqual(archive.read_bytes(), (self.root / "again" / name).read_bytes())
             target = "darwin-arm64" if sys.platform == "darwin" else "linux-x86_64"
-            self.assertRegex(name, rf"^found-issues-4\.0\.0-alpha\.1-(claude|codex|agy)-{target}\.tar\.gz$")
+            self.assertRegex(name, rf"^found-issues-4\.0\.0-alpha\.3-(claude|codex|agy)-{target}\.tar\.gz$")
             host = name.split("-")[-3]
             seen.add(host)
             base = name[:-7]
