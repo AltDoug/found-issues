@@ -90,11 +90,12 @@ Rerunning setup is safe. When upgrading to 3.16, review the new prompt
 and T3 PR entries.
 
 Start a new interactive Codex session and open `/hooks`. In 0.179.0 a clean
-3.16.1 profile lists nine user hooks and nine plugin hooks. Review **user**
-commands beginning with `env FOUND_ISSUES_HARNESS=codex`. These handle
-`apply_patch` and the Codex T3 names. Leave the duplicate plugin commands
-off. Never approve trust on the user's behalf. Untrusted hooks can be
-skipped. Check the installation from the same terminal with
+3.16.2 profile lists nine user hooks and no Found Issues plugin hooks.
+Review the commands beginning with `env FOUND_ISSUES_HARNESS=codex`. If
+nine plugin hooks are listed too, the plugin is older. Update it and leave
+those off, or each hook runs twice. Never approve trust on the user's
+behalf. Untrusted hooks can be skipped. Check the installation from the
+same terminal with
 `FOUND_ISSUES_CODEX_HOME="${CODEX_HOME:-$HOME/.codex}" "$fi_cli" doctor`.
 
 The `$fi-status` skill reads the same project ledger as Claude Code.

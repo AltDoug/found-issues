@@ -307,9 +307,18 @@ EOF
   [ "$cv" = "$av" ]
 }
 
-@test "codex manifest points skills at codex-skills and hooks at hooks.json" {
+@test "codex manifest points skills at codex-skills" {
   [ "$(jq -r .skills "$TEST_REPO_ROOT/.codex-plugin/plugin.json")" = "./codex-skills" ]
-  [ "$(jq -r .hooks  "$TEST_REPO_ROOT/.codex-plugin/plugin.json")" = "./hooks/hooks.json" ]
+}
+
+# Codex finds hooks/hooks.json by itself when the manifest names no hooks file,
+# and lists it beside the entries install-codex-hooks writes. Trusting both ran
+# every hook twice. An empty file of our own switches that off.
+@test "codex manifest names a hooks file that registers nothing, claude keeps its own" {
+  file="$(jq -r .hooks "$TEST_REPO_ROOT/.codex-plugin/plugin.json")"
+  [ "$file" = "./hooks/codex.json" ]
+  [ "$(jq -c . "$TEST_REPO_ROOT/$file")" = '{"hooks":{}}' ]
+  [ "$(jq '[.hooks[][].hooks[]] | length' "$TEST_REPO_ROOT/hooks/hooks.json")" -eq 9 ]
 }
 
 # --- plugin.json invariant ---
