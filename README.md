@@ -30,7 +30,9 @@ your project. Every later session knows about it, on every computer that has the
 
 When you want it solved, one helper agent fixes it. A second one, which didn't write the
 change, tries to break it. Then you get a pull request that says what was wrong, what
-changed and what was tried. The same change closes the line in the list.
+changed and what was tried. The same change closes the line in the list. In our last trial
+this solved 12 of 12 bugs from public projects that it had never seen, on Claude Code and
+on Codex. [How we measured](docs/design.md#before-400-goes-out)
 
 ## Install
 

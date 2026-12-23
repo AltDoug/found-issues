@@ -56,8 +56,9 @@ every step also after a first finding, and name everything at once. The list of 
 is updated for you, and files that the project rebuilds for a release are not part of a
 fix, so neither is a finding.
 
-Run tests in the foreground and wait for them. Stop only processes that you
-started, by their number.
+Run tests in the foreground and wait for them. Give a time limit to every run that
+could take forever, such as the reported case of a hang or a script with many inputs.
+Stop only processes that you started, by their number, and leave none running.
 
 Your last message is all that anybody sees. Begin it with one line per issue, the word
 first and then the ID:

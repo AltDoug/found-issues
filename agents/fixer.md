@@ -72,8 +72,9 @@ the other checks that the project asks for (format, style, types) on your files.
 - **An email, message, shared document or published post:** never send, publish
   or save it. Report the corrected text.
 
-Run tests in the foreground and wait for them. Stop only processes that you
-started, by their number.
+Run tests in the foreground and wait for them. Give a time limit to every run that
+could take forever, such as the reported case of a hang or a script with many inputs.
+Stop only processes that you started, by their number, and leave none running.
 
 Your last message is all that anybody sees. Begin the report for each issue with one
 of these words, its ID and one sentence. Then at most five short lines: the cause, what

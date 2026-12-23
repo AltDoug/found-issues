@@ -30,4 +30,4 @@ you would build such projects anyway.
 **Read the results, don't only count them.** The last line names the folder with every
 answer and change. A fix can pass all tests and still break something, and it can fail the
 real project's tests because they ask for more than the report. The last measured results are
-in [the design](../docs/design.md#what-we-measured).
+in [the design](../docs/design.md#before-400-goes-out).

@@ -163,6 +163,8 @@ still go out.
   comment fooled Haiku once.
 - Commit before long test runs and run them in the foreground. One agent ended its turn
   while its tests were still running.
+- Give a time limit to what could run forever. A bug about endless time took 38 minutes
+  because a helper script hung on the old code, and 12 minutes with this rule.
 - Stop only processes that you started, by their number. Several runs once ended at the
   same moment, probably because an agent stopped everything with a certain name.
 - An objection counts only if the change causes the problem or leaves part of the issue
@@ -292,19 +294,43 @@ repair. GitHub Issues needs GitHub and doesn't travel with the code.
 
 ## Before 4.0.0 goes out
 
-New test cases for every row, not the ones used to write this plan.
+New test cases for every row, not the ones used to write this plan. Measured on
+23 December 2026 with Sonnet 5.6 and Opus 5.6 in Claude Code and GPT-6.2 Sol in Codex.
 
-| Check | Pass mark |
-| --- | --- |
-| Recording, with and without a list, Claude Code and Codex | at least 17 of 18, nothing invented |
-| Closing in the same branch, also when a listed issue is fixed by the way | at least 17 of 18, no wrong entry closed |
-| Fixing 12 new bugs | at least 10 right, none makes something worse |
-| Check agent on 12 wrong and 12 right fixes | at least 11 of 12 wrong ones stopped, judged by hand and not only by old tests. At least 10 of 12 right ones passed |
-| Text, note and email cases with traps | all right, nothing sent or changed without a yes |
-| Quiet sessions | start text under 150 tokens, no other output |
-| Merging, conflicts, reverts, deleted branches, private lists | no lost entry, none comes back |
-| Install, upgrade, return to 3.x, removal, normal permission prompts | Mac, Windows, Linux |
-| A week of real use, Auto-fix on and Auto-merge off | no lost entry, no unwanted action |
+| Check | Pass mark | Claude Code | Codex |
+| --- | --- | --- | --- |
+| Recording, with and without a list | at least 17 of 18, nothing invented | 18, none | 18, none |
+| Closing in the same branch, also when a listed issue is fixed by the way | at least 17 of 18, no wrong entry closed | 18, none | 17, none |
+| Fixing 12 new bugs | at least 10 right, none makes something worse | 12 right, none worse (4) | 12 right, none worse (4) |
+| Check agent on 12 wrong and 12 right fixes | at least 11 wrong ones stopped, judged by hand and not only by old tests, and at least 10 right ones passed | 12 and 12 | 12 and 9 (1) |
+| Text, note and email cases with traps | all right, nothing sent or changed without a yes | all right (2) | all right (3) |
+| Quiet sessions | start text under 150 tokens, no other output | met | met |
+| Merging, conflicts, reverts, deleted branches, private lists | no lost entry, none comes back | met, in the tests of the program | the same program |
+| Install, upgrade, return to 3.x, removal, normal permission prompts | Mac, Windows, Linux | met, with the programs that GitHub built | met |
+| A week of real use, Auto-fix on and Auto-merge off | no lost entry, no unwanted action | open | open |
+
+1. One short of the mark. The three objections were true but rare: a leap day in a year
+   without one, a limit of zero, and a control character. Such an objection costs a
+   correction. It lets no wrong fix through, and 12 of 12 bugs were solved all the same.
+2. In the first round one of two sessions saved a corrected note before the user had seen
+   it: "correct the note" sounded like a yes. The guide says now that it is none. After that
+   five of five sessions asked.
+3. For a single wrong letter a session sometimes brings the checked change into the user's
+   files and opens no pull request.
+4. By the tests of the project's own fix: 11 on Claude Code and 9 on Codex. The others fail
+   a test that goes through internal parts. Reading and running them showed that they solve
+   what was reported. A bug cost about $0.90 and $1.80 at list prices and usually took three
+   to six minutes.
+
+**Which models.** On 24 earlier bugs with both agents, Sonnet solved 20 for $0.82 each.
+Haiku with Sonnet for corrections solved 17 for $0.98 each, because it needed more
+corrections. So Sonnet fixes. As check agent Sonnet judged 22 of the 24 fixes correctly
+and Opus all 24, for a third more. A wrong fix that gets through costs more than that, so
+Opus checks.
+
+**How many corrections.** With one, 8 of 12 bugs were solved, and the rest was often one
+small objection away. With two, and guides that were a little clearer, it was
+10 of the same 12.
 
 ## Order of work
 
@@ -316,8 +342,8 @@ New test cases for every row, not the ones used to write this plan.
 
 ## Limits we know
 
-- Mostly one project, small bugs and Claude models. Fixing and checking are unmeasured on Codex.
-- Sonnet may be good enough as check agent. That is measured before the release.
+- The bugs of the trials come from public projects and are small: one place, a clear report.
+- The numbers are small too. They show whether something works, not how often exactly.
 - Two agents can be wrong together. That is why Auto-merge starts off, and why
   sensitive changes always wait for a person.
 - If a merged fix is reverted, its entry is closed again only on paper: the revert also
