@@ -24,6 +24,10 @@ fn main() -> io::Result<()> {
             eprintln!("HTTP 404: Not Found ({key})");
             process::exit(1)
         }
+        Value::Object(answer) if answer.contains_key("fails") => {
+            eprintln!("{}", answer["fails"].as_str().unwrap_or_default());
+            process::exit(4)
+        }
         Value::String(answer) => println!("{answer}"),
         answer => println!("{answer}"),
     }

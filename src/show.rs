@@ -1,12 +1,13 @@
 //! The list for reading. An agent gets short lines with IDs, a script JSON.
 use crate::commands::{clean, title, today, waiting};
-use crate::list::{is_id, List, Row};
+use crate::list::{id, is_id, List, Row};
 use crate::name::me;
 use crate::project::Project;
 use crate::settings::Home;
 use crate::{fix, invalid, store, work};
 use reader::ledger;
-use reader::parse::{split_tags, Status};
+use reader::parse::{split_tags, Entry, Status};
+use serde::Serialize;
 use std::io;
 
 const AT_ONCE: usize = 40;
@@ -208,7 +209,14 @@ fn matches(file: &str, wanted: &str) -> bool {
     wanted.is_empty() || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// The full 3.x contract, for scripts.
+/// What scripts get: the names of 3.x, and the ID.
+#[derive(Serialize)]
+struct Named<'a> {
+    id: Option<String>,
+    #[serde(flatten)]
+    entry: Entry<'a>,
+}
+
 fn json(args: &[String]) -> io::Result<String> {
     let args: Vec<_> = args
         .iter()
@@ -227,9 +235,12 @@ fn json(args: &[String]) -> io::Result<String> {
     };
     let project = work::here()?;
     let data = ledger::normalize(store::read(&project.list)?);
-    let mut out = Vec::new();
-    ledger::write_json(&mut out, &data, filter)?;
-    String::from_utf8(out).map_err(io::Error::other)
+    let mut rows = Vec::new();
+    ledger::visit(&data, filter, |entry| {
+        let id = id(entry.raw);
+        rows.push(Named { id, entry });
+    });
+    serde_json::to_string(&rows).map_err(io::Error::from)
 }
 
 pub fn show(words: &[String]) -> io::Result<String> {

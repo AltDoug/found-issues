@@ -92,7 +92,7 @@ fn show(project: &Project, work: &Work, why: &io::Error) -> io::Result<String> {
     let range = format!("{}..{}", &work.base[..7], work.branch);
     let stat = git(&project.root, &["diff", "--stat", &range])?;
     Ok(format!(
-        "No pull request, because {why}. Nothing was published.\n{stat}\nShow the user what changes: git diff {range}\nAfter a yes, bring it into the branch that is checked out here: {} fix ship {} --apply",
+        "No pull request, because {why}. Nothing was published.\nNow the user decides. Show them this change, ask whether to bring it into the branch that is checked out here, and wait for the answer:\ngit diff {range}\n{stat}\nOnly after their yes, never before it: {} fix ship {} --apply",
         me(),
         work.short()
     ))
@@ -204,7 +204,13 @@ fn gh(dir: &Path, args: &[&str], input: &str) -> io::Result<String> {
         io::ErrorKind::NotFound => io::Error::other("GitHub's command `gh` is not installed"),
         _ => e,
     })?;
-    Ok(git::said("gh", &out)?.trim().to_owned())
+    let said = git::said("gh", &out).map_err(|e| match e.to_string() {
+        text if text.contains("gh auth login") => io::Error::other(
+            "GitHub's command `gh` is not signed in. The user can run: gh auth login",
+        ),
+        _ => e,
+    })?;
+    Ok(said.trim().to_owned())
 }
 
 /// `https://github.com/a/b.git`, `git@github.com:a/b` and `ssh://git@host/a/b`.

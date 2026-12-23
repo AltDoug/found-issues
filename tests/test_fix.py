@@ -267,6 +267,13 @@ class Starting(Fixing):
         self.assertIn("Auto-fix is on", self.fi("log", "src/b.py:3 — two"))
         self.assertIn("is in this branch now", self.fi("fix", "ship", ident, "--apply"))
 
+    def test_without_a_sign_in_the_user_decides(self):
+        self.github(**{"repos/o/r": {"fails": "To get started with GitHub CLI, please run:  gh auth login\nOr set GH_TOKEN"}})
+        said = self.fi("fix", "ship", self.passed())
+        self.assertIn("because GitHub's command `gh` is not signed in. The user can run: gh auth login. Nothing", said)
+        self.assertRegex(said, r"wait for the answer:\ngit diff .*\n(.*\n)+Only after their yes, never before it: .* --apply$")
+        self.assertNotIn("TOKEN", said)
+
     def test_the_default_branch_comes_from_the_server(self):
         self.git("branch", "-qm", "trunk")
         self.github()

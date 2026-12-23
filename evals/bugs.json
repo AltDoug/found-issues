@@ -1,0 +1,230 @@
+[
+ {
+  "id": "more-itertools",
+  "repo": "more-itertools/more-itertools",
+  "base": "a4e162b0ae81863dbd06843d71966ebda6270b89",
+  "fix": "745d91d9c7f01080a4aa572797846fbdd3aad25c",
+  "issue": "more_itertools/more.py:3513 — replace([], pred, [9], window_size=2) yields [None], and [9] when pred is always true. Nothing goes in, so nothing should come out, as with window_size=1",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . pytest",
+  "suite": ".venv/bin/python -m pytest -q tests"
+ },
+ {
+  "id": "platformdirs",
+  "repo": "tox-dev/platformdirs",
+  "base": "47422a946bd8ac67c1bd3a63794dcbecf594b92a",
+  "fix": "0b4de5f51b8ca3c8b33264eb650aed0254fd21e5",
+  "issue": "src/platformdirs/api.py:687 — find_config_file('app.toml/') and find_config_file('app.toml/.') return the regular file app.toml. Both names mean a folder, so the find functions should not find a file",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . --group test",
+  "suite": ".venv/bin/python -m pytest -q tests"
+ },
+ {
+  "id": "pyparsing",
+  "repo": "pyparsing/pyparsing",
+  "base": "6bdc2fb8bfc6c92f5627ce9cdc98754cba026124",
+  "fix": "322dc793af3b271e7d5e62b4762dbd0b8408000d",
+  "issue": "pyparsing/common.py:393 — a date grammar whose year, month and day are pyparsing_common.integer fails with AttributeError in as_datetime, for example for 2024/02/29, and it should return that date. With a year as text, an integer month or day of 0 silently becomes 1, and it should raise ParseException",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e .[diagrams] pytest",
+  "suite": ".venv/bin/python -m pytest -q tests/test_unit.py"
+ },
+ {
+  "id": "attrs",
+  "repo": "python-attrs/attrs",
+  "base": "89350d09c3756e115917cf5c472cdb1313a239fd",
+  "fix": "35eb9d15f8ed9523426c4179016e82fb40b29ea0",
+  "issue": "src/attr/_funcs.py:92 — asdict() leaves a weakref.proxy of an attrs instance as it is, in a field and inside lists and dicts. astuple() converts such a proxy, and asdict() should do the same",
+  "setup": "export SETUPTOOLS_SCM_PRETEND_VERSION=26.2.0 && uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . --group tests",
+  "suite": ".venv/bin/python -m pytest -q -n 4"
+ },
+ {
+  "id": "markdown-it-py",
+  "repo": "executablebooks/markdown-it-py",
+  "base": "92826b97b170b70fb8002d4b6e726bc8afe65cd3",
+  "fix": "a006f10591d77acd1577c2b99b7a995fa464d511",
+  "issue": "markdown_it/main.py:134 — an empty rule list in a custom preset, such as components['inline']['rules'] = [], leaves all rules on, so emphasis and links are still rendered. An empty list should switch off every rule of that chain",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e .[linkify,testing] ",
+  "suite": ".venv/bin/python -m pytest -q tests"
+ },
+ {
+  "id": "tomlkit",
+  "repo": "python-poetry/tomlkit",
+  "base": "cb65540be3e66635ed3b400cb49d9a866e49222e",
+  "fix": "759ca3f2ba252ae28fc4e653054e1921ac4cac83",
+  "issue": "tomlkit/parser.py:784 — a number followed by a vertical tab or a form feed, as in a=1\\x0b, is accepted as 1. TOML knows no such whitespace, so it should be a ParseError",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . 'pytest~=7.2' 'PyYAML~=6.0'",
+  "suite": ".venv/bin/python -m pytest -q tests --ignore tests/test_toml_tests.py"
+ },
+ {
+  "id": "qs",
+  "repo": "ljharb/qs",
+  "base": "22a0d01806568232f06f687e30b18bdb3fc7ea40",
+  "fix": "f18bb7398191317401a2e8b97b9512a96e32a7e2",
+  "issue": "lib/parse.js:90 — with charset iso-8859-1 and interpretNumericEntities a number above U+10FFFF becomes an unrelated character: &#1114172; is read as '<'. No such character exists, so it should become U+FFFD as in HTML",
+  "setup": "npm install -s --ignore-scripts --no-audit --no-fund",
+  "suite": "npx tape 'test/**/*.js'"
+ },
+ {
+  "id": "marked",
+  "repo": "markedjs/marked",
+  "base": "49a2c810717dd96ddace164e133ba10d82e6fb61",
+  "fix": "63c34b088f165b5c348a76beec9161d4c31d8a25",
+  "issue": "src/rules.ts:86 — a task in a list whose box holds a tab or a non-breaking space, as in '- [\\t] text', is shown as plain text. GitHub shows an empty checkbox for every kind of space there, and marked should too",
+  "setup": "npm ci -s --ignore-scripts --no-audit --no-fund && node node_modules/esbuild/install.js && npm run -s build:esbuild",
+  "suite": "npm run -s build:esbuild && npm run -s test:specs && npm run -s test:unit"
+ },
+ {
+  "id": "chi",
+  "repo": "go-chi/chi",
+  "base": "843cbef288a6b5a0c38e68591e67e0376e2a85bd",
+  "fix": "96afd85283141620483d79cde88468226a4c0c6b",
+  "issue": "tree.go:457 — with the route /re/{name:[^.]+}.json a request for /re/a/b.json is served with name = 'a/b'. A placeholder should never match across a slash, and without the .json at the end it doesn't",
+  "setup": "go mod download",
+  "suite": "go test ./..."
+ },
+ {
+  "id": "loguru",
+  "repo": "Delgan/loguru",
+  "base": "5c87bd49b2c7f7ff439105ac7befa8b70b9f7be0",
+  "fix": "cfa245dc29ca09ed9f325e726eb5dbb7243d6ad3",
+  "issue": "loguru/_better_exceptions.py:83 — in a coloured traceback on Python 3.12 or newer, a line with an f-string that contains a named character such as \\N{DEGREE SIGN} shows a part of its end twice. The line should look as it does in the source",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . pytest==9.1.1 colorama==0.4.6 freezegun==1.5.0",
+  "suite": ".venv/bin/python -m pytest -q tests"
+ },
+ {
+  "id": "sqlite-utils",
+  "repo": "simonw/sqlite-utils",
+  "base": "1c271c36d72c3594e247978df5118d713efd9d68",
+  "fix": "cfcf5d7c7c32e50585deccc6ce7f24177ad13f1e",
+  "issue": "sqlite_utils/db.py:5512 — analyze_column() is wrong when a column contains nulls. For null, null, 'a', 'a' most_common is [(None, 4)], and it should be [('a', 2), (None, 2)]. When a null and a text occur equally often it can fail with TypeError",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . --group dev",
+  "suite": ".venv/bin/python -m pytest -q tests"
+ },
+ {
+  "id": "yargs-parser",
+  "repo": "yargs/yargs-parser",
+  "base": "495259fb3d3af0bed01daac5136eb76461dfb709",
+  "fix": "667550d9872a8d8911c2e0ffc3cff035dedeb1b7",
+  "issue": "lib/yargs-parser.ts:588 — an array option with an equals sign and nothing after it (-a= or --arr=) takes the next word of the command line or stays empty. It should be a list with one empty string, as it is for other options",
+  "setup": "npm ci -s --ignore-scripts --no-audit --no-fund && npm run -s compile",
+  "suite": "npm run -s pretest && npx mocha \"test/*.mjs\""
+ },
+ {
+  "id": "dateutil",
+  "set": 2,
+  "repo": "dateutil/dateutil",
+  "base": "5391455e7c7839e300b63649041806fb5219432e",
+  "fix": "d23ff760f8448b51579016d96f39590018445724",
+  "issue": "src/dateutil/relativedelta.py:211 — in a leap year relativedelta(yearday=366) gives 30 December, the same day as yearday=365. It should give 31 December",
+  "setup": "export SETUPTOOLS_SCM_PRETEND_VERSION=3.0.0 && uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . pytest pytest-cov hypothesis freezegun six",
+  "suite": ".venv/bin/python -m pytest -q tests/test_relativedelta.py tests/test_rrule.py"
+ },
+ {
+  "id": "packaging",
+  "set": 2,
+  "repo": "pypa/packaging",
+  "base": "04270c6e246d430d1241afc5eec9b78b011b2fc7",
+  "fix": "1eb66ee0a5259a2f6ffb23735bf9a6757abc1e7b",
+  "issue": "src/packaging/_parser.py:482 — a marker value with a backslash, as in sys_platform == \"linu\\x78\", is accepted and read as a Python escape. Written out again the marker means something else. Markers know no backslash in their grammar, so it should be an InvalidMarker",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . --group test",
+  "suite": ".venv/bin/python -m pytest -q tests"
+ },
+ {
+  "id": "pydantic-settings",
+  "set": 2,
+  "repo": "pydantic/pydantic-settings",
+  "base": "07c316e14490288d63de7b892edfbdec90656d2f",
+  "fix": "d11b70849ea2e34a9680bc44a1c1aa80c3cc25ef",
+  "issue": "pydantic_settings/sources/providers/cli.py:278 — with validate_by_alias=False and a cli_prefix, the option for a field that has an alias (--app.apple x) is accepted without effect and the field keeps its default. It should get the value, as it does without a prefix",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e .[yaml] --group testing",
+  "suite": ".venv/bin/python -m pytest -q tests/test_source_cli.py tests/test_settings.py"
+ },
+ {
+  "id": "pyparsing-2",
+  "set": 2,
+  "repo": "pyparsing/pyparsing",
+  "base": "733170c74c2ac83932b2fcbca53ac0620f94eebe",
+  "fix": "d979037e1851d3535884989f00dd45f9ad6f28fd",
+  "issue": "pyparsing/util.py:377 — make_compressed_re() is meant for any iterable of words, but make_compressed_re(iter(['foo', 'bar'])) ends in an IndexError. It should give the same expression as for a list",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e .[diagrams] pytest",
+  "suite": ".venv/bin/python -m pytest -q tests/test_util.py tests/test_unit.py"
+ },
+ {
+  "id": "yargs-parser-2",
+  "set": 2,
+  "repo": "yargs/yargs-parser",
+  "base": "f13101345b245764586fb523a5338f0a33d69f16",
+  "fix": "cd9807bd36343ae565fed0a463b4679a4183fd8d",
+  "issue": "lib/yargs-parser.ts:778 — a hexadecimal argument above Number.MAX_SAFE_INTEGER, such as --foo 0x20000000000000, is turned into a number and loses digits. It should stay a string, as a decimal argument of that size does",
+  "setup": "npm ci -s --ignore-scripts --no-audit --no-fund && npm run -s compile",
+  "suite": "npm run -s pretest && npx mocha \"test/*.mjs\""
+ },
+ {
+  "id": "qs-2",
+  "set": 2,
+  "repo": "ljharb/qs",
+  "base": "8e7b5c8ad31523442d07ffc2d3322346e8e71597",
+  "fix": "98f740f08a6e41939e497f46d40011220c6f4c55",
+  "issue": "lib/parse.js:23 — qs.parse({ a: { b: 'c' } }, { plainObjects: true }) gives an object without a prototype, but the objects inside it are ordinary ones. They should have no prototype either, as it is when a string is parsed",
+  "setup": "npm install -s --ignore-scripts --no-audit --no-fund",
+  "suite": "npx tape 'test/**/*.js'"
+ },
+ {
+  "id": "marked-2",
+  "set": 2,
+  "repo": "markedjs/marked",
+  "base": "7d1bd55853ecbb024e1f6fd296ec52985ee7b698",
+  "fix": "49a2c810717dd96ddace164e133ba10d82e6fb61",
+  "issue": "src/Tokenizer.ts:1459 — '*~~\"hello\"~~' and '_~~(foo)~~' are shown with their tildes. GitHub counts * and _ as punctuation, so the text should be struck through, as it is after any other punctuation",
+  "setup": "npm ci -s --ignore-scripts --no-audit --no-fund && node node_modules/esbuild/install.js && npm run -s build:esbuild",
+  "suite": "npm run -s build:esbuild && npm run -s test:specs && npm run -s test:unit"
+ },
+ {
+  "id": "pflag",
+  "set": 2,
+  "repo": "spf13/pflag",
+  "base": "798f62660815ebdba7dc6b5680b9f53c433287b1",
+  "fix": "a75183c4bdebb166416098454b53f6abe504960a",
+  "issue": "flag.go:1313 — when a FlagSet parses for the second time and the new arguments have no --, ArgsLenAtDash() still gives the place from the first time. It should be -1 again",
+  "setup": "go mod download",
+  "suite": "go test ./..."
+ },
+ {
+  "id": "chi-2",
+  "set": 2,
+  "repo": "go-chi/chi",
+  "base": "96afd85283141620483d79cde88468226a4c0c6b",
+  "fix": "26b9ddf137b09e5e9a470df9d4a1d7a5e923be98",
+  "issue": "middleware/route_headers.go:87 — a rule such as RouteHeaders().Route(\"Host\", \"example.com\", …) never matches a real request, because net/http takes Host out of the headers and keeps it in r.Host. The rule should look at r.Host. The example in the comment above has this rule too",
+  "setup": "go mod download",
+  "suite": "go test ./..."
+ },
+ {
+  "id": "loguru-2",
+  "set": 2,
+  "repo": "Delgan/loguru",
+  "base": "3878833e043fb64c3c7634f11b18c5c8edbc6044",
+  "fix": "06d2ddf1a5f43a87bf53ddb9d0d16620222af1b9",
+  "issue": "loguru/_string_parsers.py:123 — parse_size() reads \"100iB\" as 100 bytes. An i without a letter such as K or M before it is no unit, so it should be refused like other unknown units",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . pytest==9.1.1 colorama==0.4.6 freezegun==1.5.0",
+  "suite": ".venv/bin/python -m pytest -q tests"
+ },
+ {
+  "id": "tomlkit-2",
+  "set": 2,
+  "repo": "python-poetry/tomlkit",
+  "base": "ce90030aad6f76495469a308547111dd3e5c770e",
+  "fix": "cb9cb4c4a434463891592479e1c01cabe5d68e06",
+  "issue": "tomlkit/_utils.py:150 — dumps() writes what __str__ of a str subclass returns and not its text. An Enum member RED with the value \"red\" becomes \"Color.RED\", and a __str__ that adds quotes gives a file that can't be read again. The characters of the string should be written",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . 'pytest~=7.2' 'PyYAML~=6.0'",
+  "suite": ".venv/bin/python -m pytest -q tests --ignore tests/test_toml_tests.py"
+ },
+ {
+  "id": "markdown-it-py-2",
+  "set": 2,
+  "repo": "executablebooks/markdown-it-py",
+  "base": "75ff679b88320cf172c65ce172888abe3d6e9ff3",
+  "fix": "92826b97b170b70fb8002d4b6e726bc8afe65cd3",
+  "issue": "markdown_it/main.py:214 — when the block inside md.reset_rules() raises, the rules that it switched off stay off, and the next document is rendered with them. They should always be restored",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e .[linkify,testing] ",
+  "suite": ".venv/bin/python -m pytest -q tests"
+ }
+]

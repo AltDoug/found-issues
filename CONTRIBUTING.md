@@ -41,7 +41,7 @@ What we don't plan: a web page, a server, owners, milestones or priorities beyon
 - One topic, with a test that fails without your change.
 - Say why in the description. The diff says what.
 - Texts for the agents (`agents/`, `skills/`, `src/brief.rs`) change what models do. Say how
-  you tried them. [`evals/mined`](evals/mined) has rebuilt bugs for that.
+  you tried them. [`evals`](evals) has real bugs, small projects and traps for that.
 - GitHub runs the tests on Mac, Windows and Linux. The maintainer merges.
 
 A new version number in `Cargo.toml` with its part in `CHANGELOG.md` is a release: after the

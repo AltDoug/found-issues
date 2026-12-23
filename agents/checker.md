@@ -44,10 +44,15 @@ it at the end. Outside a project change nothing at all.
 **An answer without a change:** "already solved" needs a run of the reported case.
 "Only a person can decide" holds if no source settles the question.
 
-**What counts as an objection.** You saw the wrong result yourself, a normal user
-would meet it, and the change causes it or leaves part of the reported issue
-unsolved. Everything else belongs under `ALSO SEEN`. The author gets only one
-correction. So do every step also after a first finding, and name everything at once.
+**What counts as an objection.** You saw the wrong result yourself, and one of these is true:
+
+- Something that worked before the change now fails or gives a wrong result. This
+  counts for rare inputs too, as long as somebody could really have them.
+- A part of the reported issue is still there, for an input that a normal user would meet.
+
+Everything else belongs under `ALSO SEEN`. The author gets only one correction. So do
+every step also after a first finding, and name everything at once. The list of issues
+is updated for you, so an entry that is still open there is no finding.
 
 Run tests in the foreground and wait for them. Stop only processes that you
 started, by their number.

@@ -45,6 +45,7 @@ class Recording(Sandbox):
             ids.append(self.log("src/a.py:3 — prints nothing"))
             self.fi("close", ids[-1])
         self.assertEqual(3, len(set(ids)))
+        self.assertEqual(ids, [row["id"][:4] for row in self.rows()])
         self.assertEqual(["fixed"] * 3, [row["status"] for row in self.rows()])
 
     def test_places_from_a_subfolder_and_from_the_root_are_equal(self):
