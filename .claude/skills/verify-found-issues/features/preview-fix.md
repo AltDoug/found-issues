@@ -11,9 +11,9 @@ sources:
   - v4/skill.md
   - v4/help.md
   - v4/Cargo.toml
-proven: 2026-12-21
+proven: 2026-12-22
 proven-hash: 25643e946e87
-proven-sources: 6d66585e9c04
+proven-sources: 6feb53c06325
 ---
 
 ## What it is

@@ -11,6 +11,9 @@ sources:
   - v4/skill.md
   - v4/help.md
   - v4/tests/stand_ins.py
+proven: 2026-12-22
+proven-hash: 9a65429bbd08
+proven-sources: c57e2f36a35f
 ---
 
 ## What it is
