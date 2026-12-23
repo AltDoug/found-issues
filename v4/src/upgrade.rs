@@ -138,7 +138,11 @@ pub fn report(save: bool, mut out: impl Write) -> io::Result<()> {
     }
     writeln!(
         out,
-        "4.x tracks only. New automation is paused. No PR or merge permission."
+        "{}",
+        match crate::auto::enabled() {
+            true => "4.x opens a pull request when you ask for one. No merge permission.",
+            false => "4.x tracks only. New automation is paused. No PR or merge permission.",
+        }
     )?;
     match scope(&root) {
         Ok(Some(id)) => match saved(&root) {

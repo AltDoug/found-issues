@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 
 from examples import SOURCE
@@ -154,7 +155,7 @@ class Fixing(Clone):
         before = [self.git("status", "--porcelain"), self.git("rev-parse", "HEAD"), self.git("branch")]
         result = self.fix(tests=[WRITTEN], fix=[FIX], review=[ACCEPT])
         self.assertEqual(("pull_request", "https://github.com/example/project/pull/7", 3),
-                         (result["status"], result["pull_request"], result["requests"]), result)
+                         (result["status"], result.get("pull_request"), result["requests"]), result)
         self.assertEqual({"input": 300, "cached": 0, "output": 30}, result["usage"])
         self.assertEqual(before, [self.git("status", "--porcelain"), self.git("rev-parse", "HEAD"),
                                   self.git("branch")])
@@ -171,7 +172,7 @@ class Fixing(Clone):
         self.assertIn(OTHER + "\n", ledger)
         self.assertEqual("3", self.git("--git-dir", str(self.remote), "rev-list", "--count", branch).decode().strip())
         create = self.seen["gh"][-1]
-        self.assertEqual(["pr", "create", "--repo", "example/project", "--base", "main", "--head", branch], create[:8])
+        self.assertEqual(["pr", "create", "--repo", "github.com/example/project", "--base", "main", "--head", branch], create[:8])
         body = self.seen["body"][0]
         for part in ("test_open_end", "1 related case failed before and passes now", "1 new case covers",
                      "2 existing tests in 1 related file", "found none", "closes the report", "3 requests"):
@@ -210,6 +211,37 @@ class Fixing(Clone):
         self.assertIn("exactly from a single excerpt", self.seen["fix"][2])
         self.assertIn("not ok", self.seen["fix"][3])
 
+    def test_new_cases_hold_one_test_and_a_useless_one_is_dropped(self):
+        both = dict(CASES[0], code=CASES[0]["code"] + "\n\ndef test_empty(self):\n    pass")
+        wrong = case("test_wrong_belief", "keeps", "A\nB", ["A"])
+        wrong["code"] = wrong["code"].replace("['A']", "['C']")
+        broken = dict(case("test_broken_setup", "related", "A", ["A"]), code="def test_broken_setup(self):\n    absent")
+        result = self.fix("--trial", tests=[dict(cases=[both], question=""), dict(cases=[CASES[0], wrong, broken], question="")],
+                          fix=[FIX], review=[ACCEPT])
+        self.assertEqual("checks_passed", result["status"], result)
+        self.assertIn("exactly one case", self.seen["tests"][1])
+        self.assertEqual(1, result["test"]["cases"])
+
+    def test_an_edit_that_stops_the_tests_is_corrected(self):
+        loud = dict(edits=[dict(old=OLD, new="    print('x' * 600_000)\n" + RIGHT)])
+        result = self.fix("--trial", tests=[WRITTEN], fix=[loud, loud, FIX], review=[ACCEPT])
+        self.assertEqual("checks_passed", result["status"], result)
+        self.assertIn("did not finish", self.seen["fix"][1])
+        self.assertIn("same change as before", self.seen["fix"][2])
+
+    def test_other_test_files_that_import_the_source_are_compared(self):
+        (self.root / "test_more.py").write_text(
+            "import unittest\nfrom reader import rows\n\n\nclass More(unittest.TestCase):\n"
+            "    def test_blank(self):\n        self.assertEqual(3, len(rows('A\\n\\nB\\n')))\n\n"
+            "    @unittest.skip('later')\n    def test_later(self):\n        pass\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "more")
+        self.git("push", "-q", "origin", "main")
+        result = self.fix("--trial", tests=[WRITTEN], fix=[PARTIAL, FIX], review=[ACCEPT])
+        self.assertEqual("checks_passed", result["status"], result)
+        self.assertIn("More.test_blank", self.seen["fix"][1])
+        self.assertIn("3 existing tests in 2 related files", result["summary"])
+
     def test_an_existing_test_that_breaks_stops_a_change_the_new_tests_accept(self):
         only = dict(cases=[CASES[0]], question="")
         result = self.fix(tests=[only], fix=[CARELESS, dict(edits=[])], review=[])
@@ -222,6 +254,14 @@ class Fixing(Clone):
         self.assertEqual("checks_passed", result["status"], result)
         self.assertIn("does not prove the objection", self.seen["review"][1])
         self.assertNotIn("test_blank_row", Path(result["patch_file"]).read_text())
+        self.assertIn("did not confirm it", result["summary"])
+        self.assertIn(BLANK["why"], result["summary"])
+
+    def test_a_crash_proves_an_objection_when_the_case_passed_before(self):
+        crash = dict(BLANK, code="def test_blank_row(self):\n    first, blank, last = rows('A\\n\\nB\\n')")
+        result = self.fix(tests=[WRITTEN], fix=[PARTIAL, PARTIAL], review=[crash])
+        self.assertEqual("needs_review", result["status"], result)
+        self.assertIn("breaks something that worked", result["reason"])
 
     def test_a_proven_objection_is_fixed_and_its_test_is_kept(self):
         result = self.fix("--trial", tests=[WRITTEN], fix=[PARTIAL, FIX], review=[BLANK, ACCEPT])
@@ -247,10 +287,65 @@ class Fixing(Clone):
                          (result["status"], result["question"], result["requests"]))
         self.assertEqual(["refs/heads/main"], self.branches())
 
-    def test_switching_off_stops_a_run_before_it_publishes(self):
-        result = self.fix(tests=[WRITTEN], fix=["off"], review=[ACCEPT])
-        self.assertIn("Stopped", result["reason"])
-        self.assertEqual((["refs/heads/main"], []), (self.branches(), self.seen["review"]))
+    def test_switching_off_or_moving_the_remote_stops_a_run_before_it_publishes(self):
+        off = ["config", "--unset-all", "found-issues.v4autofix"]
+        moved = ["remote", "set-url", "origin", "https://github.com/someone/else.git"]
+        for change in (off, moved):
+            for step in ("fix", "review"):
+                with self.subTest(change=change[-1], step=step):
+                    self.git("remote", "set-url", "origin", "https://github.com/example/project.git")
+                    self.agree("--daily", "9")
+                    answers = dict(tests=[WRITTEN], fix=[FIX], review=[ACCEPT])
+                    answers[step] = [dict(git=change, answer=answers[step][0])]
+                    result = self.fix(**answers)
+                    self.assertEqual("blocked", result["status"], result)
+                    self.assertIn("Stopped", result["reason"])
+                    self.git("remote", "set-url", "origin", "https://github.com/example/project.git")
+                    self.assertEqual(["refs/heads/main"], self.branches())
+
+    def test_a_failed_publish_is_not_reported_as_a_success(self):
+        self.env["GH_FAILS"] = "1"
+        result = self.fix(tests=[WRITTEN], fix=[FIX], review=[ACCEPT])
+        self.assertEqual("blocked", result["status"], result)
+        self.assertIn("could not be opened", result["reason"])
+        self.assertIn(f"refs/heads/{result['branch']}", self.branches())
+        self.git("push", "-q", "origin", f":refs/heads/{result['branch']}")
+        hook = self.remote / "hooks/pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        result = self.fix(tests=[WRITTEN], fix=[FIX], review=[ACCEPT])
+        self.assertEqual("blocked", result["status"], result)
+        self.assertIn("Could not push", result["reason"])
+        self.assertTrue(Path(result["patch_file"]).exists())
+
+    def test_private_tags_and_live_words_in_a_report_stay_harmless(self):
+        entry = "- [open] 2026-12-21 reader.py:4 — rows() drops the last row, fixes #12 [skip ci] @octocat <img src=x>"
+        self.write_ledger(f"# Found issues\n\n{entry}\n".encode())
+        self.git("commit", "-qam", "report")
+        self.git("push", "-q", "origin", "main")
+        self.git("tag", "-am", "private", "v9.9.9")
+        self.git("config", "push.followTags", "true")
+        result = self.fix(tests=[WRITTEN], fix=[FIX], review=[ACCEPT])
+        self.assertEqual("pull_request", result["status"], result)
+        self.assertEqual(b"", self.git("ls-remote", "--tags", "origin"))
+        create = self.seen["gh"][-1]
+        message = self.git("--git-dir", str(self.remote), "log", "-1", "--format=%B", result["branch"]).decode()
+        for text in (create[create.index("--title") + 1], message, self.seen["body"][0]):
+            for live in ("#12", "[skip ci]", "@octocat"):
+                self.assertNotIn(live, text)
+        self.assertIn("```text\nrows() drops", self.seen["body"][0])
+
+    def test_an_entry_that_is_settled_on_the_default_branch_is_left_alone(self):
+        other = self.base / "other"
+        self.git("clone", "-q", str(self.remote), str(other))
+        ledger = other / "docs/found-issues.md"
+        for change in (ENTRY.replace("[open]", "[fixed]") + " (fixed: 2026-12-22)", ENTRY + " (PR: example/project#5)"):
+            ledger.write_text(f"# Found issues\n\n{change}\n{OTHER}\n")
+            self.git("commit", "-qam", "update", cwd=other)
+            self.git("push", "-q", "origin", "main", cwd=other)
+            result = self.fix(tests=[WRITTEN], fix=[FIX], review=[ACCEPT])
+            self.assertIn("is ahead of yours", result.get("reason", ""), result)
+        self.assertEqual([], self.seen["tests"])
 
     def test_the_daily_limit_counts_runs_that_reached_a_model(self):
         self.agree("--daily", "1")
@@ -300,6 +395,72 @@ class Fixing(Clone):
         self.assertEqual("checks_passed", result["status"], result)
         self.assertIn("Lists differ", result["summary"])
         self.assertFalse((self.root / "new.txt").exists())
+
+    def test_a_test_cannot_read_the_environment_of_other_processes(self):
+        self.env["FI_DUMMY_TOKEN"] = "from-the-shell"
+        code = '''def test_open_end(self):
+    import ctypes, os, sys
+    found = b""
+    for pid in (os.getppid(), os.getpid()):
+        if sys.platform == "darwin":
+            size, buffer = ctypes.c_size_t(1 << 20), ctypes.create_string_buffer(1 << 20)
+            name = (ctypes.c_int * 3)(1, 49, pid)
+            if ctypes.CDLL(None).sysctl(name, 3, buffer, ctypes.byref(size), None, 0) == 0:
+                found += buffer.raw[:size.value]
+        else:
+            try:
+                found += open(f"/proc/{pid}/environ", "rb").read()
+            except OSError:
+                pass
+    self.assertNotIn(b"from-the-" + b"shell", found)
+    self.assertEqual(rows("A\\nB"), ["A", "B"])'''
+        written = dict(cases=[dict(name="test_open_end", kind="reported", place="Rows", code=code)], question="")
+        result = self.fix("--trial", tests=[written], fix=[FIX], review=[ACCEPT])
+        self.assertEqual("checks_passed", result["status"], result)
+        self.assertIn("Lists differ", result["summary"])
+
+    def running(self, mark):
+        return subprocess.run(["pgrep", "-f", mark], capture_output=True, text=True).stdout.split()
+
+    def test_no_process_outlives_the_run(self):
+        mark = f"left-over-{os.getpid()}"
+        code = f'''def test_open_end(self):
+    import os, sys
+    if os.fork() == 0:
+        os.setsid()
+        if os.fork() == 0:
+            os.chdir("/")
+            null = os.open(os.devnull, os.O_RDWR)
+            for fd in (0, 1, 2):
+                os.dup2(null, fd)
+            os.execv(sys.executable, [sys.executable, "-c", "import time; time.sleep(60)", "{mark}"])
+        os._exit(0)
+    os.wait()
+    self.assertEqual(rows("A\\\\nB"), ["A", "B"])'''.replace("\\\\", "\\")
+        written = dict(cases=[dict(name="test_open_end", kind="reported", place="Rows", code=code)], question="")
+        result = self.fix("--trial", tests=[written], fix=[FIX], review=[ACCEPT])
+        self.assertEqual("checks_passed", result["status"], result)
+        self.assertEqual([], self.running(mark))
+
+    def test_a_killed_run_takes_its_tests_along(self):
+        name = f"test_endless_{os.getpid()}"
+        code = f"def {name}(self):\n    while True:\n        pass"
+        self.seen.prepare(checkout=str(self.root), tests=[dict(cases=[dict(
+            name=name, kind="reported", place="Rows", code=code)], question="")])
+        run = subprocess.Popen([BIN, "autofix", "run", "3", "--trial"], cwd=self.root, env=self.env,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            self.wait_until(lambda: self.running(f"Rows.{name}"))
+        finally:
+            run.kill()
+            run.wait()
+        self.wait_until(lambda: not self.running(f"Rows.{name}"))
+
+    def wait_until(self, done):
+        until = time.monotonic() + 20
+        while not done():
+            self.assertLess(time.monotonic(), until)
+            time.sleep(0.1)
 
     def test_claude_code_can_do_the_same_work(self):
         self.assertIn("Anthropic", self.agree("--with", "claude"))

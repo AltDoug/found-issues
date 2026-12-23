@@ -27,10 +27,11 @@ def checkout(ref, folder):
     return tree
 
 
-def run(tree, variants, names, *, workers=1, cpus="1.5"):
-    job = dict(variants=variants, names=names, workers=workers)
+def run(tree, variants, names, *, workers=1, cpus="1.5", seconds=45):
+    """Run the named tests on each variant. `seconds` limits each test file."""
+    job = dict(variants=variants, names=names, workers=workers, seconds=seconds)
     mounts = ["-v", f"{tree}:/tree:ro", "-v", f"{HERE / 'inside.py'}:/inside.py:ro"]
-    done = subprocess.run([*SANDBOX, f"--cpus={cpus}", *mounts, IMAGE, "timeout", "110",
+    done = subprocess.run([*SANDBOX, f"--cpus={cpus}", *mounts, IMAGE, "timeout", str(2 * seconds + 20),
                            "python3", "-IB", "/inside.py"],
                           input=json.dumps(job), capture_output=True, text=True)
     if done.returncode:

@@ -52,7 +52,7 @@ struct Wanted<'a> {
 }
 
 impl<'a> Wanted<'a> {
-    fn new(words_wanted: Vec<(&'a str, f64)>, power: i32, suites: &[Suite]) -> Self {
+    fn new(words_wanted: Vec<(&'a str, f64)>, power: i32, suites: &'a [Suite]) -> Self {
         let mut out = Self {
             weights: BTreeMap::new(),
             seen: HashMap::new(),
@@ -62,7 +62,12 @@ impl<'a> Wanted<'a> {
         for (word, weight) in words_wanted {
             *out.weights.entry(word).or_default() += weight;
         }
-        for (_, text) in suites.iter().flat_map(|s| &s.parsed.cases) {
+        // Imports and helpers count too. A file may name the source only there.
+        let parts = |s: &'a Suite| {
+            let cases = s.parsed.cases.iter().map(|c| c.1.as_str());
+            cases.chain([s.parsed.shared.as_str()])
+        };
+        for text in suites.iter().flat_map(parts) {
             out.total += 1.0;
             let has = words(text);
             for word in out.weights.keys().filter(|w| has.contains(*w)) {
@@ -80,7 +85,7 @@ impl<'a> Wanted<'a> {
             .filter_map(|(w, k)| {
                 self.seen
                     .get(w)
-                    .map(|n| k * (self.total / n).ln().powi(self.power))
+                    .map(|n| k * ((self.total + 1.0) / n).ln().powi(self.power))
             })
             .sum()
     }

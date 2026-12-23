@@ -5,9 +5,9 @@ use super::host::Conversation;
 use super::job::{lines, reason, Check, Job, Meter, Proof, Review};
 use super::progress;
 use super::prompts::{self, Edit, Edits, Kind, Verdict};
+use super::suite::Results;
 use super::write::Written;
 use crate::project;
-use std::collections::BTreeMap;
 
 const REQUESTS: usize = 7;
 
@@ -17,9 +17,9 @@ pub struct Solution {
     pub review: Review,
     /// Whether the second model proved a problem that a later edit solved.
     pub corrected: bool,
-    /// Existing cases that passed before and after, and their files.
+    /// Existing cases that passed before and after, and how many files hold them.
     pub existing: usize,
-    pub files: Vec<String>,
+    pub files: usize,
 }
 
 pub enum Ending {
@@ -30,22 +30,31 @@ pub enum Ending {
 
 fn apply(source: &str, edits: &[Edit], shown: &[(usize, String)]) -> Result<String, &'static str> {
     const MATCH: &str = "\"old\" must be copied exactly from a single excerpt and occur only once in the file. Include neighbouring lines when it is not unique. ";
+    // Models answer with plain line breaks. Keep the ones the file uses.
+    let windows = source.contains("\r\n");
+    let adapt = |text: &str| match windows && !text.contains('\r') {
+        true => text.replace('\n', "\r\n"),
+        false => text.to_owned(),
+    };
     let mut spots = Vec::new();
     for e in edits {
-        if e.old == e.new {
+        let (old, new) = (adapt(&e.old), adapt(&e.new));
+        if old == new {
             return Err("\"old\" and \"new\" are identical. ");
         }
-        let mut found = source.match_indices(&e.old);
-        let (Some((at, _)), None) = (found.next(), found.next()) else {
-            return Err(MATCH);
-        };
-        if e.old.is_empty() || !shown.iter().any(|(_, t)| t.contains(&e.old)) {
+        let at = source.find(&old).filter(|_| !old.is_empty()).ok_or(MATCH)?;
+        // Two matches can overlap, so search again from the next character.
+        let next = at + old.chars().next().map_or(1, char::len_utf8);
+        if source[next..].contains(&old) || !shown.iter().any(|(_, t)| t.contains(&old)) {
             return Err(MATCH);
         }
-        if e.new.contains('\0') || e.new.contains(project::unsafe_character) {
+        if new
+            .replace("\r\n", "\n")
+            .contains(project::unsafe_character)
+        {
             return Err("The edit contains control characters. ");
         }
-        spots.push((at, at + e.old.len(), e.new.as_str()));
+        spots.push((at, at + old.len(), new));
     }
     spots.sort_unstable();
     if spots.windows(2).any(|w| w[0].1 > w[1].0) {
@@ -53,7 +62,7 @@ fn apply(source: &str, edits: &[Edit], shown: &[(usize, String)]) -> Result<Stri
     }
     let mut out = source.to_owned();
     for (from, to, new) in spots.into_iter().rev() {
-        out.replace_range(from..to, new);
+        out.replace_range(from..to, &new);
     }
     Ok(out)
 }
@@ -83,6 +92,7 @@ impl Job<'_> {
             job: self,
             checks,
             before,
+            tried: None,
             kept: None,
             corrected: 0,
         };
@@ -96,6 +106,16 @@ impl Job<'_> {
     }
 }
 
+fn passed(results: &Results) -> usize {
+    results.values().filter(|r| r.is_none()).count()
+}
+
+enum Opinion {
+    Fine,
+    Unproven(Verdict),
+    Proven(Proof, Check),
+}
+
 /// A change that passed every test, and how many of the new cases it was tested with.
 struct Kept {
     source: String,
@@ -107,6 +127,8 @@ struct Attempt<'j, 'a> {
     job: &'j Job<'a>,
     checks: Vec<Check>,
     before: Baseline,
+    /// The last change that failed a test.
+    tried: Option<String>,
     kept: Option<Kept>,
     corrected: usize,
 }
@@ -120,13 +142,8 @@ impl<'j> Attempt<'j, '_> {
             corrected: self.checks.iter().any(|c| c.kind == Kind::Objection),
             checks: self.checks,
             review: kept.review,
-            existing: self
-                .before
-                .values()
-                .flat_map(BTreeMap::values)
-                .filter(|r| r.is_none())
-                .count(),
-            files: self.before.into_keys().collect(),
+            existing: self.before.values().map(passed).sum(),
+            files: self.before.values().filter(|r| passed(r) > 0).count(),
         }
     }
 
@@ -176,7 +193,21 @@ impl<'j> Attempt<'j, '_> {
     /// Test one candidate. `None` means that everything passes.
     fn test(&mut self, source: &str) -> Result<Option<String>, String> {
         let job = self.job;
-        let results = job.run_new(&self.checks, Some(source))?;
+        if self.tried.as_deref() == Some(source) {
+            return Ok(Some(prompts::fix_again(
+                "This is the same change as before, and it still fails. Find another cause.",
+                "",
+            )));
+        }
+        self.tried = Some(source.to_owned());
+        let results = match job.run_new(&self.checks, Some(source)) {
+            Ok(results) => results,
+            Err(why) => {
+                job.stop.now()?;
+                let why = format!("Your edit was applied, but the tests did not finish. {why}");
+                return Ok(Some(prompts::fix_again(&why, "")));
+            }
+        };
         let failed: Vec<usize> = (0..results.len())
             .filter(|&i| results[i].is_some())
             .collect();
@@ -207,7 +238,7 @@ impl<'j> Attempt<'j, '_> {
             self.checks[i].shown = true;
             return Ok(Some(text));
         }
-        if let Some(text) = job.breaks(&mut self.before, source) {
+        if let Some(text) = job.breaks(&mut self.before, source, &self.checks)? {
             return Ok(Some(prompts::fix_again(
                 &format!("The new tests pass, but your edit breaks an existing test that passed before.\n{text}"),
                 "",
@@ -277,9 +308,16 @@ impl<'j> Attempt<'j, '_> {
             progress("The tests pass. A second model tries to break the change");
             // Keep this change even if the review cannot finish.
             self.keep(&source, Review::Missing);
-            let Some((proof, check)) = self.review(critic, &material, &source)? else {
-                self.keep(&source, Review::Passed);
-                break;
+            let (proof, check) = match self.review(critic, &material, &source)? {
+                Opinion::Fine => {
+                    self.keep(&source, Review::Passed);
+                    break;
+                }
+                Opinion::Unproven(doubt) => {
+                    self.keep(&source, Review::Unproven(doubt));
+                    break;
+                }
+                Opinion::Proven(proof, check) => (proof, check),
             };
             let found = proof.verdict().clone();
             self.keep(&source, Review::Open(proof));
@@ -292,18 +330,19 @@ impl<'j> Attempt<'j, '_> {
                 .as_ref()
                 .map_or_else(String::new, |f| lines(f, job.tool()));
             message = prompts::objection(&found, job.tool(), &check.case, &output);
+            self.tried = None;
             self.checks.push(check);
         }
         Ok(())
     }
 
-    /// Nothing, or an objection that a test proves. Words alone never count.
+    /// Only a test proves an objection. Words alone never hold a change back.
     fn review(
         &self,
         critic: &mut Option<Conversation<'j>>,
         material: &str,
         source: &str,
-    ) -> Result<Option<(Proof, Check)>, String> {
+    ) -> Result<Opinion, String> {
         let job = self.job;
         let diff = job.diff(source)?;
         let mut message = prompts::review_again(&diff);
@@ -317,21 +356,22 @@ impl<'j> Attempt<'j, '_> {
             message = prompts::ask_for_review(material, &diff);
         }
         let critic = critic.as_mut().expect("opened above");
+        let mut doubt = None;
         for _ in 0..2 {
             let answer = critic.ask(&message)?;
             let Some(found) = prompts::read::<Verdict>(&answer) else {
                 return Err("The review did not return a verdict.".into());
             };
             if found.verdict == "accept" {
-                return Ok(None);
+                return Ok(Opinion::Fine);
             }
             match self.prove(&found, source)? {
-                Ok(proven) => return Ok(Some(proven)),
+                Ok((proof, check)) => return Ok(Opinion::Proven(proof, check)),
                 Err(next) => message = next,
             }
+            doubt = Some(found);
         }
-        // Two tests could not show the problem, so the change stands.
-        Ok(None)
+        Ok(doubt.map_or(Opinion::Fine, Opinion::Unproven))
     }
 
     /// Run the reviewer's case on the change and on the original.
@@ -359,12 +399,18 @@ impl<'j> Attempt<'j, '_> {
             let before = s.spawn(|| job.run_new(one, None));
             (job.run_new(one, Some(source)), before.join())
         });
-        let now = now?.remove(0);
-        let before = before
-            .map_err(|_| "The tests did not finish normally.")??
-            .remove(0);
+        let runs = now.and_then(|now| Ok((now, before.map_err(|_| "The tests stopped.")??)));
+        let (mut now, mut before) = match runs {
+            Ok(runs) => runs,
+            Err(why) => {
+                job.stop.now()?;
+                return Ok(Err(prompts::prove_again(false, &why)));
+            }
+        };
+        let (now, before) = (now.remove(0), before.remove(0));
         let failure = match now {
-            Some(failure) if failure.asserted => failure,
+            // A crash proves it too when the same case passed before the change.
+            Some(failure) if failure.asserted || before.is_none() => failure,
             Some(failure) => {
                 return Ok(Err(prompts::prove_again(
                     false,

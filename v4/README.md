@@ -154,10 +154,11 @@ fi4 autofix off           # Also stops a run in progress.
    to fail at an assertion, twice, on the unchanged code. If the report leaves
    the right result open, the run ends with a question for you.
 2. **The fix.** A second model edits the cited file. New cases for related
-   problems stay hidden from it until its edit fails one. Up to six existing
-   test files that use the cited file run before and after the edit.
+   problems stay hidden from it until its edit fails one. Up to nine existing
+   test files that fit the report best run before and after the edit.
 3. **The attack.** The first model tries to break the change and has to prove
    an objection with a test that fails. A proven objection gets one correction.
+   A doubt it cannot prove goes into the pull request for you to judge.
 4. **The pull request.** Only a change without an open objection is pushed.
    Git writes the commit without touching your checkout, index or branches.
    It holds the fix, the new tests and the ledger entry marked fixed.
@@ -169,7 +170,7 @@ fi4 autofix off           # Also stops a run in progress.
 | `needs_review` | The tests pass, but an objection stands. Local patch only |
 | `not_fixed` | No edit passed. `reason` says why |
 | `question` | The report needs a decision from you |
-| `blocked` | It could not start or finish. `reason` says why |
+| `blocked` | It could not start, finish or publish. `reason` says why |
 
 - **It never merges**, never starts on its own and never retries an issue
   that has a pull request. The default limit is three runs a day per clone.
@@ -180,8 +181,11 @@ fi4 autofix off           # Also stops a run in progress.
   Without a working sandbox the run stops. This is stronger than `fix`, which
   runs tests as your user.
 - **It needs** Bats or Python tests, Codex or Claude Code with a subscription,
-  and the GitHub CLI. API keys are refused, so a run cannot create a bill.
+  and the GitHub CLI. It refuses API keys. Requests count toward your plan, and
+  a provider can still charge for use beyond it if you allowed that there.
   Python packages have to be in the project's own `.venv`.
+- **The project's own checks run on GitHub** as for any other pull request.
+  They then run tests that a model wrote. Look at what those checks can access.
 - Records and patches stay in `$XDG_STATE_HOME/found-issues/autofix`, normally
   `~/.local/state/found-issues/autofix`, readable only by you.
 

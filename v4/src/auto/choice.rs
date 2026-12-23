@@ -12,6 +12,9 @@ const DAILY: usize = 3;
 pub const OFF: &str =
     "Automatic fixes are off in this clone. Ask the user first, then see `autofix on`.";
 
+pub const LEGACY: &str =
+    "3.x still fixes and merges in this repo. Turn it off first with 3.x: found-issues autofix off";
+
 pub struct Choice {
     pub provider: Provider,
     pub editor: String,
@@ -34,15 +37,22 @@ impl Stop {
         self.seen.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// A quick look while tests run.
     pub fn check(&self) -> Result<(), String> {
         if self.last().elapsed() < Duration::from_secs(1) {
             return Ok(());
         }
-        self.now()
+        self.unless(saved(&self.root, KEY).ok().flatten().as_ref() == Some(&self.id))
     }
 
+    /// Read everything again, the destination included.
     pub fn now(&self) -> Result<(), String> {
-        if saved(&self.root, KEY).ok().flatten().as_ref() != Some(&self.id) {
+        let choice = Choice::load(&self.root).ok().flatten();
+        self.unless(choice.is_some_and(|c| c.id == self.id))
+    }
+
+    fn unless(&self, same: bool) -> Result<(), String> {
+        if !same {
             return Err("Stopped. Automatic fixes were switched off or changed.".into());
         }
         *self.last() = Instant::now();
@@ -142,13 +152,15 @@ impl Choice {
             "Automatic fixes for {} in this clone.
 
 - One issue at a time, only when someone starts a run. Up to {} a day.
-- Sends the report, parts of the cited file and parts of one test file to {},
-  through your {} sign-in. {} edits. {} writes the tests and reviews.
-  Usually 3 to 8 requests for one issue, never more than 14.
+- Sends the report, parts of the cited file, parts of related test files and
+  their helpers, and test output to {}, through your {} sign-in.
+  {} edits. {} writes the tests and reviews. Usually 3 to 8
+  requests for one issue, never more than 14. They count toward your plan.
 - Runs the project's tests in a sandbox. They cannot use the network, read your
   home folder or change this checkout.
 - Pushes a new branch and opens a pull request only when the tests pass and the
-  second model finds no open problem. Never merges anything.
+  second model proves no problem. The project's own checks then run on GitHub
+  as for any other pull request. Never merges anything.
 - `autofix off` stops it, also during a run.",
             self.slug,
             self.daily,
@@ -202,9 +214,7 @@ pub fn switch_on(root: &Path, args: &[String], mut out: impl Write) -> io::Resul
         daily,
     )?;
     if upgrade::legacy_active(root)? {
-        return Err(io::Error::other(
-            "3.x still fixes and merges in this repo. Turn it off first with 3.x: found-issues autofix off",
-        ));
+        return Err(io::Error::other(LEGACY));
     }
     choice.terms(&mut out)?;
     if agree {

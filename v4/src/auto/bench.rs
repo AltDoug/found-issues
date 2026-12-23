@@ -27,6 +27,12 @@ pub struct Outcome {
     pub output: String,
 }
 
+impl Drop for Bench {
+    fn drop(&mut self) {
+        self.sandbox.sweep(&self.workspace.prefix);
+    }
+}
+
 impl Bench {
     pub fn open(checkout: &Path, base: &Path, revision: &str) -> Result<Self, &'static str> {
         let workspace = Workspace::pin(None)?;

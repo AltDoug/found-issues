@@ -11,20 +11,21 @@ import sys
 QUIET = re.compile(r'\\([ \-"\'#&~<>=:,;@%!`/_])')
 
 
-def suite(root, names):
+def suite(root, names, seconds):
     """Return {file<TAB>name: diagnostics}, or None for a pass. A missing case is a failure."""
     files, out = {}, {}
     for file, name in names:
         files.setdefault(file, []).append(name)
     env = dict(PATH=os.environ["PATH"], HOME=f"{root}-home", TMPDIR=f"{root}-tmp", LANG="C.UTF-8", TERM="dumb")
-    for file, wanted in files.items():
+
+    def one(file, wanted):
         chosen = "^(" + "|".join(QUIET.sub(r"\1", re.escape(n)) for n in wanted) + ")$"
-        out.update({f"{file}\t{n}": ["did not run"] for n in wanted})
+        out = {f"{file}\t{n}": ["did not run"] for n in wanted}
         try:
             text = subprocess.run(["bats", "--tap", "--filter", chosen, file], cwd=root, env=env,
-                                  capture_output=True, text=True, errors="replace", timeout=45).stdout
+                                  capture_output=True, text=True, errors="replace", timeout=seconds).stdout
         except subprocess.TimeoutExpired:
-            continue
+            return out
         key = None
         for line in text.splitlines():
             if match := re.match(r"(not ok|ok) \d+ (.*)$", line):
@@ -32,6 +33,11 @@ def suite(root, names):
                 out[key] = [] if match[1] == "not ok" else None
             elif line.startswith("# ") and out.get(key) is not None:
                 out[key].append(line[2:])
+        return out
+
+    with ThreadPoolExecutor(4) as pool:
+        for part in pool.map(lambda x: one(*x), files.items()):
+            out.update(part)
     return out
 
 
@@ -44,7 +50,7 @@ def variant(job, index, source):
         target = root / source["path"]
         target.chmod(0o755)
         target.write_text(source["text"])
-    result = suite(root, job["names"])
+    result = suite(root, job["names"], job.get("seconds", 45))
     for suffix in ("", "-home", "-tmp"):
         shutil.rmtree(f"{root}{suffix}", ignore_errors=True)
     return result

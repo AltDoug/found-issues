@@ -2,8 +2,16 @@
 (deny default)
 (allow process-exec* process-fork)
 (allow signal (target same-sandbox))
+; Other processes can carry a sign-in in their environment.
+(deny process-info*)
 (allow process-info* (target same-sandbox))
-(allow sysctl-read)
+(allow sysctl-read
+  (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.") (sysctl-name-prefix "security.mac.lockdown")
+  (sysctl-name "kern.argmax") (sysctl-name "kern.boottime") (sysctl-name "kern.hostname")
+  (sysctl-name "kern.iossupportversion") (sysctl-name "kern.maxfilesperproc") (sysctl-name "kern.maxproc")
+  (sysctl-name "kern.ngroups") (sysctl-name "kern.osproductversion") (sysctl-name "kern.osrelease")
+  (sysctl-name "kern.ostype") (sysctl-name "kern.osvariant_status") (sysctl-name "kern.osversion")
+  (sysctl-name "kern.version") (sysctl-name "kern.usrstack64") (sysctl-name "kern.secure_kernel"))
 (allow ipc-posix-sem)
 (allow pseudo-tty)
 (allow mach-lookup
@@ -12,6 +20,7 @@
   (global-name "com.apple.system.notification_center"))
 (allow file-read*)
 (deny file-read*
+  (regex #"^/dev/ttys[0-9]") (subpath "/Users")
   (subpath (param "HOME")) (subpath (param "CHECKOUT"))
   (subpath "/Volumes") (subpath "/private/var/folders") (subpath "/private/tmp"))
 (allow file-read-metadata)

@@ -103,8 +103,16 @@ impl Job<'_> {
                 check.shown = i == 0 || before.is_none();
                 check.before = before;
             }
-            let mut keep = steady.into_iter();
-            checks.retain(|_| keep.next().unwrap_or(false));
+            // Drop what proves nothing: a case that changes its mind, stops in its own
+            // setup, or calls something right that fails today.
+            let mut steady = steady.into_iter();
+            checks.retain(|c| {
+                let useful = match &c.before {
+                    None => true,
+                    Some(f) => f.asserted && c.kind != Kind::Keeps,
+                };
+                steady.next().unwrap_or(false) && useful
+            });
             meter.add(&talk);
             return Ok(Written::Tests(checks));
         }

@@ -1,6 +1,7 @@
 //! Run a command without network, home folder or any write outside one private folder.
 //! macOS ships sandbox-exec. Linux needs bubblewrap. Without either, nothing runs.
 use crate::fix::runner;
+use rustix::process::{kill_process, Pid, Signal};
 use std::env;
 use std::ffi::OsString;
 use std::io;
@@ -13,6 +14,11 @@ use std::time::Duration;
 /// The real tools come first when nothing else is installed.
 const TOOLS: &str = "/opt/homebrew/bin:/usr/local/bin:/Library/Developer/CommandLineTools/usr/bin:/Applications/Xcode.app/Contents/Developer/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 const PROFILE: &str = include_str!("seatbelt.sb");
+/// Standard input stays open as long as this program lives. When it ends for any
+/// reason, the tests end too. Bubblewrap has its own switch for that.
+const GUARD: &str = "ulimit -t \"$1\"; shift
+{ cat; kill -9 0; } <&0 >/dev/null 2>&1 &
+exec \"$@\" </dev/null";
 /// Installed toolchains under the home folder. None of them holds a sign-in.
 const TOOLCHAINS: [&str; 10] = [
     ".local/share/uv/python",
@@ -102,7 +108,10 @@ impl Sandbox {
         match self {
             Self::Seatbelt => {
                 let mut rules = PROFILE.to_owned();
-                let mut cmd = Command::new("/usr/bin/sandbox-exec");
+                let mut cmd = Command::new("/bin/sh");
+                let seconds = (limits.timeout.as_secs() + 30).to_string();
+                cmd.args(["-c", GUARD, "sh", &seconds, "/usr/bin/sandbox-exec"]);
+                cmd.stdin(Stdio::piped());
                 let mut param = |name: &str, path: &Path| {
                     let mut value = OsString::from(format!("{name}="));
                     value.push(path);
@@ -123,6 +132,7 @@ impl Sandbox {
             }
             Self::Bubblewrap(program) => {
                 let mut cmd = Command::new(program);
+                cmd.stdin(Stdio::null());
                 cmd.args([
                     "--unshare-all",
                     "--die-with-parent",
@@ -176,8 +186,23 @@ impl Sandbox {
             .env("NO_COLOR", "1")
             .env("LC_ALL", "C.UTF-8")
             .envs(extra.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null())
             .process_group(0);
         runner::execute(cmd, limits.timeout)
+    }
+
+    /// End processes that left their group and still name one of our private copies.
+    /// Bubblewrap ends everything by itself.
+    pub fn sweep(&self, prefix: &str) {
+        let Self::Seatbelt = self else { return };
+        let mut list = Command::new("/bin/ps");
+        let list = list.args(["-axwwE", "-o", "pid=,command="]).output();
+        let Ok(list) = list else { return };
+        let text = String::from_utf8_lossy(&list.stdout);
+        for line in text.lines().filter(|s| s.contains(prefix)) {
+            let pid = line.split_whitespace().next().and_then(|n| n.parse().ok());
+            if let Some(pid) = pid.and_then(Pid::from_raw) {
+                let _ = kill_process(pid, Signal::KILL);
+            }
+        }
     }
 }

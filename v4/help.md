@@ -83,10 +83,10 @@ request. `autofix run next` picks one. You start every run and you merge.
 1. A model writes a test that fails because of the reported problem, and a
    few more for related cases. If the report leaves the right result open,
    you get a question instead of a guess.
-2. A second model edits the cited file until the new tests pass. Existing
-   tests that mention the file must give the same results as before.
+2. A second model edits the cited file until the new tests pass. The existing
+   test files that fit the report best must still pass as before.
 3. The first model tries to break the change. An objection counts only if
-   its own test fails. A change with an open objection stays on your computer.
+   its own test fails. A change with a proven objection stays on your computer.
 4. The fix, its tests and the closed ledger entry go to a new branch in one
    commit. Your checkout, index and branches stay as they are.
 

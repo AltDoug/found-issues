@@ -69,13 +69,18 @@ fn say(e: &io::Error) -> String {
     e.to_string()
 }
 
+pub fn enabled() -> bool {
+    let choice = project::root().and_then(|root| Choice::load(&root));
+    matches!(choice, Ok(Some(_)))
+}
+
 /// One line on what this clone allows.
 pub fn mode() -> &'static str {
-    match project::root().and_then(|root| Choice::load(&root)) {
-        Ok(Some(_)) => {
+    match enabled() {
+        true => {
             "Pull requests on request. Start one with autofix run N. Nothing merges on its own."
         }
-        _ => "Tracking only. No automatic fixes or merges.",
+        false => "Tracking only. No automatic fixes or merges.",
     }
 }
 
@@ -132,6 +137,9 @@ fn prepare(root: &Path, trial: bool) -> Step<(Plan<'_>, Receipts)> {
     let choice = Choice::load(root)
         .map_err(|e| say(&e))?
         .ok_or(choice::OFF)?;
+    if crate::upgrade::legacy_active(root).map_err(|e| say(&e))? {
+        return Err(choice::LEGACY.into());
+    }
     let receipts = Receipts::open(root).map_err(|e| say(&e))?;
     let spent = receipts.spent_today().map_err(|e| say(&e))?;
     if spent >= choice.daily {
@@ -217,6 +225,20 @@ impl Plan<'_> {
                 base.branch
             ));
         }
+        let ledger = issue
+            .ledger
+            .strip_prefix(self.root)
+            .ok()
+            .and_then(Path::to_str)
+            .and_then(|path| Some((path.to_owned(), base.read(self.root, path)?)));
+        if let Some((_, text)) = &ledger {
+            if let Some(why) = publish::settled(text, &issue.path, &issue.symptom) {
+                return Err(format!(
+                    "The issue list on {} is ahead of yours. {why}",
+                    base.branch
+                ));
+            }
+        }
         let workspace = Workspace::pin(None)?;
         let private = workspace.create()?;
         let bench = Bench::open(self.root, &issue.root, &base.revision)?;
@@ -249,18 +271,9 @@ impl Plan<'_> {
                 + &diff::patch(&private.0, &test_file, old, &tests, 3)?,
         );
         record.result["test"] = json!({"file":test_file, "name":solution.checks[0].case.name, "cases":solution.checks.len()});
-        let ledger = issue
-            .ledger
-            .strip_prefix(self.root)
-            .ok()
-            .and_then(Path::to_str)
-            .map(str::to_owned);
-        let closed = ledger.and_then(|path| {
-            let text = base.read(self.root, &path)?;
-            Some((
-                path,
-                publish::closed(&text, &issue.raw, &receipts::today())?,
-            ))
+        let closed = ledger.and_then(|(path, text)| {
+            let text = publish::closed(&text, &issue.raw, &receipts::today())?;
+            Some((path, text))
         });
         let models = self.models();
         let story = Story {
@@ -273,15 +286,18 @@ impl Plan<'_> {
         };
         let body = story.body(&solution);
         record.result["summary"] = json!(body);
+        self.stop.now()?;
         match &solution.review {
-            Review::Passed => (),
+            Review::Passed | Review::Unproven(_) => (),
             open => {
                 record.result["status"] = json!("needs_review");
                 return Err(explain(open));
             }
         }
-        record.result["status"] = json!("checks_passed");
-        let Some(github) = github else { return Ok(()) };
+        let Some(github) = github else {
+            record.result["status"] = json!("checks_passed");
+            return Ok(());
+        };
         let mut files = vec![
             (source.clone(), solution.source.as_str()),
             (test_file, tests.as_str()),
@@ -292,7 +308,7 @@ impl Plan<'_> {
                 .map(|(path, text)| (path.clone(), text.as_str())),
         );
         let title = story::title(&source, &issue.symptom);
-        let message = format!("{title}\n\n{}\n", issue.symptom);
+        let message = format!("{title}\n\n{}\n", story::plain(&issue.symptom));
         let commit = publish::commit(self.root, &private.0, &base, &files, &message)?;
         // The last moment to stop. After this the branch is visible to others.
         self.stop.now()?;

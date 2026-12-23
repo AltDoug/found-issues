@@ -3,9 +3,10 @@ use crate::storage;
 use rustix::fs::{mkdirat, open, openat, Mode, OFlags};
 use rustix::io::Errno;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const DIRECTORY: OFlags = OFlags::DIRECTORY
     .union(OFlags::NOFOLLOW)
@@ -29,6 +30,16 @@ pub(crate) struct Workspace {
     pub path: PathBuf,
     pub handle: File,
     requested: Option<PathBuf>,
+    /// Starts the name of every private copy. A process left over from one test
+    /// must never find a later copy under a name it already knows.
+    pub prefix: String,
+    next: AtomicUsize,
+}
+
+fn unique() -> io::Result<String> {
+    let mut bytes = [0; 8];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(format!("found-issues-{:016x}-", u64::from_ne_bytes(bytes)))
 }
 
 impl Workspace {
@@ -46,6 +57,8 @@ impl Workspace {
             path,
             handle,
             requested,
+            prefix: unique().map_err(|_| PRIVATE)?,
+            next: AtomicUsize::new(0),
         };
         workspace.check().map_err(|_| PRIVATE)?;
         Ok(workspace)
@@ -80,8 +93,9 @@ impl Workspace {
 
     pub fn create(&self) -> Result<Scratch, &'static str> {
         self.unchanged()?;
-        for index in 0..64 {
-            let name = format!("found-issues-{}-{index}", std::process::id());
+        for _ in 0..64 {
+            let index = self.next.fetch_add(1, Ordering::Relaxed);
+            let name = format!("{}{index}", self.prefix);
             match mkdirat(&self.handle, &name, Mode::from_raw_mode(0o700)) {
                 Ok(()) => {
                     let child = openat(&self.handle, &name, DIRECTORY, Mode::empty())

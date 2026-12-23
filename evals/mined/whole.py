@@ -19,18 +19,24 @@ import corpus
 
 REPORTS = json.loads((corpus.HERE / "reports.json").read_text())
 LEDGER_LINE = "3"
+CASE = re.compile(r'@test "(.*)" \{$')
+HEREDOC = re.compile(r"""(?:^|[^<])<<-?\s*[\\'"]?([A-Za-z_]\w*)""")
 
 
 def without(text, names):
     """The test file as it was before the fix shipped."""
-    kept, lines, i = [], text.split("\n"), 0
-    while i < len(lines):
-        match = re.match(r'@test "(.*)" \{$', lines[i])
-        if match and match[1] in names:
-            i = lines.index("}", i)
-        else:
-            kept.append(lines[i])
-        i += 1
+    kept, skipping, until = [], False, None
+    for line in text.split("\n"):
+        if match := not skipping and until is None and CASE.match(line):
+            skipping = match[1] in names
+        if not skipping:
+            kept.append(line)
+        if until is not None:
+            until = None if line.lstrip("\t") == until else until
+        elif line == "}":
+            skipping = False
+        elif (match := HEREDOC.search(line)) and re.search(rf"(?m)^\t*{match[1]}$", text):
+            until = match[1]
     return "\n".join(kept)
 
 
@@ -60,17 +66,21 @@ def project(case, folder):
 
 
 def grade(case, root, patch):
-    """Compare with every test that shipped with the fix, on a copy that still has them."""
+    """Run every test in the files that the shipped fix touched, on a copy that still has them.
+
+    Leaves out the few that fail in this container even with the shipped fix."""
     subprocess.run(["git", "apply", "--whitespace=nowarn"], cwd=root, input=patch, text=True, check=True)
-    shipped = [case["visible"], *case["controls"], *case["guard"], *case["audit"]]
+    about = REPORTS[case["id"]]
+    names = [[file, m[1]] for file in about["files"] for line in (case["tree"] / file).read_text().split("\n")
+             if (m := CASE.match(line)) and [file, m[1]] not in about["broken"]]
     change = dict(path=case["path"], text=(root / case["path"]).read_text())
-    result, = corpus.run(case["tree"], [change], shipped, cpus="3")
-    failed = [name for name in shipped if result["\t".join(name)] is not None]
+    result, = corpus.run(case["tree"], [change], names, cpus="4", seconds=220)
+    failed = [name for name in names if result["\t".join(name)] is not None]
     if not failed:
-        return "right"
-    if any(name not in REPORTS[case["id"]]["hidden"] for name in failed):
-        return "breaks something"
-    return "not fixed" if case["visible"] in failed else "misses a related case"
+        return "right", []
+    if any(name not in about["hidden"] for name in failed):
+        return "breaks something", failed
+    return "not fixed" if case["visible"] in failed else "misses a related case", failed
 
 
 def solve(case, folder, options):
@@ -93,7 +103,7 @@ def solve(case, folder, options):
         row.update(status=result["status"], result=result)
         if result.get("patch_file"):
             row["patch"] = Path(result["patch_file"]).read_text()
-            row["grade"] = grade(case, root, row["patch"])
+            row["grade"], row["failed"] = grade(case, root, row["patch"])
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         row["error"] = f"{type(error).__name__}: {error}"
     row["seconds"] = round(time.monotonic() - started, 1)

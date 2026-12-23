@@ -20,10 +20,9 @@ def answer(who, message):
     left = answers.get(who) or [{{}}]
     value = left.pop(0)
     path.write_text(json.dumps(dict(answers, **{{who: left}})))
-    if value == "off":
-        checkout = answers["checkout"]
-        subprocess.run(["git", "-C", checkout, "config", "--unset-all", "found-issues.v4autofix"], check=True)
-        value = {{}}
+    if isinstance(value, dict) and "git" in value:  # Something changes in the checkout meanwhile.
+        subprocess.run(["git", "-C", answers["checkout"], *value["git"]], check=True)
+        value = value.get("answer", {{}})
     if value == "kill":
         os.kill(os.getppid(), 9)
     return value if isinstance(value, str) else json.dumps(value)
@@ -73,6 +72,8 @@ for line in sys.stdin:
 '''
 GH = COMMON + '''
 note("gh", sys.argv[1:])
+if sys.argv[1:3] == ["pr", "create"] and os.environ.get("GH_FAILS"):
+    sys.exit("no permission")
 if sys.argv[1:3] == ["pr", "create"]:
     note("body", Path(sys.argv[sys.argv.index("--body-file") + 1]).read_text())
     print("https://github.com/example/project/pull/7")

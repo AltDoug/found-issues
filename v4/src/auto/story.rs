@@ -2,6 +2,8 @@
 use super::job::{reason, Meter, Models, Proof, Review};
 use super::prompts::Kind;
 use super::solve::Solution;
+use regex_lite::{Captures, Regex};
+use std::sync::LazyLock;
 
 /// Work here deserves a careful look by a person, whatever the tests say.
 const CAREFUL: [&str; 20] = [
@@ -32,6 +34,39 @@ pub fn careful(path: &str, symptom: &str) -> bool {
     CAREFUL.iter().any(|w| text.contains(w))
 }
 
+/// Text that does something on GitHub: mentions, issue numbers, links and the words
+/// that skip checks. Each pair of groups gets an invisible space in the middle.
+static LIVE: LazyLock<Regex> = LazyLock::new(|| {
+    let pairs = [
+        r"(@)(\w)",
+        r"(#)(\d)",
+        r"(\bGH)(-\d)",
+        "(:)(//)",
+        r"(\[)(skip|no|ci|actions)",
+        "(skip-checks)(:)",
+    ];
+    Regex::new(&format!("(?i){}", pairs.join("|"))).expect("fixed pattern")
+});
+
+/// The report and the models' words are untrusted. They must not close another issue
+/// or notify anyone, not even in a commit message, where Markdown protects nothing.
+pub fn plain(text: &str) -> String {
+    let safe = LIVE.replace_all(text, |found: &Captures| {
+        let parts: Vec<_> = found.iter().skip(1).flatten().map(|m| m.as_str()).collect();
+        parts.join("\u{200b}")
+    });
+    safe.into_owned()
+}
+
+/// A block that shows the text as it is, whatever it contains.
+fn quote(text: &str) -> String {
+    let mut fence = "```".to_owned();
+    while text.contains(&fence) {
+        fence.push('`');
+    }
+    format!("{fence}text\n{}\n{fence}\n", plain(text).trim())
+}
+
 fn shorten(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
         return text.trim_end_matches('.').to_owned();
@@ -43,7 +78,10 @@ fn shorten(text: &str, most: usize) -> String {
 
 pub fn title(path: &str, symptom: &str) -> String {
     let file = path.rsplit('/').next().unwrap_or(path);
-    format!("Fix {file}: {}", shorten(symptom, 90 - file.len().min(40)))
+    plain(&format!(
+        "Fix {file}: {}",
+        shorten(symptom, 90 - file.len().min(40))
+    ))
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -71,14 +109,16 @@ impl Story<'_> {
         let more = failing(Kind::Related) + failing(Kind::Keeps);
         let worked = done.checks.iter().filter(|c| c.before.is_none()).count();
         let mut out = format!(
-            "**Reported:** {} (`{}:{}`)\n\n### What was checked\n\n",
-            self.symptom, self.path, self.line
+            "**Reported** at `{}:{}`\n\n{}\n### What was checked\n\n",
+            plain(self.path),
+            self.line,
+            quote(self.symptom)
         );
         let why = first.before.as_ref().map(reason).unwrap_or_default();
         out += &format!(
-            "- The new test “{}” failed on the original code and passes now.\n  Before: `{}`\n",
-            first.case.name,
-            shorten(&why.replace('`', "'"), 160)
+            "- The new test `{}` failed on the original code and passes now.\n  Before: `{}`\n",
+            plain(&first.case.name),
+            plain(&shorten(&why.replace('`', "'"), 160))
         );
         if more > 0 {
             let (cases, pass) = if more == 1 {
@@ -98,25 +138,30 @@ impl Story<'_> {
                 }
             );
         }
-        out += &if done.files.is_empty() {
+        out += &if done.files == 0 {
             "- No existing test file could be compared before and after. Rely on the project's own checks.\n".into()
         } else {
             format!(
                 "- {} in {} passed before and still pass.\n",
                 plural(done.existing, "existing test", "existing tests"),
-                plural(done.files.len(), "related file", "related files")
+                plural(done.files, "related file", "related files")
             )
         };
         out += match (&done.review, done.corrected) {
             (Review::Passed, false) => "- A second model looked for an input that breaks the change and found none.\n",
             (Review::Passed, true) => "- A second model found a case that was still wrong. The change now covers it, with a test.\n",
+            (Review::Unproven(_), _) => "- A second model had a doubt, but two of its own tests did not confirm it. Judge it yourself:\n",
             (Review::Missing, _) => "- The second model did not finish its review.\n",
             (Review::Open(Proof::Broke(_)), _) => "- **A second model proved that the change breaks something that worked.**\n",
             (Review::Open(Proof::Gap(_)), _) => "- **A second model proved that a related case is still wrong.**\n",
         };
-        if let Review::Open(proof) = &done.review {
-            let v = proof.verdict();
-            out += &format!("  Case: {} {}\n", v.input, v.why);
+        let doubt = match &done.review {
+            Review::Open(proof) => Some(proof.verdict()),
+            Review::Unproven(doubt) => Some(doubt),
+            _ => None,
+        };
+        if let Some(v) = doubt {
+            out += &format!("\n{}", quote(&format!("{} {}", v.input, v.why)));
         }
         if careful(self.path, self.symptom) {
             out += "\n**Please look at this one closely.** It touches an area where a mistake costs more.\n";
@@ -153,5 +198,19 @@ mod tests {
         assert!(title.chars().count() <= 100);
         assert!(careful("src/Auth.py", "x") && careful("a.py", "the price is wrong"));
         assert!(!careful("src/rows.py", "drops the last row"));
+        let bait = "fixes #12, GH-12 and https://github.com/a/b/issues/3 [skip ci] skip-checks: true @octocat";
+        let safe = super::plain(bait);
+        for live in ["#1", "GH-1", "://", "[skip", "skip-checks:", "@o"] {
+            assert!(
+                bait.contains(live) && !safe.contains(live),
+                "{live}: {safe}"
+            );
+        }
+        assert_eq!(safe.replace('\u{200b}', ""), bait);
+        assert_eq!(
+            super::plain("a.sh: `x-y` drops 1 row"),
+            "a.sh: `x-y` drops 1 row"
+        );
+        assert!(super::quote("a\n```\nb").starts_with("````text\n"));
     }
 }

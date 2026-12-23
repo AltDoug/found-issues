@@ -1,11 +1,14 @@
-"""Run chosen tests of one file and write {name: null | {asserted, text}} as JSON."""
+"""Run chosen tests of one file and write {name: null | {asserted, text}} as JSON.
+
+Skipped tests and expected failures are left out. They show nothing about a change."""
+import importlib
 import json
 import os
 import sys
 import traceback
 
 report, file, *only = sys.argv[1:]
-root = os.getcwd()
+root = os.path.realpath(os.getcwd())
 results = {}
 
 
@@ -15,13 +18,24 @@ def record(name, asserted=None, text=""):
         results.setdefault(name, None)
     elif not results.get(name):
         lines = [x.replace(root + os.sep, "") for x in str(text).splitlines()]
-        results[name] = dict(asserted=asserted, text=lines)
+        results[name] = dict(asserted=bool(asserted), text=lines)
 
 
-def inside(path):
-    """A crash in the project's own code shows the bug. A crash in the test file does not."""
+def source(path):
+    """Whether a file is the project's own code and not part of its tests."""
     path = os.path.realpath(path)
-    return path.startswith(os.path.realpath(root) + os.sep) and path != os.path.realpath(file)
+    if not path.startswith(root + os.sep) or path == os.path.realpath(file):
+        return False
+    *folders, name = os.path.relpath(path, root).split(os.sep)
+    helper = name.startswith("test_") or name.endswith("_test.py") or name in ("conftest.py", "tests.py")
+    return not helper and not {"test", "tests", ".venv", "venv"} & set(folders)
+
+
+def shows_the_bug(kind, frames):
+    """A crash that passed through the project's code counts like a failed check.
+
+    A missing package or an error in the test itself does not."""
+    return not issubclass(kind, ImportError) and any(map(source, frames))
 
 
 def with_pytest(pytest):
@@ -30,15 +44,20 @@ def with_pytest(pytest):
         def pytest_runtest_makereport(self, item, call):
             result = (yield).get_result()
             name = ".".join(result.nodeid.split("::")[1:]).split("[")[0]
-            if result.outcome != "failed":
-                if result.when == "call" or result.outcome == "skipped":
+            error = call.excinfo
+            if result.outcome == "skipped" or hasattr(result, "wasxfail"):
+                return
+            if result.outcome == "passed":
+                if result.when == "call":
                     record(name)
                 return
-            error = call.excinfo
-            kinds = (AssertionError, pytest.fail.Exception)
-            asserted = result.when == "call" and (
-                error.errisinstance(kinds) or inside(str(error.traceback[-1].path)))
-            record(name, bool(asserted), result.longreprtext)
+            if error is None:  # A strict expected failure that passed.
+                return
+            text = result.longreprtext
+            checked = error.errisinstance((AssertionError, pytest.fail.Exception))
+            checked = checked and "async def functions are not natively supported" not in text
+            frames = [str(x.path) for x in error.traceback]
+            record(name, result.when == "call" and (checked or shows_the_bug(error.type, frames)), text)
 
     chosen = [f"{file}::{x.replace('.', '::')}" for x in only] or [file]
     pytest.main(["-q", "-p", "no:cacheprovider", "--tb=short", "--no-header", "-o", "addopts=", *chosen],
@@ -53,38 +72,33 @@ def with_unittest():
 
     class Watch(unittest.TestResult):
         def note(self, test, err):
-            last = traceback.extract_tb(err[2])[-1].filename if err[2] else file
-            asserted = issubclass(err[0], test.failureException) or inside(last)
-            record(name(test), asserted, "".join(traceback.format_exception(*err)[-6:]))
+            text = "".join(traceback.format_exception(*err)[-6:])
+            if not hasattr(test, "_testMethodName"):  # A class or module that could not start.
+                print(text)
+                return
+            checked = issubclass(err[0], test.failureException)
+            frames = [x.filename for x in traceback.extract_tb(err[2])]
+            record(name(test), checked or shows_the_bug(err[0], frames), text)
 
         def addSuccess(self, test):
             record(name(test))
-
-        def addSkip(self, test, reason):
-            record(name(test))
-
-        def addExpectedFailure(self, test, err):
-            record(name(test))
-
-        def addUnexpectedSuccess(self, test):
-            record(name(test), True, "Unexpected success")
 
         def addFailure(self, test, err):
             self.note(test, err)
 
         def addError(self, test, err):
-            if hasattr(test, "_testMethodName"):
-                self.note(test, err)
+            self.note(test, err)
 
         def addSubTest(self, test, subtest, err):
             if err:
                 self.note(test, err)
 
-    folder = top = os.path.dirname(os.path.abspath(file))
+    top = os.path.dirname(os.path.realpath(file))
     while os.path.exists(os.path.join(top, "__init__.py")) and top != root:
         top = os.path.dirname(top)
-    loader = unittest.TestLoader()
-    suite = loader.discover(folder, os.path.basename(file), top)
+    sys.path.insert(0, top)
+    module = os.path.relpath(os.path.realpath(file), top)[:-3].replace(os.sep, ".")
+    suite = unittest.defaultTestLoader.loadTestsFromModule(importlib.import_module(module))
 
     def each(node):
         for x in node:
@@ -93,10 +107,7 @@ def with_unittest():
             else:
                 yield x
 
-    tests = [t for t in each(suite) if hasattr(t, "_testMethodName")]
-    if loader.errors or any(type(t).__name__ == "_FailedTest" for t in tests):
-        sys.exit("\n".join(loader.errors) or "The test file does not load.")
-    unittest.TestSuite(t for t in tests if not only or name(t) in only).run(Watch())
+    unittest.TestSuite(t for t in each(suite) if not only or name(t) in only).run(Watch())
 
 
 sys.argv = [file]

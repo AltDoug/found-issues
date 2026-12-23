@@ -1,7 +1,7 @@
 //! Commit on top of the default branch, push a new branch and open a pull request.
 //! The checkout, its index and its branches stay as they are.
 use super::host::program;
-use crate::project;
+use crate::{project, review};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
@@ -89,6 +89,20 @@ impl Base {
     }
 }
 
+/// Why the default branch does not want this fix any more. A checkout can be behind.
+pub fn settled(ledger: &str, path: &str, symptom: &str) -> Option<&'static str> {
+    let (mut ready, mut why) = (false, None);
+    reader::ledger::visit(ledger, None, |row| {
+        if row.summary_path == Some(path) && row.symptom == Some(symptom) {
+            match review::reason(&row) {
+                None => ready = true,
+                found => why = why.or(found),
+            }
+        }
+    });
+    why.filter(|_| !ready)
+}
+
 /// Close the report in the same commit, so that both reach the default branch together.
 pub fn closed(ledger: &str, entry: &str, today: &str) -> Option<String> {
     let mut found = ledger
@@ -161,7 +175,15 @@ pub fn push(root: &Path, commit: &str, branch: &str) -> Result<(), String> {
     let target = format!("{commit}:refs/heads/{branch}");
     git(
         root,
-        &["push", "--quiet", &lease, "origin", &target],
+        &[
+            "push",
+            "--quiet",
+            "--no-follow-tags",
+            "--recurse-submodules=no",
+            &lease,
+            "origin",
+            &target,
+        ],
         "Could not push the branch.",
     )
     .map(drop)
@@ -205,8 +227,10 @@ impl GitHub {
         body: &Path,
     ) -> Result<String, String> {
         let failed = "The branch is pushed, but the pull request could not be opened.";
+        // Name the host, so that GH_HOST cannot point somewhere else.
+        let repo = format!("github.com/{slug}");
         self.0.args([
-            "pr", "create", "--repo", slug, "--base", base, "--head", branch, "--title", title,
+            "pr", "create", "--repo", &repo, "--base", base, "--head", branch, "--title", title,
         ]);
         self.0.args([OsStr::new("--body-file"), body.as_os_str()]);
         let out = text(self.0.output().map_err(|_| failed.to_owned())?, failed)?;
@@ -228,6 +252,14 @@ mod tests {
         assert_eq!(done, ledger.replacen(&format!("{entry}\r\n"), line, 1));
         assert!(closed(&format!("{entry}\n{entry}\n"), entry, "2026-12-22").is_none());
         assert!(closed("", entry, "2026-12-22").is_none());
+        let settled = |text: &str| super::settled(text, "a.sh", "é drops a row");
+        assert_eq!(
+            (settled(&ledger), settled("# Found issues\n")),
+            (None, None)
+        );
+        assert!(settled(&done).is_some());
+        assert!(settled(&format!("{entry} (PR: a/b#5)\n")).is_some());
+        assert!(settled(&format!("{done}{entry}\n")).is_none());
         let deferred = entry.replace("open", "deferred");
         assert!(closed(&deferred, &deferred, "2026-12-22").is_none());
     }

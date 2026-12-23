@@ -13,6 +13,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const OUTPUT_LIMIT: u64 = 512 * 1024;
+const CLOSING: Duration = Duration::from_secs(3);
 
 pub struct Suite<'a> {
     pub format: Format,
@@ -252,20 +253,22 @@ fn collect(
         if start.elapsed() > timeout {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        if let Some(code) = status {
-            if !eof {
+        if let Some((code, ended)) = status {
+            if eof {
+                let text = String::from_utf8(data).map_err(|_| io::ErrorKind::InvalidData)?;
+                return Ok((code, text));
+            }
+            // A sandbox ends a moment before the processes inside it. Longer than
+            // that means a helper of the tests is still running.
+            if Instant::now() > ended + CLOSING {
                 return Err(io::Error::other("incomplete report"));
             }
-            return Ok((
-                code,
-                String::from_utf8(data).map_err(|_| io::ErrorKind::InvalidData)?,
-            ));
+        } else if let Some(exit) = child.try_wait()? {
+            let code = exit.code().ok_or_else(|| io::Error::other("interrupted"))?;
+            status = Some((code, Instant::now()));
+            continue;
         }
-        if let Some(exit) = child.try_wait()? {
-            status = Some(exit.code().ok_or_else(|| io::Error::other("interrupted"))?);
-        } else {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 

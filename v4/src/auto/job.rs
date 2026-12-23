@@ -23,7 +23,6 @@ pub struct Job<'a> {
     pub issue: Issue<'a>,
     pub near: &'a Nearby,
     pub suites: &'a Suites<'a>,
-    /// Committed test files that mention the source, the closest first.
     pub private: &'a Path,
     pub stop: &'a Stop,
 }
@@ -57,6 +56,8 @@ impl Proof {
 
 pub enum Review {
     Passed,
+    /// The second model had a doubt, but two of its own tests did not confirm it.
+    Unproven(Verdict),
     Open(Proof),
     /// The second model did not finish.
     Missing,
@@ -201,9 +202,8 @@ impl Job<'_> {
             code,
             place: place.trim().to_owned(),
         };
-        let own_line = |s: &str| s.trim_start().starts_with("@test ");
         let valid = match self.tool() {
-            Tool::Bats => !case.name.is_empty() && !case.code.lines().any(own_line),
+            Tool::Bats => !case.name.is_empty(),
             Tool::Python => {
                 let word = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
                 case.name.starts_with("test_")
@@ -214,6 +214,17 @@ impl Job<'_> {
         };
         if !valid || case.code.trim().is_empty() || case.code.contains(project::unsafe_character) {
             return Err(bad());
+        }
+        // Anything more could replace a test or a helper that the project already has.
+        if !self.tool().alone(&case) {
+            return Err("Every \"code\" holds exactly one case and no other function.".into());
+        }
+        let file = self.bench.text(&self.near.file).unwrap_or_default();
+        if self.tool().inherited(file, &case) {
+            return Err(format!(
+                "Other test classes build on {}. Put the case in another class.",
+                case.place
+            ));
         }
         let first = case.name.clone();
         for n in 2.. {
