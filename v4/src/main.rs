@@ -1,9 +1,11 @@
 //! Found Issues keeps a project's list of noticed problems. It runs no model,
 //! no test and no code of the project, and it uses no network.
 mod commands;
+mod git;
 mod hook;
 mod kept;
 mod list;
+mod merge;
 mod name;
 mod observe;
 mod project;

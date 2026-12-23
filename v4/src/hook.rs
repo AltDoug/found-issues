@@ -1,9 +1,10 @@
 //! What a session hears without asking. Only numbers, IDs and places: text from
 //! the list may come from anybody and must not look like an instruction.
 use crate::commands::{clean, today, waiting};
+use crate::git::git;
 use crate::list::{List, Row};
 use crate::observe::HOW;
-use crate::project::{git, real, Project};
+use crate::project::{real, Project};
 use crate::settings::Home;
 use crate::show::counts;
 use crate::{kept, store};
@@ -13,7 +14,7 @@ use std::collections::BTreeSet;
 use std::env;
 use std::io::{self, Read, Write};
 use std::ops::RangeInclusive;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const NEAR: u64 = 3;
@@ -61,7 +62,7 @@ fn start(project: &Project, name: &str, whole: bool) -> io::Result<Option<String
     if list.conflicts > 0 {
         text += &format!("\nThe list has a merge conflict. Settle it: `{call}merge`.");
     }
-    let lost = kept::missing(project, &list);
+    let lost = kept::missing(project);
     if !lost.is_empty() {
         let ids: Vec<_> = lost.iter().take(5).map(|id| &id[..4]).collect();
         text += &format!(
@@ -123,7 +124,7 @@ fn words(command: &str) -> Vec<String> {
         match (quote, sign) {
             (Some(open), _) if open == sign => quote = None,
             (None, '"' | '\'') => quote = Some(sign),
-            (None, _) if sign.is_whitespace() || sign == ';' => all.push(String::new()),
+            (None, _) if sign.is_whitespace() || ";&|()".contains(sign) => all.push(String::new()),
             _ => all.last_mut().expect("one word").push(sign),
         }
     }
@@ -134,15 +135,13 @@ fn words(command: &str) -> Vec<String> {
 /// `git -C DIR commit` and `cd DIR && git commit` work somewhere else.
 fn folder(cwd: &Path, command: &str) -> PathBuf {
     let words = words(command);
-    let after = |name: &str| {
-        let at = words.iter().position(|word| word == name)?;
-        words.get(at + 1)
-    };
+    let before = words.iter().position(|word| word == "commit");
     let mut dir = cwd.to_owned();
-    if words.first().is_some_and(|word| word == "cd") {
-        dir.extend(after("cd"));
+    for pair in words[..before.unwrap_or(0)].windows(2) {
+        if matches!(&*pair[0], "cd" | "-C") {
+            dir.push(&pair[1]);
+        }
     }
-    dir.extend(after("-C"));
     if dir.is_dir() {
         dir
     } else {
@@ -151,11 +150,34 @@ fn folder(cwd: &Path, command: &str) -> PathBuf {
 }
 
 /// `[main 1a2b3c4] text` is how Git reports a new commit.
-fn reported(answer: &str) -> Option<&str> {
-    answer.split('[').skip(1).find_map(|part| {
-        let id = part.split(']').next()?.rsplit(' ').next()?;
-        (id.len() >= 7 && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(id)
-    })
+fn reported(answer: &str) -> Vec<&str> {
+    let parts = answer.split('[').skip(1);
+    let ids = parts.filter_map(|part| part.split(']').next()?.rsplit(' ').next());
+    ids.filter(|id| id.len() >= 7 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .collect()
+}
+
+/// The commits that this command made, and nothing if it isn't sure.
+fn fresh(project: &Project, answer: &str) -> io::Result<Vec<String>> {
+    let log = git(&project.root, &["log", "--max-count=9", "--format=%H %ct"])?;
+    let log: Vec<_> = log
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .collect();
+    let said = reported(answer);
+    let mut found: Vec<_> = log
+        .iter()
+        .filter(|(id, _)| said.iter().any(|short| id.starts_with(short)))
+        .map(|(id, _)| (*id).to_owned())
+        .collect();
+    // A quiet commit. The newest one is probably this one.
+    if let (true, Some((id, time))) = (said.is_empty(), log.first()) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |since| since.as_secs());
+        let just = time.parse().is_ok_and(|time| now.saturating_sub(time) < 60);
+        found.extend(just.then(|| (*id).to_owned()));
+    }
+    Ok(found)
 }
 
 fn committed(event: &Value, cwd: &Path, name: &str) -> io::Result<Option<String>> {
@@ -167,7 +189,7 @@ fn committed(event: &Value, cwd: &Path, name: &str) -> io::Result<Option<String>
     }
     let dir = folder(cwd, command);
     let project = Project::find(&dir)?;
-    if !project.exists() || project.home == Home::Off {
+    if !project.exists() || project.home == Home::Off || project.quiet() {
         return Ok(None);
     }
     let data = store::read(&project.list)?;
@@ -180,6 +202,11 @@ fn committed(event: &Value, cwd: &Path, name: &str) -> io::Result<Option<String>
         .unwrap_or_default();
     let path = |row: &Row| {
         let path = project_path(row.entry.path.filter(|_| row.entry.line.is_some())?);
+        // One path outside the project would make Git refuse all of them.
+        let inside = |part: Component| matches!(part, Component::Normal(_) | Component::CurDir);
+        if !Path::new(path).components().all(inside) {
+            return None;
+        }
         Some(match prefix.as_str() {
             "" => path.to_owned(),
             prefix => format!("{prefix}/{path}"),
@@ -190,38 +217,25 @@ fn committed(event: &Value, cwd: &Path, name: &str) -> io::Result<Option<String>
     if paths.is_empty() {
         return Ok(None);
     }
+    let commits = fresh(&project, &event["tool_response"].to_string())?;
+    let Some(first) = commits.last() else {
+        return Ok(None);
+    };
     // Ask for these files only. A commit can be very large.
     let mut args = vec![
         "show",
-        "--format=%H %ct",
+        "--format=",
         "--unified=0",
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
         "--src-prefix=a/",
         "--dst-prefix=b/",
-        "HEAD",
-        "--",
     ];
+    args.extend(commits.iter().map(String::as_str));
+    args.push("--");
     args.extend(paths.iter().map(String::as_str));
-    let shown = git(&project.root, &args)?;
-    let (head, diff) = shown.split_once('\n').unwrap_or((&shown, ""));
-    let (id, time) = head.split_once(' ').unwrap_or_default();
-    let fresh = match reported(&event["tool_response"].to_string()) {
-        Some(short) => id.starts_with(short),
-        // A quiet commit. The newest one is probably this one.
-        None => {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
-            time.parse::<u64>()
-                .is_ok_and(|time| now.saturating_sub(time) < 60)
-        }
-    };
-    if !fresh {
-        return Ok(None);
-    }
-    let touched = touched(diff);
+    let touched = touched(&git(&project.root, &args)?);
     let hit = |row: &Row| {
         let first = row.entry.line.unwrap_or_default();
         let last = row.entry.line_end.unwrap_or(first);
@@ -233,7 +247,8 @@ fn committed(event: &Value, cwd: &Path, name: &str) -> io::Result<Option<String>
     let mut rows: Vec<_> = open.into_iter().filter(|row| hit(row)).collect();
     if let (Some(path), false) = (project.list_in_git(), rows.is_empty()) {
         // Who recorded an issue a minute ago needs no reminder of it.
-        let before = git(&project.root, &["show", &format!("HEAD~1:{path}")]).unwrap_or_default();
+        let before =
+            git(&project.root, &["show", &format!("{first}~1:{path}")]).unwrap_or_default();
         let before = List::read(&before);
         rows.retain(|row| before.rows.iter().any(|old| old.id == row.id));
     }
@@ -243,7 +258,18 @@ fn committed(event: &Value, cwd: &Path, name: &str) -> io::Result<Option<String>
     let lines: String = rows
         .iter()
         .take(3)
-        .map(|row| format!("\n{}  {}", list.short(row), clean(row.place())))
+        .map(|row| {
+            // Only what was found in the commit. The rest of the place is text.
+            let line = row.entry.line.unwrap_or_default();
+            let end = row.entry.line_end.map(|end| format!("-{end}"));
+            let path = row.entry.path.map(project_path).unwrap_or_default();
+            format!(
+                "\n{}  {}:{line}{}",
+                list.short(row),
+                clean(path),
+                end.unwrap_or_default()
+            )
+        })
         .collect();
     let add = match project.list_in_git() {
         Some(_) => " and add that to the commit",
@@ -314,12 +340,12 @@ mod tests {
 
     #[test]
     fn a_commit_is_read_from_what_git_said() {
-        assert_eq!(reported("[main 1a2b3c4] Fix [x]"), Some("1a2b3c4"));
+        assert_eq!(reported("[main 1a2b3c4] Fix [x]"), ["1a2b3c4"]);
         assert_eq!(
-            reported("[a/b (root-commit) 1a2b3c4d] First"),
-            Some("1a2b3c4d")
+            reported("[20261223] ok\n[a/b (root-commit) 1a2b3c4d] First"),
+            ["20261223", "1a2b3c4d"]
         );
-        assert_eq!(reported("nothing to commit [yet]"), None);
+        assert!(reported("nothing to commit [yet]").is_empty());
     }
 
     #[test]
@@ -344,7 +370,15 @@ mod tests {
             words("git -C \"a b\"/c  -m 'x; \"y'; z"),
             ["git", "-C", "a b/c", "-m", "x; \"y", "z"]
         );
-        assert_eq!(folder(&here, &format!("cd {there} && git commit")), dir.0);
+        for command in [
+            "cd DIR && git commit",
+            "export A=1; cd DIR&&git commit -m 'cd /'",
+            "(cd DIR && git commit)",
+            "cd / && git -C DIR commit",
+        ] {
+            let command = command.replace("DIR", there);
+            assert_eq!(folder(&here, &command), dir.0, "{command}");
+        }
         assert_eq!(folder(&here, "cd /nowhere/x; git commit"), here);
     }
 }

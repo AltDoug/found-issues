@@ -36,9 +36,11 @@ test and no code of the project, and it uses no network.
 
 | File | Job |
 | --- | --- |
-| [`src/list.rs`](src/list.rs) | What the list looks like: IDs, order, merging. Text in, text out |
+| [`src/list.rs`](src/list.rs) | What the list looks like: IDs, order, tags. Text in, text out |
+| [`src/merge.rs`](src/merge.rs) | Two versions of the list become one, entry by entry |
 | [`src/store.rs`](src/store.rs) | The only place that writes a file: lock, change, swap |
-| [`src/project.rs`](src/project.rs) | Which project is this, where is its list, how to ask Git |
+| [`src/project.rs`](src/project.rs) | Which project is this, and where is its list |
+| [`src/git.rs`](src/git.rs) | Asks Git, with a time limit |
 | [`src/commands.rs`](src/commands.rs) | Everything that changes the list, and what each step answers |
 | [`src/observe.rs`](src/observe.rs) | Turns what an agent typed into a place and a description |
 | [`src/show.rs`](src/show.rs) | The list for reading, and JSON for scripts |

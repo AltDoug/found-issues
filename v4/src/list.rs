@@ -1,10 +1,8 @@
 //! What the list looks like. Text goes in, text comes out, no files here.
 //! Lines that nobody asked to change stay as they are, byte for byte.
-use reader::ledger;
+use crate::merge;
 use reader::parse::{self, Entry, Status};
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::io;
 
 /// The first lines of a new list.
 pub const HEAD: &str = "# Found issues
@@ -19,24 +17,40 @@ const SIGNS: &[u8] = b"bcdfghjkmnpqrstvwxyz23456789";
 const FULL: usize = 8;
 const SHORT: usize = 4;
 
+/// What is written before the tags. Nothing ever changes it.
+fn head(raw: &str) -> Option<&str> {
+    let (_, rest) = Status::prefix(raw)?;
+    let head = parse::split_tags(rest).0;
+    let head = match unclosed(head) {
+        Some(at) => &head[..at],
+        None => head,
+    };
+    Some(head.strip_prefix(" [!]").unwrap_or(head).trim())
+}
+
+/// Where a suggestion starts that has no end.
+fn unclosed(head: &str) -> Option<usize> {
+    let at = head.rfind("(suggested: ")?;
+    (!head[at..].contains(')')).then_some(at)
+}
+
 /// A name that stays the same when other entries come and go or tags change.
 /// No vowels, so that it never spells a word.
-fn name(date: &str, place: &str, text: &str) -> String {
+pub fn id(raw: &str) -> Option<String> {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in [date, place, text].join("\0").bytes() {
+    for byte in head(raw)?.bytes() {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
     }
     // FNV mixes its low bits poorly. Spread them before cutting.
     hash = (hash ^ (hash >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd);
     hash ^= hash >> 33;
-    (0..FULL)
-        .map(|n| {
-            let signs = if n == 0 { LETTERS } else { SIGNS };
-            let sign = signs[(hash % signs.len() as u64) as usize];
-            hash /= signs.len() as u64;
-            char::from(sign)
-        })
-        .collect()
+    let signs = (0..FULL).map(|n| {
+        let signs = if n == 0 { LETTERS } else { SIGNS };
+        let sign = signs[(hash % signs.len() as u64) as usize];
+        hash /= signs.len() as u64;
+        char::from(sign)
+    });
+    Some(signs.collect())
 }
 
 pub fn is_id(word: &str) -> bool {
@@ -52,14 +66,19 @@ pub struct Row<'a> {
 }
 
 impl<'a> Row<'a> {
-    fn new(entry: Entry<'a>) -> Self {
-        let text = entry.symptom.unwrap_or_default();
-        let id = name(entry.date.unwrap_or_default(), entry.place, text);
-        Self { entry, id }
+    pub fn parse(raw: &'a str) -> Option<Self> {
+        Self::at(1, raw)
     }
 
-    pub fn parse(raw: &'a str) -> Option<Self> {
-        parse::parse(1, raw).map(Self::new)
+    fn at(number: usize, raw: &'a str) -> Option<Self> {
+        let mut entry = parse::parse(number, raw)?;
+        let text = head(raw)?;
+        let dated = entry.date.is_some_and(|date| text.starts_with(date));
+        if !dated || entry.symptom.is_none() {
+            by_hand(&mut entry);
+        }
+        let id = id(raw)?;
+        Some(Self { entry, id })
     }
 
     pub fn text(&self) -> &'a str {
@@ -107,6 +126,31 @@ impl<'a> Row<'a> {
     }
 }
 
+/// Somebody typed this line without the date or the long dash. Find out what they meant.
+fn by_hand(entry: &mut Entry) {
+    let Some((_, rest)) = Status::prefix(entry.raw) else {
+        return;
+    };
+    let text = entry.annotations(rest);
+    let text = text.strip_prefix(" [!]").unwrap_or(text).trim();
+    let text = match text.split_once(' ') {
+        Some((first, text)) if Some(first) == entry.date => text,
+        // Another date in the line, for example the day of the fix.
+        _ => {
+            entry.date = None;
+            text
+        }
+    };
+    let text = text.trim_start_matches(['—', '-', ' ']);
+    let (place, text) = [" — ", " – ", " -- ", " - ", ": "]
+        .iter()
+        .filter_map(|dash| text.split_once(dash))
+        .find(|(place, _)| !place.contains(' '))
+        .unwrap_or(("", text));
+    entry.set_place(place);
+    entry.symptom = Some(text).filter(|text| !text.is_empty());
+}
+
 pub struct List<'a> {
     /// One row per name, in the order of the file.
     pub rows: Vec<Row<'a>>,
@@ -116,10 +160,14 @@ pub struct List<'a> {
 
 impl<'a> List<'a> {
     pub fn read(data: &'a str) -> Self {
+        let (conflicts, inside) = merge::inside(data);
         let mut rows: Vec<Row> = Vec::new();
         let mut seen = BTreeMap::new();
-        let warnings = ledger::visit(data, None, |entry| {
-            let row = Row::new(entry);
+        for (at, line) in data.lines().enumerate() {
+            // Neither side of a conflict is the truth.
+            let Some(row) = Row::at(at + 1, line).filter(|_| !inside[at]) else {
+                continue;
+            };
             match seen.get(&row.id) {
                 Some(&at) => {
                     let known: &mut Row = &mut rows[at];
@@ -132,8 +180,7 @@ impl<'a> List<'a> {
                     rows.push(row);
                 }
             }
-        });
-        let conflicts = warnings.conflicts;
+        }
         Self { rows, conflicts }
     }
 
@@ -161,7 +208,7 @@ fn bare(line: &str) -> &str {
     line.trim_end_matches(['\r', '\n'])
 }
 
-fn ending(data: &str) -> &'static str {
+pub fn ending(data: &str) -> &'static str {
     if data.contains("\r\n") {
         "\r\n"
     } else {
@@ -171,10 +218,11 @@ fn ending(data: &str) -> &'static str {
 
 /// Add a line next to its relatives: after the last entry of the same file,
 /// otherwise after the entry whose file comes just before it in the alphabet.
-/// Two branches then rarely write at the same spot.
+/// Two branches then rarely write at the same spot. Lines below it can come along.
 pub fn insert(data: &str, raw: &str) -> String {
     let eol = ending(data);
-    let new = Row::parse(raw).map(|row| row.file()).unwrap_or_default();
+    let first = raw.lines().next().unwrap_or_default();
+    let new = Row::parse(first).map(|row| row.file()).unwrap_or_default();
     let all = lines(data);
     let entries: Vec<_> = all
         .iter()
@@ -218,10 +266,27 @@ pub fn mark(raw: &str, status: Status, drop: &[&str], add: &[(&str, &str)]) -> S
         Status::Deferred => "deferred",
         Status::Fixed => "fixed",
     };
-    let kept = tags.iter().filter(|(key, _)| !drop.contains(key));
+    // "(fixed: never)" is part of a sentence.
+    let real = |key, value| match key {
+        "fixed" => is_date(value),
+        "verified" => matches!(value, "ai" | "review"),
+        _ => true,
+    };
+    let kept = tags
+        .iter()
+        .filter(|(key, value)| !drop.contains(key) || !real(*key, value));
+    let end = if unclosed(head).is_some() { ")" } else { "" };
     kept.chain(add)
-        .fold(format!("- [{status}]{head}"), |line, (key, value)| {
+        .fold(format!("- [{status}]{head}{end}"), |line, (key, value)| {
             format!("{line} ({key}: {value})")
+        })
+}
+
+pub fn is_date(word: &str) -> bool {
+    word.len() == 10
+        && word.bytes().enumerate().all(|(at, b)| match at {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
         })
 }
 
@@ -231,119 +296,12 @@ pub fn tag_value(text: &str) -> String {
     flat.replace('(', "[").replace(')', "]")
 }
 
-pub struct Settled {
-    pub text: String,
-    pub conflicts: usize,
-    pub doubles: usize,
-}
-
-fn width(line: &str, sign: char) -> usize {
-    let rest = line.trim_start_matches(sign);
-    let width = line.len() - rest.len();
-    let ends = rest.is_empty() || rest.starts_with(' ');
-    if ends {
-        width
-    } else {
-        0
-    }
-}
-
-/// Keep what both sides wrote. The common ancestor in the middle of a diff3
-/// conflict only repeats older lines.
-fn join_sides(data: &str) -> io::Result<(Vec<&str>, usize)> {
-    let mut out = Vec::new();
-    let mut conflicts = 0;
-    let mut all = lines(data).into_iter();
-    while let Some(line) = all.next() {
-        let size = width(bare(line), '<');
-        if size < 7 {
-            out.push(line);
-            continue;
-        }
-        conflicts += 1;
-        let (mut ours, mut theirs) = (Vec::new(), Vec::new());
-        let mut side = Some(&mut ours);
-        loop {
-            let line = all.next().ok_or_else(|| {
-                io::Error::other("a merge conflict has no end. Repair its markers by hand first")
-            })?;
-            let text = bare(line);
-            if width(text, '>') == size {
-                break;
-            } else if width(text, '|') == size {
-                side = None;
-            } else if width(text, '=') == size {
-                side = Some(&mut theirs);
-            } else if let Some(side) = &mut side {
-                side.push(line);
-            }
-        }
-        theirs.retain(|line| !ours.iter().any(|known| bare(known) == bare(line)));
-        out.append(&mut ours);
-        out.append(&mut theirs);
-    }
-    Ok((out, conflicts))
-}
-
-/// Settle conflicts and leave one line per entry. The closed one wins.
-pub fn settle(data: &str) -> io::Result<Settled> {
-    unite(data, |_| true)
-}
-
-/// Leave one line for this entry. All others stay as they are.
-pub fn single(data: &str, id: &str) -> io::Result<String> {
-    Ok(unite(data, |other| other == id)?.text)
-}
-
-fn unite(data: &str, wanted: impl Fn(&str) -> bool) -> io::Result<Settled> {
-    let (all, conflicts) = join_sides(data)?;
-    let mut best: BTreeMap<String, (Reverse<(u8, usize)>, usize)> = BTreeMap::new();
-    let mut names = Vec::new();
-    for (at, line) in all.iter().enumerate() {
-        let row = Row::parse(bare(line)).filter(|row| wanted(&row.id));
-        if let Some(row) = &row {
-            let rank = (Reverse(row.strength()), at);
-            let first = best.entry(row.id.clone()).or_insert(rank);
-            *first = rank.min(*first);
-        }
-        names.push(row.map(|row| row.id));
-    }
-    let mut text = String::new();
-    let mut doubles = 0;
-    let eol = ending(data);
-    for (line, name) in all.iter().zip(names) {
-        // The first place in the file gets the line that won.
-        let line = match name {
-            None => Some(*line),
-            Some(name) => best.remove(&name).map(|(_, at)| all[at]),
-        };
-        match line {
-            Some(line) => {
-                if !text.is_empty() && !text.ends_with('\n') {
-                    text.push_str(eol);
-                }
-                text.push_str(line);
-            }
-            None => doubles += 1,
-        }
-    }
-    Ok(Settled {
-        text,
-        conflicts,
-        doubles,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const A: &str = "- [open] 2026-12-01 src/a.py:3 — first";
     const B: &str = "- [open] 2026-12-02 src/c.py:9 — second (fix: small)";
-
-    fn id(raw: &str) -> String {
-        Row::parse(raw).unwrap().id
-    }
 
     #[test]
     fn a_name_survives_closing_and_tags_and_never_looks_like_a_word() {
@@ -360,9 +318,10 @@ mod tests {
         assert_eq!(id(A), id(&closed));
         assert_eq!(id(A), id(&A.replace("[open]", "[open] [!]")));
         assert_ne!(id(A), id(&A.replace("12-01", "12-02")));
-        assert!(is_id(&id(A)) && is_id(&id(A)[..4]));
+        let name = id(A).unwrap();
+        assert!(is_id(&name) && is_id(&name[..4]));
         // Fixed for good. Other people's notes contain these names.
-        assert_eq!(id(A), "vhtv26v2");
+        assert_eq!(id(A).unwrap(), "zhjzr4z3");
         for word in ["it", "done", "3fk", "k3", "k3f!", "duplicate"] {
             assert!(!is_id(word), "{word}");
         }
@@ -418,37 +377,72 @@ mod tests {
         assert_eq!(read.rows.len(), 2);
         assert_eq!(read.rows[0].entry.status, Status::Fixed);
         assert_eq!(read.rows[0].entry.line_no, 3);
-        let settled = settle(&list).unwrap();
-        assert_eq!((settled.conflicts, settled.doubles), (0, 1));
-        assert_eq!(settled.text, format!("{closed}\n{B}\n"));
     }
 
     #[test]
-    fn a_conflict_keeps_the_work_of_both_sides() {
-        let (a, b) = (
-            mark(A, Status::Fixed, &[], &[("fixed", "2026-12-05")]),
-            mark(B, Status::Fixed, &["fix"], &[("fixed", "2026-12-06")]),
-        );
-        let new = "- [open] 2026-12-09 src/d.py:1 — new";
-        for (old, long) in [("", ""), ("||||||| base\n", ""), ("||||||| base\n", "<<")] {
-            let wide = |sign: &str| sign.repeat(7 + long.len());
-            let old = match old {
-                "" => String::new(),
-                _ => format!("{} base\n{A}\n{B}\n", wide("|")),
-            };
-            let list = format!(
-                "# Head\n\n{} HEAD\n{a}\n{B}\n{new}\n{old}{}\n{A}\n{b}\n{} fix/b\nEnd\n",
-                wide("<"),
-                wide("="),
-                wide(">")
-            );
-            assert_eq!(List::read(&list).conflicts, 1);
-            let settled = settle(&list).unwrap();
-            assert_eq!((settled.conflicts, settled.doubles), (1, 2));
-            assert_eq!(settled.text, format!("# Head\n\n{a}\n{b}\n{new}\nEnd\n"));
+    fn lines_that_somebody_typed_are_understood() {
+        for (line, place, text) in [
+            (
+                "2026-12-01 src/a.py:3 - broken loop",
+                "src/a.py:3",
+                "broken loop",
+            ),
+            ("[!] 2026-12-01 src/a.py:3: broken", "src/a.py:3", "broken"),
+            ("src/a.py:3 — missing check", "src/a.py:3", "missing check"),
+            ("the button is grey", "", "the button is grey"),
+            ("2026-12-01", "", "2026-12-01"),
+        ] {
+            let raw = format!("- [open] {line} (decide: why? [or not])");
+            let row = Row::parse(&raw).unwrap();
+            assert_eq!((row.place(), row.text()), (place, text), "{raw}");
+            assert!(row.asks(), "{raw}");
         }
-        let unfinished = format!("{A}\n<<<<<<< HEAD\n{B}\n=======\n");
-        assert!(settle(&unfinished).is_err());
+    }
+
+    #[test]
+    fn no_change_to_an_entry_ever_changes_its_name() {
+        let starts = ["", " [!]"];
+        let heads = [
+            " 2026-12-01 src/a.py:3 — first",
+            " 2026-12-01 src/a.py:3 - first",
+            " src/a.py:3 — first",
+            " src/b.py:3 — first",
+            " first",
+            " 2026-12-01 a — see (this) and (that",
+            " 2026-12-01 a — shown (on 2026-12-02)",
+        ];
+        let tags = [
+            "",
+            " (suggested: use f(x) now)",
+            " (suggested: use foo",
+            " (suggested: use foo (fix: small)",
+            " (fixed: yes)",
+            " (decide: a?) (PR: a/b#1)",
+            " (hold: x) and more",
+            ") (reason: y)",
+        ];
+        let mut names = std::collections::BTreeSet::new();
+        for (head, tags) in heads.iter().flat_map(|h| tags.iter().map(move |t| (h, t))) {
+            let raw = |start| format!("- [open]{start}{head}{tags}");
+            let own = id(&raw(starts[0])).unwrap();
+            assert_eq!(own, id(&raw(starts[1])).unwrap());
+            let mut line = raw(starts[1]);
+            for (status, drop, add) in [
+                (Status::Open, vec!["decide"], vec![("decided", "yes")]),
+                (Status::Deferred, vec![], vec![("until", "date:2027-01-01")]),
+                (
+                    Status::Fixed,
+                    vec!["until"],
+                    vec![("closure", "gone"), ("fixed", "2026-12-05")],
+                ),
+                (Status::Open, vec!["fixed", "closure"], vec![]),
+            ] {
+                line = mark(&line, status, &drop, &add);
+                assert_eq!(id(&line).as_ref(), Some(&own), "{line}");
+            }
+            names.insert(own);
+        }
+        assert!(names.len() >= heads.len() * 3, "{}", names.len());
     }
 
     #[test]

@@ -1,9 +1,11 @@
 //! A copy of new entries in the clone's Git folder. It answers one question:
 //! did this entry reach the default branch? The list itself always wins.
-use crate::list::{List, Row};
-use crate::project::{git, git_finds, Project};
+use crate::git::{git, git_quick};
+use crate::list::id;
+use crate::project::Project;
 use crate::store;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -14,6 +16,8 @@ const TWO_DAYS: u64 = 2 * 24 * 60 * 60;
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Kept {
+    /// A project can have several lists.
+    pub list: String,
     pub branch: String,
     pub line: String,
     /// When the branch was first missing, in seconds.
@@ -23,7 +27,7 @@ pub struct Kept {
 
 impl Kept {
     fn id(&self) -> String {
-        Row::parse(&self.line).map(|row| row.id).unwrap_or_default()
+        id(&self.line).unwrap_or_default()
     }
 }
 
@@ -55,14 +59,18 @@ fn change(project: &Project, edit: impl FnOnce(&mut Vec<Kept>)) {
 }
 
 pub fn add(project: &Project, line: &str) {
+    let Some(list) = project.list_in_git() else {
+        return;
+    };
     let new = Kept {
+        list,
         // Empty without a branch. It then counts as gone.
         branch: project.branch().unwrap_or_default(),
         line: line.to_owned(),
         gone: 0,
     };
     change(project, |all| {
-        all.retain(|kept| kept.id() != new.id());
+        all.retain(|kept| kept.id() != new.id() || kept.list != new.list);
         all.push(new);
     });
 }
@@ -77,15 +85,14 @@ pub fn find(project: &Project, id: &str) -> Vec<Kept> {
     all
 }
 
-struct Branches {
-    local: Vec<String>,
-    all: Vec<String>,
-    /// The default branch, here and as last seen on the server.
-    default: Vec<String>,
+pub struct Branches {
+    pub all: Vec<String>,
+    /// The default branch, as last seen on the server and here.
+    pub default: Vec<String>,
 }
 
 impl Branches {
-    fn read(project: &Project) -> io::Result<Self> {
+    pub fn read(project: &Project) -> io::Result<Self> {
         let args = [
             "for-each-ref",
             "--format=%(refname) %(symref)",
@@ -118,106 +125,145 @@ impl Branches {
                 .into_iter()
                 .find(has),
         };
-        let local = |name: &String| name.strip_prefix("refs/heads/").map(str::to_owned);
         Ok(Self {
-            local: all.iter().filter_map(local).collect(),
             default: server.into_iter().chain(here).collect(),
             all,
         })
     }
-
-    fn exists(&self, name: &str) -> bool {
-        self.local.iter().any(|branch| branch == name)
-    }
 }
 
 /// Entries that are nowhere any more, although nobody closed them.
-/// Called at the start of a session with the entries of this branch.
-pub fn missing(project: &Project, here: &List) -> Vec<String> {
-    if load(project).is_empty() {
+/// Called at the start of a session.
+pub fn missing(project: &Project) -> Vec<String> {
+    let kept = load(project);
+    if kept.is_empty() {
         return Vec::new();
     }
-    let mut lost = Vec::new();
     // Without an answer from Git, say nothing and change nothing.
-    let _ = check(project, here, &mut lost);
-    lost
+    check(project, &kept).unwrap_or_default()
 }
 
-fn check(project: &Project, here: &List, lost: &mut Vec<String>) -> io::Result<()> {
-    let Some(path) = project.list_in_git() else {
-        return Ok(());
-    };
+/// The names of all entries in these versions of the list.
+type Names = HashSet<(String, String)>;
+
+fn check(project: &Project, before: &[Kept]) -> io::Result<Vec<String>> {
+    let lists: BTreeSet<&str> = before.iter().map(|kept| &*kept.list).collect();
     let branches = Branches::read(project)?;
-    let mut arrived = Vec::new();
-    for branch in &branches.default {
-        // The branch may have no list yet.
-        let data = git(&project.root, &["show", &format!("{branch}:{path}")]).unwrap_or_default();
-        arrived.extend(List::read(&data).rows.into_iter().map(|row| row.id));
+    let arrived = in_git(project, &branches.default, &lists)?;
+    let is_in = |names: &Names, kept: &Kept| names.contains(&(kept.list.clone(), kept.id()));
+    let mut after: Vec<_> = before.to_vec();
+    after.retain(|kept| !is_in(&arrived, kept) && !kept.id().is_empty());
+    // Another worktree may hold an entry without a commit.
+    let mut names = Names::new();
+    for folder in worktrees(project) {
+        for list in &lists {
+            let text = store::read(&folder.join(list)).unwrap_or_default();
+            names.extend(ids(list, &text));
+        }
+    }
+    if !after.iter().all(|kept| is_in(&names, kept)) {
+        let mut all = branches.all.clone();
+        all.extend(put_away(project));
+        names.extend(in_git(project, &all, &lists)?);
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let current = project.branch();
-    let before = load(project);
-    let mut after = Vec::new();
-    for mut kept in before.iter().cloned() {
-        let id = kept.id();
-        if arrived.contains(&id) || id.is_empty() {
+    let mut lost = Vec::new();
+    for kept in &mut after {
+        if is_in(&names, kept) {
+            kept.gone = 0;
             continue;
         }
-        let safe = here.rows.iter().any(|row| row.id == id)
-            || (branches.exists(&kept.branch) && current.as_ref() != Some(&kept.branch))
-            || anywhere(project, &branches, &path, &kept)?;
-        if safe {
-            kept.gone = 0;
-        } else {
-            if kept.gone == 0 {
-                kept.gone = now;
-            }
-            if settled(project, &branches, &kept, now) {
-                lost.push(id);
-            }
+        if kept.gone == 0 {
+            kept.gone = now;
         }
-        after.push(kept);
+        if settled(project, &branches, kept, now) {
+            lost.push(kept.id());
+        }
+    }
+    if !lost.is_empty() && partial(project) {
+        return Ok(Vec::new());
     }
     let changed =
         before.len() != after.len() || before.iter().zip(&after).any(|(a, b)| a.gone != b.gone);
     if changed {
         change(project, |all| {
             // Another command may have added one in the meantime.
-            let known: Vec<_> = before.iter().map(Kept::id).collect();
-            all.retain(|kept| !known.contains(&kept.id()));
+            let known = |new: &Kept| {
+                let same = |old: &Kept| old.id() == new.id() && old.list == new.list;
+                before.iter().any(same)
+            };
+            all.retain(|kept| !known(kept));
             all.splice(0..0, after);
         });
     }
-    Ok(())
+    Ok(lost)
 }
 
-/// The branch may live on under another name or only on the server, and
-/// another worktree may hold the entry without a commit.
-fn anywhere(project: &Project, branches: &Branches, path: &str, kept: &Kept) -> io::Result<bool> {
-    let Some(row) = Row::parse(&kept.line) else {
-        return Ok(false);
-    };
-    for folder in worktrees(project) {
-        let list = store::read(&folder.join(path)).unwrap_or_default();
-        if List::read(&list)
-            .rows
-            .iter()
-            .any(|other| other.id == row.id)
-        {
-            return Ok(true);
+fn ids<'a>(list: &'a str, text: &'a str) -> impl Iterator<Item = (String, String)> + 'a {
+    let ids = text.lines().filter_map(id);
+    ids.map(|id| (list.to_owned(), id))
+}
+
+/// Many branches hold the same version of a list. Read each version once.
+fn in_git(project: &Project, from: &[String], lists: &BTreeSet<&str>) -> io::Result<Names> {
+    let asked: Vec<_> = from
+        .iter()
+        .flat_map(|name| lists.iter().map(move |list| (name, *list)))
+        .collect();
+    let question: String = asked
+        .iter()
+        .map(|(n, list)| format!("{n}:{list}\n"))
+        .collect();
+    if question.is_empty() {
+        return Ok(Names::new());
+    }
+    let args = ["cat-file", "--batch-check=%(objectname)"];
+    let answer = git_quick(&project.root, &args, &question)?;
+    let mut versions = BTreeMap::new();
+    for (line, (_, list)) in answer.lines().zip(&asked) {
+        // A branch without this list answers "... missing".
+        if line.bytes().all(|b| b.is_ascii_hexdigit()) {
+            versions.insert(line, *list);
         }
     }
-    for some in branches.all.chunks(500) {
-        let mut args = vec!["grep", "--quiet", "--fixed-strings", "-e", row.text()];
-        args.extend(some.iter().map(String::as_str));
-        args.extend(["--", path]);
-        if git_finds(&project.root, &args)? {
-            return Ok(true);
-        }
+    let question: String = versions
+        .keys()
+        .map(|version| format!("{version}\n"))
+        .collect();
+    if question.is_empty() {
+        return Ok(Names::new());
     }
-    Ok(false)
+    let answer = git_quick(&project.root, &["cat-file", "--batch"], &question)?;
+    let mut names = Names::new();
+    let mut list = "";
+    for line in answer.lines() {
+        // Each version starts with its name, its kind and its size.
+        if let Some(new) = line.split_once(" blob ").and_then(|(v, _)| versions.get(v)) {
+            list = new;
+        }
+        names.extend(ids(list, line));
+    }
+    Ok(names)
+}
+
+/// Every `git stash` of this clone.
+fn put_away(project: &Project) -> Vec<String> {
+    let log = project
+        .shared
+        .as_ref()
+        .map(|dir| dir.join("logs/refs/stash"));
+    let log = log.and_then(|path| fs::read_to_string(path).ok());
+    let names = log.unwrap_or_default();
+    let names = names.lines().filter_map(|line| line.split(' ').nth(1));
+    names.map(str::to_owned).collect()
+}
+
+/// A clone without old file contents can't tell what is in other branches.
+fn partial(project: &Project) -> bool {
+    let args = ["config", "--get-regexp", r"^remote\..*\.promisor$"];
+    git(&project.root, &args).is_ok()
 }
 
 fn worktrees(project: &Project) -> Vec<PathBuf> {

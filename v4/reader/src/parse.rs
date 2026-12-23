@@ -245,7 +245,15 @@ pub fn split_tags(text: &str) -> (&str, Vec<(&str, &str)>) {
 }
 
 impl<'a> Entry<'a> {
-    fn annotations(&mut self, text: &'a str) -> &'a str {
+    /// Say where the problem is. Everything else about the place follows.
+    pub fn set_place(&mut self, place: &'a str) {
+        (self.path, self.line, self.line_end) = location(place);
+        self.summary_path = summary_path(place, self.path).map(project_path);
+        self.place = place;
+    }
+
+    /// Take in the tags at the end of a text and return what stands before them.
+    pub fn annotations(&mut self, text: &'a str) -> &'a str {
         let (rest, tags) = split_tags(text);
         for (key, value) in tags {
             match key {

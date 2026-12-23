@@ -58,7 +58,9 @@ pub fn list(args: &[String]) -> io::Result<String> {
     let data = store::read(&project.list)?;
     let list = List::read(&data);
     let today = today();
-    let wanted = file.map(|file| file.trim_start_matches("./").to_lowercase());
+    let cwd = crate::project::real(&std::env::current_dir()?)?;
+    let wanted = file.map(|word| crate::observe::file(&project, &cwd, word));
+    let wanted = wanted.transpose()?.map(|file| file.to_lowercase());
     let mut rows: Vec<_> = list
         .rows
         .iter()
@@ -118,8 +120,8 @@ pub fn list(args: &[String]) -> io::Result<String> {
 /// A file, or everything in a folder.
 fn matches(file: &str, wanted: &str) -> bool {
     let wanted = wanted.trim_end_matches('/');
-    file.strip_prefix(wanted)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    let rest = file.strip_prefix(wanted);
+    wanted.is_empty() || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// The full 3.x contract, for scripts.

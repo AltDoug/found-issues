@@ -81,14 +81,22 @@ fn without_tag_names(text: &str) -> String {
 }
 
 fn split(text: &str) -> Option<(&str, &str)> {
+    // As a compiler writes it: `src/a.py:12: text`.
+    let first = text.split_once(' ');
+    if let Some((place, rest)) =
+        first.and_then(|(place, rest)| Some((place.strip_suffix(':')?, rest)))
+    {
+        let dash = rest.starts_with(['—', '–', '-']);
+        if number(place).1.is_some() && !dash {
+            return Some((place, rest));
+        }
+    }
     for dash in [" — ", " – ", " -- ", " - "] {
         if let Some((place, text)) = text.split_once(dash) {
             return Some((place, text));
         }
     }
-    // As a compiler writes it: `src/a.py:12: text`.
-    let (place, text) = text.split_once(' ')?;
-    let place = place.trim_end_matches(':');
+    let (place, text) = first?;
     number(place).1.map(|_| (place, text))
 }
 
@@ -109,6 +117,18 @@ fn number(place: &str) -> (&str, Option<&str>) {
         },
         _ => (place, None),
     }
+}
+
+/// The file or folder that a word means, as it is written in the list.
+/// Nothing for the project itself.
+pub fn file(project: &Project, cwd: &Path, word: &str) -> io::Result<String> {
+    let name = number(word).0;
+    Ok(match in_project(project, cwd, name)? {
+        Some(path) => path,
+        None if cwd.join(name).exists() => String::new(),
+        // Not there any more, but it can still have entries.
+        None => slashes(Path::new(name.trim_start_matches("./"))),
+    })
 }
 
 /// Paths in the list start at the folder that holds it.
@@ -155,6 +175,7 @@ pub fn observation(project: &Project, cwd: &Path, text: &str) -> io::Result<Obse
         ));
     }
     let (place, text) = split(&flat).ok_or_else(unclear)?;
+    let place = place.trim_end_matches(':');
     let place = place.trim_matches(['`', '"', '\'', ' ']);
     let (rest, tags) = parse::split_tags(text.trim());
     let mut text = without_tag_names(rest.trim());
@@ -170,11 +191,7 @@ pub fn observation(project: &Project, cwd: &Path, text: &str) -> io::Result<Obse
         return Err(unclear());
     }
     let (name, line) = number(place);
-    let name = if cfg!(windows) {
-        name.replace('\\', "/")
-    } else {
-        name.to_owned()
-    };
+    let name = slashes(Path::new(name));
     let known = in_project(project, cwd, &name)?;
     let pathlike = !name.contains(' ') && (name.contains('/') || name.contains('.'));
     let place = match (&known, line) {
@@ -239,6 +256,8 @@ mod tests {
             "`src/a.py:2` -- wrong",
             "src/a.py:2 -  wrong",
             "src/a.py:2: wrong",
+            "src/a.py:2 wrong",
+            "src/a.py:2: — wrong",
             "src/a.py:2:7 — wrong",
             "src/a.py#L2 — wrong",
             "src/deep/../a.py:2 —\n wrong",
@@ -254,6 +273,12 @@ mod tests {
         let deep = folder.0.join("src/deep");
         let seen = observation(&project, &deep, "../a.py:1-3 — wrong").unwrap();
         assert_eq!(seen.place, "src/a.py:1-3");
+        let text = "src/a.py:2: stops here — should go on";
+        let seen = observation(&project, &folder.0, text).unwrap();
+        assert_eq!(
+            (&*seen.place, &*seen.text),
+            ("src/a.py:2", "stops here — should go on")
+        );
     }
 
     #[test]

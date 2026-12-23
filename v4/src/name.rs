@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 
 const NAME: &str = "found-issues";
 
-fn quoted(path: &str) -> String {
-    let path = path.replace('\\', "/");
-    if path.contains(' ') {
-        format!("'{path}'")
-    } else {
+/// Ready for a shell. A name can contain more than letters.
+pub fn quoted(path: &str) -> String {
+    let path = crate::project::slashes(Path::new(path));
+    let plain = |c: char| c.is_alphanumeric() || "/._-:+@%".contains(c);
+    if path.chars().all(plain) {
         path
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
     }
 }
 
@@ -46,11 +48,12 @@ pub fn for_shell(host: Option<&str>) -> String {
     }
 }
 
-/// Whether the first program with our name is this one.
+/// Whether the first program with our name is this one. On Windows a shell
+/// also starts `found-issues` without an ending, and 3.x is such a script.
 fn first(folders: impl Iterator<Item = PathBuf>, own: &Path) -> Option<bool> {
-    let file = own.file_name()?;
+    let names = [own.file_stem()?, own.file_name()?];
     folders
-        .map(|folder| folder.join(file))
+        .flat_map(|folder| names.map(|name| folder.join(name)))
         .find(|path| path.symlink_metadata().is_ok())
         .map(|path| is_same_file(path, own).unwrap_or(false))
 }
@@ -76,6 +79,8 @@ mod tests {
         assert_eq!(look(&[&empty, &ours, &other]), Some(true));
         assert_eq!(look(&[&empty, &other, &ours]), Some(false));
         assert_eq!(look(&[&empty]), None);
+        assert_eq!(quoted("/a.b-c/found-issues"), "/a.b-c/found-issues");
         assert_eq!(quoted("/a b/found-issues"), "'/a b/found-issues'");
+        assert_eq!(quoted("/it's (x)/f"), r"'/it'\''s (x)/f'");
     }
 }

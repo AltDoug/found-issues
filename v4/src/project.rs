@@ -1,5 +1,6 @@
 //! Which project is this, where is its list, and how to ask Git about it.
 //! Finding the project starts no process, so a hook costs next to nothing.
+use crate::git::git;
 use crate::name::me;
 use crate::settings::{Home, Settings};
 use reader::ledger;
@@ -7,7 +8,6 @@ use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
 
 pub struct Project {
     /// The checkout, or the folder itself without Git.
@@ -97,7 +97,30 @@ impl Project {
                 return Ok((base.to_owned(), list));
             }
         }
-        Ok((root.to_owned(), root.join("docs/found-issues.md")))
+        let docs = root.join("docs");
+        if docs.symlink_metadata().is_ok() && !real(&docs)?.starts_with(root) {
+            return Err(io::Error::other(
+                "docs is a link to a folder outside this project",
+            ));
+        }
+        Ok((root.to_owned(), docs.join("found-issues.md")))
+    }
+
+    /// The same project with another of its lists, as `list_in_git` names it.
+    pub fn with_list(&self, name: &str) -> Self {
+        let list = self.root.join(name);
+        let folder = list.parent().unwrap_or(&self.root);
+        let docs = folder
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("docs"));
+        let base = folder.parent().filter(|_| docs).unwrap_or(folder);
+        Self {
+            root: self.root.clone(),
+            shared: self.shared.clone(),
+            base: base.to_owned(),
+            list: list.clone(),
+            home: self.home,
+        }
     }
 
     pub fn exists(&self) -> bool {
@@ -151,94 +174,5 @@ pub fn slashes(path: &Path) -> String {
         path.replace('\\', "/")
     } else {
         path.into_owned()
-    }
-}
-
-// Inside some macOS sandboxes /usr/bin/git starts xcodebuild on every call,
-// because it can't remember the selected tools. Use the tool behind it if the
-// standard one is selected. Respect another PATH and other overrides.
-#[cfg(target_os = "macos")]
-fn program() -> &'static str {
-    fn selected() -> Option<&'static str> {
-        let changed = ["DEVELOPER_DIR", "TOOLCHAINS", "SDKROOT", "GIT_EXEC_PATH"];
-        if changed.iter().any(|name| env::var_os(name).is_some()) {
-            return None;
-        }
-        let path = env::var_os("PATH")?;
-        let first = env::split_paths(&path).find(|dir| dir.join("git").symlink_metadata().is_ok());
-        if first? != Path::new("/usr/bin") {
-            return None;
-        }
-        let link = fs::read_link("/var/db/xcode_select_link").ok()?;
-        [
-            "/Applications/Xcode.app/Contents/Developer",
-            "/Library/Developer/CommandLineTools",
-        ]
-        .into_iter()
-        .zip([
-            "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
-            "/Library/Developer/CommandLineTools/usr/bin/git",
-        ])
-        .find(|(folder, git)| link == Path::new(folder) && Path::new(git).is_file())
-        .map(|(_, git)| git)
-    }
-    static PROGRAM: std::sync::LazyLock<&str> =
-        std::sync::LazyLock::new(|| selected().unwrap_or("git"));
-    *PROGRAM
-}
-
-#[cfg(not(target_os = "macos"))]
-fn program() -> &'static str {
-    "git"
-}
-
-fn answer(dir: &Path, args: &[&str]) -> io::Result<Output> {
-    let mut command = Command::new(program());
-    // Nothing from a Git command that may have started us.
-    for name in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_NAMESPACE",
-        "GIT_PREFIX",
-    ] {
-        command.env_remove(name);
-    }
-    command
-        .current_dir(dir)
-        .args(["--no-optional-locks", "--literal-pathspecs"])
-        .args(["-c", "core.fsmonitor=false", "-c", "core.quotePath=false"])
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .stdin(Stdio::null())
-        .output()
-}
-
-fn failed(out: &Output) -> io::Error {
-    let why = String::from_utf8_lossy(&out.stderr);
-    io::Error::other(format!("git: {}", why.trim()))
-}
-
-/// Run Git in this folder and return what it printed. No network, no questions.
-pub fn git(dir: &Path, args: &[&str]) -> io::Result<String> {
-    let out = answer(dir, args)?;
-    if !out.status.success() {
-        return Err(failed(&out));
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    Ok(text.trim_end().to_owned())
-}
-
-/// A question that Git answers with its exit code. Trouble is not a no.
-pub fn git_finds(dir: &Path, args: &[&str]) -> io::Result<bool> {
-    let out = answer(dir, args)?;
-    match out.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        _ => Err(failed(&out)),
     }
 }

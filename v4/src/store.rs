@@ -71,6 +71,12 @@ pub fn read(path: &Path) -> io::Result<String> {
     }
 }
 
+fn no_locks(error: &io::Error) -> bool {
+    // "No locks available" has no name of its own here. Linux 37, Mac 77.
+    let code = if cfg!(target_os = "macos") { 77 } else { 37 };
+    error.kind() == io::ErrorKind::Unsupported || (cfg!(unix) && error.raw_os_error() == Some(code))
+}
+
 /// Lock the file that has this name now. While we waited, another command may
 /// have swapped in a new file. Its lock counts then, not the one we hold.
 fn lock(path: &Path, first: &str) -> io::Result<Handle> {
@@ -78,7 +84,13 @@ fn lock(path: &Path, first: &str) -> io::Result<Handle> {
     loop {
         let file = match patient(|| {
             regular(path)?;
-            File::open(path)
+            // Some network folders lock only what is open for writing.
+            match OpenOptions::new().read(true).write(true).open(path) {
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied && !busy(&e) => {
+                    File::open(path)
+                }
+                file => file,
+            }
         }) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 create(path, first)?;
@@ -96,9 +108,7 @@ fn lock(path: &Path, first: &str) -> io::Result<Handle> {
             }
             // Some network folders have no locks. A single user still gets
             // the safe swap there.
-            Err(TryLockError::Error(e)) if e.kind() == io::ErrorKind::Unsupported => {
-                return Ok(file)
-            }
+            Err(TryLockError::Error(e)) if no_locks(&e) => return Ok(file),
             Err(TryLockError::Error(e)) => return Err(e),
             Ok(()) => (),
         }
@@ -135,6 +145,27 @@ fn spare(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()))
 }
 
+/// A command that was stopped in the middle leaves its spare file behind.
+fn tidy(path: &Path) {
+    let start = format!(
+        ".{}.",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    );
+    let old = |file: &fs::DirEntry| {
+        let time = file.metadata().and_then(|meta| meta.modified()).ok();
+        time.and_then(|time| time.elapsed().ok())
+            .is_some_and(|age| age > Duration::from_secs(60))
+    };
+    let files = path.parent().and_then(|folder| fs::read_dir(folder).ok());
+    for file in files.into_iter().flatten().flatten() {
+        let name = file.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(&start) && name.ends_with(".tmp") && old(&file) {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+}
+
 /// Replace the text of a file with what `change` makes of it. A missing file
 /// starts with `first`. If `change` fails, nothing is written.
 pub fn update<T>(
@@ -155,6 +186,7 @@ pub fn update<T>(
     if rights.readonly() {
         return Err(problem(path, "write-protected"));
     }
+    tidy(path);
     let spare = spare(path);
     let swapped = File::create_new(&spare)
         .and_then(|mut file| {

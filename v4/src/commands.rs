@@ -1,8 +1,10 @@
 //! Everything that changes the list, and what each step answers.
-use crate::list::{insert, is_id, mark, replace, settle, single, tag_value, List, Row, HEAD};
+use crate::git::{git, git_exact};
+use crate::list::{insert, is_date, is_id, mark, replace, tag_value, List, Row, HEAD};
+use crate::merge::{combine, inside, leftover, settle, single, Settled};
 use crate::name::me;
 use crate::observe::observation;
-use crate::project::{git, Project};
+use crate::project::Project;
 use crate::settings::{self, Home};
 use crate::{invalid, kept, store};
 use reader::parse::Status;
@@ -58,6 +60,13 @@ fn open_here() -> io::Result<Project> {
     Ok(project)
 }
 
+fn settle_first() -> io::Error {
+    io::Error::other(format!(
+        "the list has a merge conflict. Settle it first: {} merge",
+        me()
+    ))
+}
+
 /// Read and change the list in one step. A conflict stops everything but `merge`.
 fn change<T>(
     project: &Project,
@@ -66,10 +75,7 @@ fn change<T>(
     store::update(&project.list, HEAD, |data| {
         let list = List::read(data);
         if list.conflicts > 0 {
-            return Err(io::Error::other(format!(
-                "the list has a merge conflict. Settle it first: {} merge",
-                me()
-            )));
+            return Err(settle_first());
         }
         edit(data, &list)
     })
@@ -236,6 +242,9 @@ pub fn close(args: &[String]) -> io::Result<String> {
     let by_user = args.len() < before;
     let (ids, reason) = words(&args)?;
     let project = open_here()?;
+    if !project.exists() {
+        return Err(no_entry(&project, ids[0]));
+    }
     let today = today();
     let (mut answers, closed) = change(&project, |data, list| {
         let mut text = data.to_owned();
@@ -275,7 +284,7 @@ pub fn close(args: &[String]) -> io::Result<String> {
         }
         // The same entry can stand in the file twice after a merge.
         for id in &closed {
-            text = single(&text, id)?;
+            text = single(&text, id);
         }
         Ok((text, (answers, closed)))
     })?;
@@ -293,11 +302,14 @@ fn edit_one(
     new: impl Fn(&Row) -> String,
 ) -> io::Result<String> {
     let project = open_here()?;
+    if !project.exists() {
+        return Err(no_entry(&project, word));
+    }
     change(&project, |data, list| {
         let row = pick(list, word, wanted)?.ok_or_else(|| no_entry(&project, word))?;
         let text = replace(data, row.entry.line_no, &new(row));
         Ok((
-            single(&text, &row.id)?,
+            single(&text, &row.id),
             format!("{said} {}: {}", list.short(row), title(row)),
         ))
     })
@@ -305,14 +317,6 @@ fn edit_one(
 
 fn not_closed(row: &Row) -> bool {
     row.entry.status != Status::Fixed
-}
-
-fn is_date(word: &str) -> bool {
-    word.len() == 10
-        && word.bytes().enumerate().all(|(at, b)| match at {
-            4 | 7 => b == b'-',
-            _ => b.is_ascii_digit(),
-        })
 }
 
 /// Put aside, until a day or for a reason.
@@ -333,6 +337,14 @@ pub fn later(word: &str, why: Option<&str>) -> io::Result<String> {
 }
 
 pub fn reopen(word: &str) -> io::Result<String> {
+    let project = open_here()?;
+    let data = store::read(&project.list)?;
+    let list = List::read(&data);
+    if let Ok(Some(row)) = pick(&list, word, |_| true) {
+        if row.entry.status == Status::Open {
+            return Ok(format!("Already open {}: {}", list.short(row), title(row)));
+        }
+    }
     let drop = [&CLOSING[..], &WAITING[..]].concat();
     edit_one(
         word,
@@ -342,8 +354,16 @@ pub fn reopen(word: &str) -> io::Result<String> {
     )
 }
 
+fn said(text: &str) -> io::Result<String> {
+    let text = tag_value(text);
+    match text.contains(char::is_alphanumeric) {
+        true => Ok(text),
+        false => Err(wrong("there is no text after the ID".into())),
+    }
+}
+
 pub fn ask(word: &str, question: &str) -> io::Result<String> {
-    let question = tag_value(question);
+    let question = said(question)?;
     edit_one(word, "Waits for the user's answer", not_closed, |row| {
         mark(
             row.entry.raw,
@@ -355,7 +375,7 @@ pub fn ask(word: &str, question: &str) -> io::Result<String> {
 }
 
 pub fn answer(word: &str, answer: &str) -> io::Result<String> {
-    let answer = tag_value(answer);
+    let answer = said(answer)?;
     edit_one(word, "Answered", not_closed, |row| {
         mark(
             row.entry.raw,
@@ -366,29 +386,77 @@ pub fn answer(word: &str, answer: &str) -> io::Result<String> {
     })
 }
 
+/// The three versions that Git has of a list it could not merge: the common
+/// one, ours and theirs.
+fn unmerged(project: &Project) -> io::Result<Option<(Option<String>, String, String)>> {
+    let Some(path) = project.list_in_git() else {
+        return Ok(None);
+    };
+    let out = git(&project.root, &["ls-files", "--unmerged", "--", &path])?;
+    let version = |number: &str| {
+        let mut lines = out.lines().filter_map(|line| line.split_once('\t'));
+        let (line, _) = lines.find(|(line, _)| line.ends_with(number))?;
+        let object = line.split(' ').nth(1)?;
+        Some(git_exact(&project.root, &["cat-file", "blob", object]))
+    };
+    if out.is_empty() {
+        return Ok(None);
+    }
+    let old = version(" 1").transpose()?;
+    // A side without the file removed the list. Its entries stay.
+    let side = |number| version(number).unwrap_or_else(|| Ok(old.clone().unwrap_or_default()));
+    let (ours, theirs) = (side(" 2")?, side(" 3")?);
+    Ok(Some((old, ours, theirs)))
+}
+
 pub fn merge() -> io::Result<String> {
     let project = open_here()?;
-    if !project.exists() {
+    let sides = unmerged(&project)?;
+    let exists = project.exists();
+    if !exists && sides.is_none() {
         return Ok("There is no list yet.".into());
     }
-    let done = store::update(&project.list, HEAD, |data| {
-        let done = settle(data)?;
-        Ok((done.text.clone(), done))
+    let (done, left) = store::update(&project.list, HEAD, |data| {
+        let done = match &sides {
+            None => settle(data),
+            Some((old, ours, theirs)) => {
+                let unix = |text: &str| text.replace("\r\n", "\n");
+                let mut text = combine(old.as_deref(), ours, theirs);
+                let conflicts = inside(data).0;
+                let same = [ours, theirs].iter().any(|side| unix(side) == unix(data));
+                if exists && conflicts == 0 && !same {
+                    // Somebody has already worked on it by hand.
+                    text = combine(None, data, &text);
+                }
+                if data.contains("\r\n") && !text.contains("\r\n") {
+                    text = text.replace('\n', "\r\n");
+                }
+                Settled {
+                    text,
+                    conflicts: conflicts.max(1),
+                    doubles: 0,
+                }
+            }
+        };
+        let left = leftover(&done.text);
+        Ok((done.text.clone(), (done, left)))
     })?;
     let mut answer = match (done.conflicts, done.doubles) {
         (0, 0) => "The list has no conflict and no double entry.".to_owned(),
         (0, n) => format!("Removed {}.", many(n, "double line", "double lines")),
         (n, _) => format!(
-            "Settled {}. Both sides are in the list, and closed entries stay closed.",
+            "Settled {}. What both sides changed is in the list, and closed entries stay closed.",
             many(n, "conflict", "conflicts")
         ),
     };
-    if let Some(path) = project.list_in_git() {
-        let open = git(&project.root, &["ls-files", "--unmerged", "--", &path])?;
-        if !open.is_empty() {
-            git(&project.root, &["add", "--", &path])?;
-            answer += &format!("\n{path} is staged for the merge.");
-        }
+    if let Some(line) = left {
+        answer += &format!(
+            "\nLine {line} of {} looks like a part of an old conflict. Remove it by hand.",
+            shown(&project)
+        );
+    } else if let (Some(path), true) = (project.list_in_git(), sides.is_some()) {
+        git(&project.root, &["add", "--", &path])?;
+        answer += &format!("\n{path} is staged for the merge.");
     }
     Ok(answer)
 }
@@ -401,6 +469,7 @@ pub fn restore(word: &str, forget: bool) -> io::Result<String> {
         return Err(wrong(format!("nothing to bring back with the ID {word}")));
     };
     let row = Row::parse(&one.line).ok_or_else(invalid)?;
+    let project = project.with_list(&one.list);
     if forget {
         kept::forget(&project, &row.id);
         return Ok(format!("Forgotten {word}: {}", title(&row)));
@@ -432,16 +501,16 @@ pub fn settings(args: &[String]) -> io::Result<String> {
     if key != "list" {
         return Err(invalid());
     }
-    if everywhere {
-        settings::save(None, key, value)?;
-        return Ok(format!(
-            "Saved for all projects without a choice of their own.\n{}",
-            describe(&here)?
-        ));
+    if List::read(&store::read(&here.list)?).conflicts > 0 {
+        return Err(settle_first());
     }
-    settings::save(here.shared.as_deref(), key, value)?;
+    let place = here.shared.as_deref().filter(|_| !everywhere);
+    settings::save(place, key, value)?;
     let now = Project::find(Path::new("."))?;
     let mut answer = describe(&now)?;
+    if everywhere {
+        answer = format!("Saved for all projects without a choice of their own.\n{answer}");
+    }
     let count = take_over(&here, &now)?;
     if count > 0 {
         answer += &format!(
@@ -460,13 +529,15 @@ pub fn settings(args: &[String]) -> io::Result<String> {
 
 fn describe(project: &Project) -> io::Result<String> {
     let own = settings::Settings::load(project.shared.as_deref())?.is_own("list");
-    let place = match project.home {
-        Home::Project => format!(" ({})", shown(project)),
-        _ => String::new(),
+    let place = match (project.home, &project.shared) {
+        (Home::Off, _) => project.home.meaning().to_owned(),
+        // Without Git there is only one place.
+        (_, None) => format!("in this folder ({})", shown(project)),
+        (Home::Project, _) => format!("{} ({})", project.home.meaning(), shown(project)),
+        (Home::Private, _) => project.home.meaning().to_owned(),
     };
     Ok(format!(
-        "List: {}{place}{}\nChange it: {} settings list project|private|off|default [--everywhere]",
-        project.home.meaning(),
+        "List: {place}{}\nChange it: {} settings list project|private|off|default [--everywhere]",
         if own { ", chosen for this project" } else { "" },
         me(),
     ))
@@ -493,6 +564,6 @@ fn take_over(from: &Project, to: &Project) -> io::Result<usize> {
                 count += usize::from(!known);
             }
         }
-        Ok((settle(&text)?.text, count))
+        Ok((settle(&text).text, count))
     })
 }
