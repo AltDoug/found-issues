@@ -12,7 +12,9 @@ from .process import decode, digest, encode
 
 DAY = 86400
 LIMIT = 4
-MAX_CALLS = 3
+MAX_FIXES = 3
+# Three proposals, one answer to an objection and two reviews.
+MAX_CALLS = 6
 ID = re.compile("[a-f0-9]{64}")
 STOP = b"Paused by Found Issues supervised mode\n"
 IN_PROGRESS = {"checking", "request_reserved", "verifying"}
@@ -125,6 +127,7 @@ def status(root):
                 tokens_last_24h=tokens_today(rows, now),
                 unknown_usage=sum(not metered(r) for r in calls),
                 reviews=sum(r["status"] == "review" for r in rows), awaiting_review=sum(map(pending, rows)),
+                signed_off=sum(pending(r) and r.get("signed_off") is True for r in rows),
                 regressions=sum(r.get("outcome") == "regressed" for r in rows),
                 seven_day_fixes=durable, tokens_per_durable_fix=(
                     (usage[0]+usage[2])/durable if complete and durable and not outstanding and not unfinished

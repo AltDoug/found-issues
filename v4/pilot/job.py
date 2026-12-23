@@ -291,52 +291,121 @@ def export(scratch, stop, diff):
     return dest
 
 
+# A failed request or check. A stop or a changed checkout shows up again in fresh().
+LOST = (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError)
+
+
+class Expired(NotLaunched):
+    """The approval ran out before this request."""
+
+
+class Requests:
+    """Reserve each model request on disk before it starts and add up what the host reports."""
+    def __init__(self, spec, result, fresh):
+        self.spec, self.result, self.fresh = spec, result, fresh
+        self.scratch, self.stop = Path(spec["scratch"]), Path(spec["stop_file"])
+        self.spent = [0, 0, 0]
+
+    def room(self):
+        limit = self.spec.get("token_room")
+        return self.spent is not None and (limit is None or sum(self.spent) < limit)
+
+    def send(self, ask, message, **changes):
+        # A hard crash at the launch boundary leaves a conservative on-disk
+        # reservation. A confirmed failure before launch records no call.
+        self.fresh()
+        if time.time() >= self.spec["expires"]:
+            raise Expired("approval expired before the call")
+        result, known = self.result, dict(self.result)
+        result.update(status="request_reserved", calls=result["calls"] + 1, reserved=int(time.time()),
+                      usage=None, **changes)
+        save(self.scratch, result)
+        try:
+            check_stop(self.stop, before_launch=True)
+            text, used = ask(message)
+        except NotLaunched:
+            result.clear()
+            result.update(known)
+            raise
+        except models.Rejected as exc:
+            self.spent = add(self.spent, exc.usage)
+            result.update(status="verifying", usage=self.spent)
+            raise
+        except Exception:
+            self.spent = None
+            raise
+        self.spent = add(self.spent, used)
+        result.update(status="verifying", usage=self.spent)
+        save(self.scratch, result)
+        return text, used
+
+
+def second_opinion(spec, requests, edit):
+    """Ask another model to break a verified edit. A lost review never discards the edit."""
+    if not requests.room():
+        return dict(verdict=None, why="no approved capacity was left for a review")
+    try:
+        with models.reviewing(spec) as ask:
+            text, used = requests.send(ask, models.review(spec["prompt"], edit))
+        return dict(models.verdict(text), usage=used)
+    except LOST as exc:
+        requests.fresh()
+        known = isinstance(exc, (NotLaunched, models.Rejected))
+        return dict(verdict=None, why=str(exc) if known else "the review was lost or unreadable")
+
+
 def converse(spec, source, result, *, data, selection, fresh):
-    """Ask until an edit is verified or no request is left. Keep the receipt current. Return the edit."""
-    scratch, stop, before = Path(spec["scratch"]), Path(spec["stop_file"]), result["before"]
-    answers, spent = [], [0, 0, 0]
+    """Ask until an edit is verified and reviewed, or no request is left. Return the edit."""
+    requests, before = Requests(spec, result, fresh), result["before"]
+    scratch, answers, kept, reviews = requests.scratch, [], None, 0
+    left = spec["follow_ups"]
     message = spec["prompt"] + models.evidence(shown(spec, data, None))
     with models.conversation(spec) as ask:
-        for left in range(spec["follow_ups"], -1, -1):
-            fresh()
-            if time.time() >= spec["expires"]:
-                if not answers:
-                    raise ValueError("approval expired before the call")
-                return None
-            # A hard crash at the launch boundary leaves a conservative on-disk
-            # reservation. A confirmed failure before launch records no call.
-            known = dict(result)
-            result.update(status="request_reserved", calls=result["calls"] + 1, reserved=int(time.time()),
-                          usage=None, after=None, guard=None)
-            save(scratch, result)
+        while True:
             try:
-                check_stop(stop, before_launch=True)
-                text, used = ask(message)
-            except NotLaunched as exc:
-                result.clear()
-                result.update(known)
-                raise ValueError(str(exc)) from None
+                text, used = requests.send(ask, message, after=None, guard=None)
+                answers.append(dict(text=text, usage=used))
+                save(scratch, answers, "answers.json")
+                final = not left or not requests.room()
+                status, reason, message, edit, proof = judge(
+                    spec, source, text, before, data=data, selection=selection, fresh=fresh, final=final)
             except models.Rejected as exc:
-                result.update(status="unverified", reason=str(exc), usage=add(spent, exc.usage))
-                return None
-            spent = add(spent, used)
-            result.update(status="verifying", usage=spent)
-            save(scratch, result)
-            answers.append(dict(text=text, usage=used))
-            save(scratch, answers, "answers.json")
-            room = spec.get("token_room")
-            final = not left or spent is None or (room is not None and sum(spent) >= room)
-            status, reason, message, edit, proof = judge(
-                spec, source, text, before, data=data, selection=selection, fresh=fresh, final=final)
-            result.update(proof)
+                result.update(status="unverified", reason=str(exc))
+                break
+            except LOST as exc:
+                if kept is None and not (answers and isinstance(exc, Expired)):
+                    raise (ValueError(str(exc)) if isinstance(exc, NotLaunched) else exc) from None
+                fresh()
+                break
+            result.update(proof, status=status, reason=reason)
             answers[-1].update(status=status, reason=reason)
-            save(scratch, answers, "answers.json")
             if status == "verified":
-                result.pop("reason", None)
-                return edit
-            result.update(status=status, reason=reason)
+                if kept and edit == kept[0]:
+                    # The first model stands by its edit. The objection stays open.
+                    break
+                found = second_opinion(spec, requests, edit) if spec.get("reviewer") else None
+                kept = edit, proof, found
+                reviews += 1
+                answers[-1]["review"] = found
+                if (not found or found["verdict"] != "reject" or reviews == 2
+                        or not spec["follow_ups"] or not requests.room()):
+                    save(scratch, answers, "answers.json")
+                    break
+                # An objection always gets one answer, even after the last correction.
+                left, message = max(left, 1), models.objection(found)
+            save(scratch, answers, "answers.json")
             if message is None:
-                return None
+                break
+            left -= 1
+    if kept is None:
+        return None
+    # A later correction can fail. Keep the last edit that passed, with its open objection.
+    edit, proof, found = kept
+    result.update(proof, status="verifying")
+    result.pop("reason", None)
+    if spec.get("reviewer"):
+        result.update(review=found, signed_off=found["verdict"] == "accept")
+    return edit
 
 
 def run(opts, spec, source, *, selection=None):

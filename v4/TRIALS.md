@@ -240,6 +240,55 @@ tests stated. A stronger model did not find it either. Clearer checks look
 more promising than more model effort. These experiments used about 2.8
 million tokens, including cache reads.
 
+### A second model that tries to break each edit
+
+On December 22, 2026 we gave every edit that passes its checks to a
+reviewer. It names one concrete case that still breaks, or signs off. The
+first model can answer an objection once, and the reviewer looks again.
+We ran the shipped prompts on all [53 bugs](../evals/mined/README.md) with
+`--without-guard`. This shows what happens when nobody wrote a second,
+hidden test. Repairs used `gpt-6.2-sol` and reviews `gpt-6.3-astra`, both
+at medium effort.
+
+| Bugs | Passed the visible tests | Signed off | Objection still open |
+| --- | ---: | ---: | ---: |
+| Tuning, 26 | 18 right, 6 wrong | 14 right, 4 wrong | 4 right, 2 wrong |
+| Held out, 27 | 17 right, 8 wrong | 14 right, 4 wrong | 3 right, 4 wrong |
+
+The reviewer lowered the wrong share from 14 of 49 to 8 of 36. The guard
+would have stopped two more of those eight. A median bug took under 30
+seconds. The two sets used 419,225 and 477,706 tokens, including cache
+reads. The review was about 40% of that. The held-out bugs had been scored
+once before with a prototype. It signed off 13 right and 3 wrong edits.
+
+**A sign-off sorts the patches. It is no basis for merging them alone.**
+We looked at the wrong edits in the tuning set only. With
+`gpt-6.3-astra` the same three bugs were caught in every setup and the
+same three were missed in every setup. One missed rule needs an input
+field that appeared nowhere in the project before the fix. Another was a
+missing check for an argument that nothing in the prompt mentions. The
+third needed a helper that the prompt did show.
+
+Other setups on 43 saved tuning edits, 20 wrong and 23 right:
+
+| Reviewer | Wrong edits caught | Right edits questioned |
+| --- | ---: | ---: |
+| `gpt-6.3-astra`, medium effort | 11 | 11 |
+| The same with high effort | 10 | 10 |
+| The same with related lines from other files | 10 | 14 |
+| `opus` through Claude Code | 4 | 0 |
+| `opus` with related lines from other files | 7 | 3 |
+
+- Two reviews of the same edit caught no more than one.
+- Related lines from other files did not help the first model. It fixed
+  14 of 26 tuning bugs with three requests lost, against 17 and 18 before.
+- The written report did not help either. Fourteen bugs had one from before
+  the fix. Two runs with it fixed 22 of 28, the same rate as without it.
+- A second correction after a second objection changed no result.
+
+These experiments used about 5.4 million tokens, including cache reads and
+two runs lost to mistakes in our scripts.
+
 ### One approved call
 
 The earlier pilot used one live call each on the same Python reader

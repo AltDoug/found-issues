@@ -31,8 +31,10 @@ def parse(argv):
         if name in ("plan", "run"):
             cmd.add_argument("--provider", required=True, choices=["claude", "codex"])
             cmd.add_argument("--model", required=True)
-            cmd.add_argument("--follow-ups", type=int, choices=range(receipts.MAX_CALLS),
-                             default=receipts.MAX_CALLS - 1, help="corrections allowed for each issue")
+            cmd.add_argument("--follow-ups", type=int, choices=range(receipts.MAX_FIXES),
+                             default=receipts.MAX_FIXES - 1, help="corrections allowed for each issue")
+            cmd.add_argument("--reviewer", help="model that tries to break each verified edit, or none "
+                             "(default: a stronger model on the same subscription)")
         if name == "run":
             cmd.add_argument("--approve", required=True, help="approval from the exact plan")
     decision = commands.add_parser("outcome", allow_abbrev=False)
@@ -45,7 +47,15 @@ def parse(argv):
     opts = parser.parse_args(argv)
     if getattr(opts, "stop_after_tokens", None) is not None and opts.stop_after_tokens < 1:
         raise ValueError("the token stop threshold must be positive")
+    if opts.command in ("plan", "run"):
+        opts.reviewer = {None: models.REVIEWERS[opts.provider], "none": None}.get(opts.reviewer, opts.reviewer)
     return opts
+
+
+def calls_per_issue(opts):
+    """The most requests one issue can use, reviews and the answer to an objection included."""
+    fixes = 1 + opts.follow_ups
+    return fixes if not opts.reviewer else fixes + (3 if opts.follow_ups else 1)
 
 
 def candidates(opts, projects, state, now):
@@ -133,11 +143,11 @@ def probe(opts, state, selected):
 
 
 def plan(opts, state, selected, expires):
-    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./_-]{0,95}", opts.model):
+    if not all(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./_-]{0,95}", m) for m in (opts.model, opts.reviewer or "none")):
         raise ValueError("check the model name")
     code = {p.name: digest(p.read_bytes()) for p in Path(__file__).parent.glob("*.py")}
     common = dict(runtime(opts, state, selected), host=models.identify(opts, state),
-                  provider=opts.provider, model=opts.model, effort="medium",
+                  provider=opts.provider, model=opts.model, reviewer=opts.reviewer, effort="medium",
                   timeout_seconds=180, follow_ups=opts.follow_ups, publish=False, merge=False,
                   expires=expires)
     attempts = []
@@ -146,8 +156,9 @@ def plan(opts, state, selected, expires):
         attempts.append(dict(choice.pins, prompt=choice.prompt, scratch=str(scratch),
                              receipt=str(scratch / "result.json")))
     consent = dict(common, cases=attempts, mode="supervised", max_fixes=len(attempts),
-                   max_calls=len(attempts) * (1 + opts.follow_ups),
+                   max_calls=len(attempts) * calls_per_issue(opts),
                    instructions=models.INSTRUCTIONS, adds=models.ADDS,
+                   review_instructions=models.REVIEW if opts.reviewer else None,
                    stop_after_tokens=opts.stop_after_tokens,
                    cap=opts.max_fixes, pilot=digest(encode(code)), manifest=opts.manifest_hash,
                    budget="Up to max_calls model requests. Subscription overages may apply. No dollar cap.")

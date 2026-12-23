@@ -4,8 +4,8 @@ also-called: supervised scan, status, stop, resume
 sources:
   - v4/pilot/
 proven: 2026-12-22
-proven-hash: 8effea19d3c5
-proven-sources: 34c58b2253e0
+proven-hash: 61151c18ef8d
+proven-sources: 044d52d5cde2
 ---
 
 ## What it is
@@ -20,7 +20,8 @@ No match authorizes a request.
 |---|---|---|
 | Scan | Find a covered issue, then detect source drift | `supervised scan --file` |
 | Pause | Block new work | `supervised stop` |
-| Usage | See pause state, attempts and calls | `supervised status` |
+| Usage | See pause state, attempts, calls and signed-off patches | `supervised status` |
+| Reviewer | A second model tries to break each verified edit | `supervised run --reviewer`, paid |
 | Continue | Clear the pilot's own stop file | `supervised resume` |
 
 ## How to get to it
@@ -80,7 +81,8 @@ scan | jq -e ".ready == 1"
 git diff --exit-code -- src/util.py
 echo "# uncommitted" >>src/util.py
 scan | jq -e ".ready == 0 and .projects[0].checks[0].reason != null"
-pilot status | jq -e ".attempts == 0 and .calls == 0 and .busy == false"
+pilot status | jq -e ".attempts == 0 and .calls == 0 and .signed_off == 0 and .busy == false"
+pilot run --help | grep -F -- "--reviewer"
 cmp "$SB/before" docs/found-issues.md'
 $F snap "$SB" after
 $F rc "$SB" 0
@@ -94,8 +96,8 @@ attempts or calls. Inspect the transcript and the final sandbox snapshot.
 
 ## Gotchas
 
-Not driven: the container probe, provider approval, proposal, export and
-later review outcomes require separate checks. The offline tests in
+Not driven: the container probe, provider approval, proposal, the second
+model's review, export and later outcomes require separate checks. The offline tests in
 `v4/tests/test_supervised.py` use stand-ins for Docker and the provider.
 Corrections and host sessions have stand-ins in `v4/tests/test_pilot_session.py`.
 An agent session can export `GIT_*` variables. Any beyond the few harmless

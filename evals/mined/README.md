@@ -34,15 +34,18 @@ Every shipped fix must pass everything.
 
 ## Measure the current prompt
 
-This makes real requests on your signed-in subscription, up to three per
-case. It ignores the pilot's daily limits. The full held-out set used
-about 218,000 tokens on December 22, 2026.
+This makes real requests on your signed-in subscription, up to six per
+case with the default reviewer. It ignores the pilot's daily limits.
 
 ```bash
 python3 -B evals/mined/trial.py held-out --limit 4 --output ~/mined.jsonl
 ```
 
 `accepted` means the visible tests, the guard and the one-change rule
-passed. `correct` also needs the audit. Read the
+passed. `correct` also needs the audit. Add `--reviewer none` to measure
+the first model alone. Add `--without-guard` to see what the reviewer
+catches when nobody wrote a second test. A guard failure then counts as
+an accepted, wrong edit. Use `--part 0/2` and `--part 1/2` to run two
+shares side by side. Read the
 [results and limits](../../v4/TRIALS.md#fewer-tokens-and-more-verified-repairs)
 before you compare numbers.

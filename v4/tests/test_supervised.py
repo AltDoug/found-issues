@@ -38,7 +38,7 @@ class Supervised(Checkout):
         runner.write_bytes(b"fixture")
         self.scan = ["--file", str(self.rules), "--native", str(BIN)]
         self.args = [*self.scan, "--linux", str(runner), "--image", "fixture@sha256:" + "a"*64,
-                     "--provider", "codex", "--model", "example"]
+                     "--provider", "codex", "--model", "example", "--reviewer", "none"]
         self.host = self.enter(patch.object(models, "identify", return_value={"id": "sub"}))
         self.runtime = self.enter(patch.object(sandbox, "identify", return_value={"id": "local"}))
         self.run_tests = self.enter(patch.object(sandbox, "check"))
@@ -48,6 +48,8 @@ class Supervised(Checkout):
             [12, 47, 6]))
         self.talk = self.enter(patch.object(models, "conversation",
                                             side_effect=lambda spec: nullcontext(self.proposal)))
+        self.verdict = Mock()
+        self.enter(patch.object(models, "reviewing", side_effect=lambda spec: nullcontext(self.verdict)))
         self.before = dict(failed=1, total=4, cases_id="a"*40)
         self.probe = dict(status="reproduced", before=self.before)
         self.green = dict(status="checks_passed", verified=True, attempts=1, before=self.before,
@@ -226,6 +228,157 @@ class Supervised(Checkout):
         row = self.approved()["results"][0]
         self.assertEqual(("unverified", 1), (row["status"], row["calls"]))
         self.assertEqual(1, self.proposal.call_count)
+
+    REJECT = json.dumps(dict(verdict="reject", input="rows('')", why="objection-sentinel"))
+    ACCEPT = json.dumps(dict(verdict="accept", input="", why="traced"))
+    OTHER = json.dumps(dict(old="return parts[:-1]", new="return [p for p in parts if p]"))
+
+    def review_with(self, *verdicts):
+        self.args[self.args.index("none")] = "critic"
+        self.verdict.side_effect = [(v, [5, 0, 1]) if isinstance(v, str) else v for v in verdicts]
+
+    def test_a_reviewer_signs_off_with_the_approved_prompt_and_the_change_only(self):
+        self.review_with(self.ACCEPT)
+        plan = self.plan()
+        self.assertEqual(("critic", 6, models.REVIEW),
+                         tuple(plan[k] for k in ("reviewer", "max_calls", "review_instructions")))
+        row = self.approved(plan)["results"][0]
+        self.assertEqual(("review", True, 2, [17, 47, 7]),
+                         tuple(row[k] for k in ("status", "signed_off", "calls", "usage")))
+        sent = self.verdict.call_args.args[0]
+        self.assertTrue(sent.startswith(plan["cases"][0]["prompt"]))
+        self.assertIn("+return parts[:-1] if not parts[-1] else parts", sent)
+        self.assertNotIn("independent control", sent)
+        self.assertEqual(1, self.do("status")["signed_off"])
+
+    def test_an_objection_gets_one_answer_and_a_second_review(self):
+        self.review_with(self.REJECT, self.ACCEPT)
+        self.proposal.side_effect = [self.proposal.return_value, (self.OTHER, [1, 0, 1])]
+        self.run_tests.side_effect = [self.probe, self.green, self.green]
+        row = self.approved()["results"][0]
+        self.assertEqual(("review", True, 4), (row["status"], row["signed_off"], row["calls"]))
+        self.assertIn("objection-sentinel", self.proposal.call_args.args[0])
+        self.assertIn("for p in parts", Path(row["patch"]).read_text())
+
+    def test_an_open_objection_keeps_the_last_passing_patch_without_a_sign_off(self):
+        first = self.proposal.return_value
+        # It repeats the edit, breaks the visible tests until nothing is left, or loses the request.
+        for name, answers, checks, calls in (
+                ("repeat", [first, first], [self.green, self.green], 3),
+                ("broken", [first, (self.OTHER, [1, 0, 1]), (self.OTHER, [1, 0, 1])],
+                 [self.green, self.failed(), self.failed()], 4),
+                ("lost", [first, ValueError("model call ended early")], [self.green], 3),
+                ("no usage", [first, KeyError("usage")], [self.green], 3),
+                ("no container", [first, (self.OTHER, [1, 0, 1])],
+                 [self.green, process.subprocess.TimeoutExpired("docker", 155)], 3)):
+            with self.subTest(name):
+                self.setUp()
+                self.review_with(self.REJECT)
+                self.proposal.side_effect = answers
+                self.run_tests.side_effect = [self.probe, *checks]
+                row = self.approved()["results"][0]
+                self.assertEqual(("review", False, calls, "objection-sentinel"),
+                                 (row["status"], row["signed_off"], row["calls"], row["review"]["why"]))
+                self.assertEqual({"total": 2, "failed": 0}, row["guard"])
+                self.assertIn("if not parts[-1]", Path(row["patch"]).read_text())
+                self.assertNotIn("reason", row)
+                self.assertEqual(0, self.do("status")["signed_off"])
+
+    def test_an_objection_after_the_last_correction_still_gets_one_answer(self):
+        self.review_with(self.REJECT, self.REJECT)
+        good = self.proposal.return_value
+        self.proposal.side_effect = [good, good, good, (self.OTHER, [1, 0, 1])]
+        self.run_tests.side_effect = [self.probe, self.failed(), self.failed(), self.green, self.green]
+        row = self.approved()["results"][0]
+        self.assertEqual(("review", False, 6), (row["status"], row["signed_off"], row["calls"]))
+        self.assertIn("for p in parts", Path(row["patch"]).read_text())
+        self.setUp()
+        self.review_with(self.REJECT)
+        self.proposal.side_effect = [good, good, good, (self.OTHER, [1, 0, 1])]
+        self.run_tests.side_effect = [self.probe, self.failed(), self.failed(), self.green, self.failed()]
+        row = self.approved()["results"][0]
+        self.assertEqual(("review", False, 5), (row["status"], row["signed_off"], row["calls"]))
+        self.assertIn("if not parts[-1]", Path(row["patch"]).read_text())
+
+    def test_a_lost_or_unreadable_review_keeps_the_patch_but_never_signs_it_off(self):
+        for lost, usage, left in (("looks good", [17, 47, 7], 3), (ValueError("model call ended early"), None, 0),
+                                  (process.NotLaunched("model call could not start"), [12, 47, 6], 3),
+                                  (models.Rejected([5, 0, 1]), [17, 47, 7], 3), (OSError("cleanup"), None, 0)):
+            with self.subTest(lost=lost):
+                self.setUp()
+                self.review_with(lost)
+                row = self.approved()["results"][0]
+                self.assertEqual(("review", False, None, usage),
+                                 (row["status"], row["signed_off"], row["review"]["verdict"], row["usage"]))
+                self.assertEqual(1, self.proposal.call_count)
+                self.assertEqual(left, self.do("status")["remaining_fixes"])
+
+    def test_no_correction_and_no_capacity_limit_the_reviews(self):
+        self.review_with(self.REJECT)
+        self.args.extend(["--follow-ups", "0"])
+        self.assertEqual(2, self.plan()["max_calls"])
+        row = self.approved()["results"][0]
+        self.assertEqual((False, 2), (row["signed_off"], row["calls"]))
+        self.setUp()
+        self.review_with(self.ACCEPT)
+        self.args.extend(["--stop-after-tokens", "60"])
+        row = self.approved()["results"][0]
+        self.assertEqual((False, 1), (row["signed_off"], row["calls"]))
+        self.verdict.assert_not_called()
+
+    def test_a_stop_during_a_review_ends_the_round(self):
+        self.review_with()
+        def stop(message):
+            self.do("stop")
+            raise ValueError("stopped by request")
+        self.verdict.side_effect = stop
+        with self.assertRaisesRegex(ValueError, "stopped"):
+            self.approved()
+        row, = self.do("status")["results"]
+        self.assertEqual(("interrupted", None), (row["status"], row["usage"]))
+
+    def test_no_request_starts_after_the_approval_expires(self):
+        # The checkout is inspected again before each request. That can outlast the approval.
+        recheck, now = cases.Selection.recheck, time.time
+        for allowed in range(4):
+            with self.subTest(allowed):
+                self.setUp()
+                self.review_with(self.REJECT, self.ACCEPT)
+                self.proposal.side_effect = [self.proposal.return_value, (self.OTHER, [1, 0, 1])]
+                self.run_tests.side_effect = [self.probe, self.green, self.green]
+                plan, late = self.plan(), []
+
+                def sent():
+                    return self.proposal.call_count + self.verdict.call_count
+
+                def slow(choice):
+                    if sent() == allowed and self.run_tests.called:
+                        late.append(job.APPROVAL_LIFETIME)
+                    return recheck(choice)
+
+                with patch.object(cases.Selection, "recheck", slow), patch.object(
+                        time, "time", side_effect=lambda: now() + sum(late[:1])):
+                    if not allowed:
+                        with self.assertRaisesRegex(ValueError, "expired"):
+                            self.approved(plan)
+                    else:
+                        row = self.approved(plan)["results"][0]
+                        self.assertEqual(("review", False), (row["status"], row["signed_off"]))
+                self.assertEqual(allowed, sent())
+
+    def test_the_reviewer_sees_a_removed_line_break(self):
+        for new in ("x=2", "x=1"):
+            sent = models.review("prompt", dict(old="x=1\n", new=new))
+            self.assertIn("+[no line break here", sent)
+        self.assertNotIn("no line break", models.review("prompt", dict(old="x=1", new="x=2")))
+        self.assertIn("-x=1\n+x=2\n", models.review("prompt", dict(old="x=1\n", new="x=2\n")))
+
+    def test_only_a_complete_verdict_counts(self):
+        self.assertEqual("accept", models.verdict("Done.\n```json\n" + self.ACCEPT + "\n```")["verdict"])
+        for text in ("{}", '{"verdict": "accept"}', self.ACCEPT.replace("accept", "maybe"),
+                     self.REJECT.replace("objection-sentinel", " "), self.ACCEPT.replace('"traced"', "1")):
+            with self.subTest(text), self.assertRaises(ValueError):
+                models.verdict(text)
 
     def test_corrections_stop_at_the_approved_count(self):
         self.args.extend(["--follow-ups", "1"])
