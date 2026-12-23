@@ -32,6 +32,9 @@ pub struct Entry<'a> {
     pub critical: bool,
     pub date: Option<&'a str>,
     pub path: Option<&'a str>,
+    /// Everything between the date and the dash, as written.
+    #[serde(skip)]
+    pub place: &'a str,
     // The full JSON contract reports the first token of an unnumbered
     // location. File recall cannot safely match a prefix of a spaced path.
     #[serde(skip)]
@@ -207,40 +210,44 @@ fn annotation_key(key: &str) -> bool {
     )
 }
 
-// A new observation cannot carry 3.x control tags, even in the middle
-// of the description. Some older tools search the whole record.
-pub fn contains_annotation(text: &str) -> bool {
-    text.split('(').skip(1).any(|s| {
-        s.split_once(':')
-            .is_some_and(|(key, _)| annotation_key(key.trim()))
-    })
+/// True for the name of a tag. A writer keeps these names out of descriptions,
+/// because some older tools search the whole line for them.
+pub fn is_tag(key: &str) -> bool {
+    annotation_key(key)
+}
+
+/// Separate a description from the tags after it, in their written order.
+// Only a contiguous suffix is metadata. Stop on ordinary prose instead
+// of searching it for references that happen to look like annotations.
+pub fn split_tags(text: &str) -> (&str, Vec<(&str, &str)>) {
+    let mut rest = text.trim_ascii_end();
+    let mut tags = Vec::new();
+    while let Some(body) = rest.strip_suffix(')') {
+        // A suggestion can describe a literal opening parenthesis. Search
+        // only the current group, keeping each pass linear in its length.
+        let start = body.rfind(')').map_or(0, |p| p + 1);
+        let part = &body[start..];
+        let Some(pos) = part.find("(suggested: ").or_else(|| part.rfind('(')) else {
+            break;
+        };
+        let (left, group) = body.split_at(start + pos);
+        let Some((key, value)) = group[1..].split_once(": ") else {
+            break;
+        };
+        if !recognized(key, value) {
+            break;
+        }
+        tags.push((key, value));
+        rest = left.trim_ascii_end();
+    }
+    tags.reverse();
+    (rest, tags)
 }
 
 impl<'a> Entry<'a> {
-    // Only a contiguous suffix is metadata. Stop on ordinary prose instead
-    // of searching it for references that happen to look like annotations.
     fn annotations(&mut self, text: &'a str) -> &'a str {
-        let mut rest = text.trim_ascii_end();
-        let mut tail = Vec::new();
-        while let Some(body) = rest.strip_suffix(')') {
-            // A suggestion can describe a literal opening parenthesis. Search
-            // only the current group, keeping each pass linear in its length.
-            let start = body.rfind(')').map_or(0, |p| p + 1);
-            let part = &body[start..];
-            let Some(pos) = part.find("(suggested: ").or_else(|| part.rfind('(')) else {
-                break;
-            };
-            let (left, group) = body.split_at(start + pos);
-            let Some((key, value)) = group[1..].split_once(": ") else {
-                break;
-            };
-            if !recognized(key, value) {
-                break;
-            }
-            tail.push((key, value));
-            rest = left.trim_ascii_end();
-        }
-        for (key, value) in tail.into_iter().rev() {
+        let (rest, tags) = split_tags(text);
+        for (key, value) in tags {
             match key {
                 "PR" if valid_pr(value) => append(&mut self.prs, value),
                 "PR-auto" if valid_pr(value) => append(&mut self.prs_auto, value),
@@ -306,6 +313,7 @@ pub fn parse(line_no: usize, raw: &str) -> Option<Entry<'_>> {
         critical,
         date,
         path,
+        place: if prefix.is_some() { place } else { "" },
         summary_path: summary_path(place, path).map(project_path),
         label: nonempty(place)
             .filter(|s| path.is_none() && !text.is_empty() && !s.contains(char::is_whitespace)),

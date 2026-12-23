@@ -1,7 +1,8 @@
 # Fifty-three rebuilt bugs
 
-Use this set to compare repair prompts, models and context choices for
-the [4.0 pilot](../../v4/pilot/SUPERVISED.md). Each case takes a shipped
+Use this set to compare instructions and models for the agents that fix and
+check issues in [4.0](../../docs/superpowers/specs/2026-12-22-found-issues-4-design.md).
+Each case takes a shipped
 fix from this repository's history and undoes one hunk. The tests that
 shipped with the fix then fail again. All cases are Bash.
 
@@ -31,21 +32,3 @@ python3 -B evals/mined/corpus.py 1/2
 
 Every bug must fail its visible and guard tests and pass its controls.
 Every shipped fix must pass everything.
-
-## Measure the current prompt
-
-This makes real requests on your signed-in subscription, up to six per
-case with the default reviewer. It ignores the pilot's daily limits.
-
-```bash
-python3 -B evals/mined/trial.py held-out --limit 4 --output ~/mined.jsonl
-```
-
-`accepted` means the visible tests, the guard and the one-change rule
-passed. `correct` also needs the audit. Add `--reviewer none` to measure
-the first model alone. Add `--without-guard` to see what the reviewer
-catches when nobody wrote a second test. A guard failure then counts as
-an accepted, wrong edit. Use `--part 0/2` and `--part 1/2` to run two
-shares side by side. Read the
-[results and limits](../../v4/TRIALS.md#fewer-tokens-and-more-verified-repairs)
-before you compare numbers.

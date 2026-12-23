@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and exercise the preview locally. Never install or invoke a model.
+# Build the program and check it here. Installs nothing and starts no model.
 set -euo pipefail
 cd "$(dirname "$0")"
 target="${CARGO_TARGET_DIR:-$PWD/target}"
@@ -8,9 +8,8 @@ export CARGO_TARGET_DIR="$target"
 rustc --version
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked -- --test-threads=1
+cargo test --locked
 bash build.bash
 export FI_PREVIEW="$target/release/found-issues"
 "$FI_PREVIEW" --version
-python3 -B -m unittest discover -s ../evals/tracking
-python3 -B -m unittest discover -s tests
+python3 -B tests/run.py
