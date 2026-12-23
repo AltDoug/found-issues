@@ -1,10 +1,10 @@
 ---
 feature: Coming from 3.x to 4.0
 sources:
-  - v4/src/upgrade.rs
-  - v4/src/show.rs
-  - v4/src/main.rs
-  - v4/src/hook.rs
+  - src/upgrade.rs
+  - src/show.rs
+  - src/main.rs
+  - src/hook.rs
 proven: 2026-12-23
 proven-hash: 0a9ebbd576dc
 proven-sources: 32f02ea0c501
@@ -32,13 +32,13 @@ The block below lets the real 3.x command set everything up and then uses 4.0.
 
 ~~~bash
 set -eo pipefail
-export FOUND_ISSUES_AUTOFIX=off CARGO_TARGET_DIR="$PWD/v4/target"
-bash v4/build.bash
+export FOUND_ISSUES_AUTOFIX=off CARGO_TARGET_DIR="$PWD/target"
+bash build.bash
 F=.claude/skills/verify-found-issues/scripts/fi-sandbox.sh
 eval "$($F new upgrade-4)"
 trap '$F rm "$SB"' EXIT
 $F doctor "$SB"
-export FI4="$PWD/v4/target/release/found-issues"
+export FI4="$PWD/target/release/found-issues"
 fi4() { $F run "$SB" "$FI4 $1"; }
 
 # 3.x sets itself up: hooks for Codex, a status line, /fi and the Git hook.
@@ -90,5 +90,5 @@ real 3.x command, not from copies in a test.
 
 ## Gotchas
 
-- Merged pull requests need GitHub. `v4/tests/test_upgrade.py` covers them with a stand-in.
+- Merged pull requests need GitHub. `tests/test_upgrade.py` covers them with a stand-in.
 - After the release 3.x is no longer in this repository. Take it from the tag `v3.16.2` then.

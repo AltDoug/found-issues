@@ -1,22 +1,22 @@
 ---
 feature: Record, close and merge with 4.0
 sources:
-  - v4/src/commands.rs
-  - v4/src/git.rs
-  - v4/src/hook.rs
-  - v4/src/kept.rs
-  - v4/src/list.rs
-  - v4/src/main.rs
-  - v4/src/merge.rs
-  - v4/src/name.rs
-  - v4/src/observe.rs
-  - v4/src/project.rs
-  - v4/src/show.rs
-  - v4/src/store.rs
-  - v4/reader/src/
-  - v4/package.py
-  - v4/skills/found-issues.md
-  - v4/Cargo.toml
+  - src/commands.rs
+  - src/git.rs
+  - src/hook.rs
+  - src/kept.rs
+  - src/list.rs
+  - src/main.rs
+  - src/merge.rs
+  - src/name.rs
+  - src/observe.rs
+  - src/project.rs
+  - src/show.rs
+  - src/store.rs
+  - reader/src/
+  - package.py
+  - skills/found-issues.md
+  - Cargo.toml
 proven: 2026-12-23
 proven-hash: f4a23bb95fca
 proven-sources: 6b624bb379bb
@@ -24,7 +24,7 @@ proven-sources: 6b624bb379bb
 
 ## What it is
 
-The 4.0 program (`v4/`) keeps the same Markdown list as 3.x. It records an issue under a
+The 4.0 program (this repository) keeps the same Markdown list as 3.x. It records an issue under a
 short ID, closes it in the branch of the fix, settles a merge conflict and tells a session
 a few lines at its start. It is not the released plugin.
 
@@ -37,20 +37,20 @@ a few lines at its start. It is not the released plugin.
 
 ## How to get to it
 
-Build it with `bash v4/build.bash` (Rust 1.89+). The block below does that and uses the
+Build it with `bash build.bash` (Rust 1.89+). The block below does that and uses the
 program by its full path, because `found-issues` in the sandbox is the 3.x command.
 
 ## Driving it
 
 ~~~bash
 set -eo pipefail
-export FOUND_ISSUES_AUTOFIX=off CARGO_TARGET_DIR="$PWD/v4/target"
-bash v4/build.bash
+export FOUND_ISSUES_AUTOFIX=off CARGO_TARGET_DIR="$PWD/target"
+bash build.bash
 F=.claude/skills/verify-found-issues/scripts/fi-sandbox.sh
 eval "$($F new core-4)"
 trap '$F rm "$SB"' EXIT
 $F doctor "$SB"
-export FI4="$PWD/v4/target/release/found-issues"
+export FI4="$PWD/target/release/found-issues"
 fi4() { $F run "$SB" "$FI4 $1"; }
 
 # Record twice, once wrong. The list says what is open.

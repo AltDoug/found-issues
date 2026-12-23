@@ -1,15 +1,15 @@
 ---
 feature: Fix an issue with 4.0
 sources:
-  - v4/src/fix.rs
-  - v4/src/work.rs
-  - v4/src/ship.rs
-  - v4/src/brief.rs
-  - v4/src/careful.rs
-  - v4/src/settings.rs
-  - v4/src/hook.rs
-  - v4/agents/
-  - v4/skills/fix.md
+  - src/fix.rs
+  - src/work.rs
+  - src/ship.rs
+  - src/brief.rs
+  - src/careful.rs
+  - src/settings.rs
+  - src/hook.rs
+  - agents/
+  - skills/fix.md
 proven: 2026-12-23
 proven-hash: f5a0e75d7ab9
 proven-sources: 6063299c6867
@@ -31,19 +31,19 @@ GitHub the user sees the change first.
 
 Like [core-4](core-4.md): build it and call it by its full path. The drive below plays both
 agents itself, so it needs no model and no account. The way through GitHub is covered with a
-stand-in for `gh` in `v4/tests/test_fix.py`.
+stand-in for `gh` in `tests/test_fix.py`.
 
 ## Driving it
 
 ~~~bash
 set -eo pipefail
-export FOUND_ISSUES_AUTOFIX=off CARGO_TARGET_DIR="$PWD/v4/target"
-bash v4/build.bash
+export FOUND_ISSUES_AUTOFIX=off CARGO_TARGET_DIR="$PWD/target"
+bash build.bash
 F=.claude/skills/verify-found-issues/scripts/fi-sandbox.sh
 eval "$($F new fix-4)"
 trap '$F rm "$SB"' EXIT
 $F doctor "$SB"
-export FI4="$PWD/v4/target/release/found-issues"
+export FI4="$PWD/target/release/found-issues"
 fi4() { $F run "$SB" "$FI4 $1"; }
 ended() {
   fi4 "hook <<<'{\"hook_event_name\":\"SubagentStop\",\"agent_type\":\"found-issues:$1\",\"last_assistant_message\":\"$2\",\"cwd\":\"$SB/repo\"}'"
