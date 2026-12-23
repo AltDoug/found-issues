@@ -1,4 +1,5 @@
 //! Local preview. Only explicit recording and tracking choices write project state.
+mod auto;
 mod capture;
 mod context;
 mod doctor;
@@ -15,7 +16,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "Found Issues · tracking only
+const HELP: &str = "Found Issues
 
   found-issues                             Show this checkout's open issues
   found-issues list --path src/reader.py   Show only issues for that file
@@ -23,11 +24,12 @@ const HELP: &str = "Found Issues · tracking only
   found-issues review 3                    Check issue #3 before preparing a patch
   found-issues review next                 Suggest one ready issue without running tests
   found-issues fix --help                  Check a proposed fix on private copies
+  found-issues autofix --help              Turn one issue into a tested pull request
   found-issues doctor [--codex]            Check setup and legacy permissions
   found-issues upgrade [--track-only]      Check 3.x work or remember tracking only
 
 Use --critical before the log entry for urgent issues. Give a project-relative
-path and a real line. No background calls, automatic edits or publishing.
+path and a real line. Nothing starts on its own, and nothing is ever merged.
 Use --page 2 with list for the next five. For scripts, use list --summary
 [--path FILE] [--page N] or list --json [--status
 open|fixed|deferred|all]. The full array is unbounded.";
@@ -138,7 +140,7 @@ fn show(result: &summary::Summary, page: usize, mut out: impl Write) -> io::Resu
             "Incomplete list. Check the ledger for conflicts or unknown statuses."
         )?;
     }
-    writeln!(out, "Tracking only. No automatic fixes or merges.")?;
+    writeln!(out, "{}", auto::mode())?;
     if project::flag(Path::new("."), "found-issues.autofix").unwrap_or(false) {
         let hint = if project::root()
             .and_then(|root| upgrade::pending(&root))
@@ -202,6 +204,8 @@ fn run(args: &[String], mut out: impl Write) -> io::Result<()> {
         }
         [cmd, option] if cmd == "fix" && option == "--help" => writeln!(out, "{}", fix::HELP),
         [cmd, rest @ ..] if cmd == "fix" => writeln!(out, "{}", fix::run(rest)?),
+        [cmd, option] if cmd == "autofix" && option == "--help" => writeln!(out, "{}", auto::HELP),
+        [cmd, rest @ ..] if cmd == "autofix" => auto::run(rest, out),
         [cmd, next] if cmd == "review" && next == "next" => {
             writeln!(out, "{}", review::check(None))
         }

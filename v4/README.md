@@ -11,6 +11,8 @@ There is no 4.0 release or automatic upgrade.
 For daily use alongside 3.x, [install the standalone command](RELEASE.md#try-fi4-locally).
 Run `fi4` in a project to see five open issues. `fi4 upgrade` reports earlier
 jobs. `fi4 review next` suggests a candidate. None of these starts a model.
+After you agree, [`fi4 autofix run N`](#one-issue-one-pull-request) takes one
+issue from the report to a pull request that you merge.
 The [single repair pilot](pilot/README.md) can try one approved proposal.
 The [supervised pilot](pilot/SUPERVISED.md) can check several projects
 in one foreground run. It needs a private test for each issue and fresh
@@ -134,6 +136,58 @@ It never grants permission. Changing the source or staging a change blocks
 the candidate. Keep the disposable directory for inspection or remove it
 once done.
 
+## One issue, one pull request
+
+`autofix run N` needs no test and no prepared edit from you. Agree once per
+clone, then start each run yourself.
+
+```sh
+fi4 autofix on            # Read the terms. Nothing starts.
+fi4 autofix on --agree    # Accept them for this clone, destination and models.
+fi4 autofix run 3 --trial # Everything except the branch and the pull request.
+fi4 autofix run 3         # The issue on ledger line 3.
+fi4 autofix off           # Also stops a run in progress.
+```
+
+1. **Tests first.** A model gets the report, parts of the cited file and
+   parts of one test file. It writes two to five cases. The reported one has
+   to fail at an assertion, twice, on the unchanged code. If the report leaves
+   the right result open, the run ends with a question for you.
+2. **The fix.** A second model edits the cited file. New cases for related
+   problems stay hidden from it until its edit fails one. Up to six existing
+   test files that use the cited file run before and after the edit.
+3. **The attack.** The first model tries to break the change and has to prove
+   an objection with a test that fails. A proven objection gets one correction.
+4. **The pull request.** Only a change without an open objection is pushed.
+   Git writes the commit without touching your checkout, index or branches.
+   It holds the fix, the new tests and the ledger entry marked fixed.
+
+| Status | Meaning |
+| --- | --- |
+| `pull_request` | Open and waiting for you |
+| `checks_passed` | The same result from a trial, as a local patch |
+| `needs_review` | The tests pass, but an objection stands. Local patch only |
+| `not_fixed` | No edit passed. `reason` says why |
+| `question` | The report needs a decision from you |
+| `blocked` | It could not start or finish. `reason` says why |
+
+- **It never merges**, never starts on its own and never retries an issue
+  that has a pull request. The default limit is three runs a day per clone.
+  A 3.x permission does not carry over, and an active 3.x fixer has to be
+  switched off first.
+- **Tests run in a sandbox**, `sandbox-exec` on macOS and `bwrap` on Linux.
+  They cannot use the network, read your home folder or change the checkout.
+  Without a working sandbox the run stops. This is stronger than `fix`, which
+  runs tests as your user.
+- **It needs** Bats or Python tests, Codex or Claude Code with a subscription,
+  and the GitHub CLI. API keys are refused, so a run cannot create a bill.
+  Python packages have to be in the project's own `.venv`.
+- Records and patches stay in `$XDG_STATE_HOME/found-issues/autofix`, normally
+  `~/.local/state/found-issues/autofix`, readable only by you.
+
+See [how often it is right](TRIALS.md#from-the-report-to-a-pull-request)
+before you rely on it.
+
 ## What runs
 
 - **Local commands** share the [Rust reader](../evals/reader/README.md).
@@ -163,11 +217,15 @@ once done.
   or repeat a reminder. Explicit lookup works without any hook.
 - **A requested patch** stays in the current session and an isolated copy.
   [The skill](skill.md) uses the same CLI for each host. You approve one
-  attempt and a targeted suite. You still review the returned patch. There
-  is no background execution, retry, closure, provider switch, publishing
-  or merging.
+  attempt and a targeted suite. You still review the returned patch. `fix`
+  itself never runs in the background, retries, closes, switches provider,
+  publishes or merges.
+- **A requested pull request** is the one path that starts other models and
+  writes to GitHub. It is [off until you agree](#one-issue-one-pull-request).
 
 ## What the proof covers
+
+This section is about `review` and `fix`.
 
 **Run only trusted projects, tests, runners and proposals.** The test
 process runs as your user with a fresh home and restricted environment.

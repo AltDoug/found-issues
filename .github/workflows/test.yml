@@ -204,10 +204,21 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/reader-build
         run: bash evals/reader/check.bash
 
+      # 4.0 runs a project's tests in bubblewrap on Linux. Ubuntu 24.04 blocks
+      # the user namespaces it needs until this setting is changed.
+      - name: Set up the test sandbox (Linux)
+        if: (needs.changes.outputs.preview == 'true' || needs.changes.outputs.reader == 'true') && runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --ro-bind / / --unshare-all true
+
       - name: Check local tracking and the three preview packages
         if: (needs.changes.outputs.preview == 'true' || needs.changes.outputs.reader == 'true') && runner.os != 'Windows'
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/reader-build
+          # A missing sandbox fails the check instead of skipping its tests.
+          FI_REQUIRE_SANDBOX: '1'
         run: bash v4/check.bash
 
       - name: Configure git identity (required for tests that commit)

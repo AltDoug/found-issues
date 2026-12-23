@@ -15,7 +15,7 @@ fn unknown() -> io::Error {
     io::Error::other("Could not verify this clone's settings. New automation stays paused.")
 }
 
-fn one(root: &Path, args: &[&str], optional: bool) -> io::Result<Option<String>> {
+pub fn one(root: &Path, args: &[&str], optional: bool) -> io::Result<Option<String>> {
     let result = project::command(root, args).output()?;
     if !project::launcher_only(&result.stderr) {
         return Err(unknown());
@@ -40,11 +40,13 @@ fn origin(root: &Path) -> io::Result<Option<(String, String)>> {
     Ok(Some((configured, expanded)))
 }
 
+/// Whether a 3.x worker may still fix and merge in this clone.
+pub fn legacy_active(root: &Path) -> io::Result<bool> {
+    Ok(!queue::paused()? && project::flag(root, "found-issues.autofix")?)
+}
+
 fn scope(root: &Path) -> io::Result<Option<String>> {
-    if project::read_only(root)?
-        || queue::paused()?
-        || !project::flag(root, "found-issues.autofix")?
-    {
+    if project::read_only(root)? || !legacy_active(root)? {
         return Ok(None);
     }
     let Some(urls) = origin(root)? else {
@@ -53,6 +55,20 @@ fn scope(root: &Path) -> io::Result<Option<String>> {
     if queue::slug(&urls)?.is_none() {
         return Ok(None);
     }
+    identity(root, urls).map(Some)
+}
+
+/// The GitHub repository of origin and an identity of this clone and its destination.
+pub fn destination(root: &Path) -> io::Result<(String, String)> {
+    let urls =
+        origin(root)?.ok_or_else(|| io::Error::other("this clone has no origin on GitHub"))?;
+    let slug = queue::slug(&urls)?
+        .ok_or_else(|| io::Error::other("this clone has no origin on GitHub"))?
+        .to_owned();
+    Ok((slug, identity(root, urls)?))
+}
+
+fn identity(root: &Path, urls: (String, String)) -> io::Result<String> {
     let common = one(root, &["rev-parse", "--git-common-dir"], false)?.ok_or_else(unknown)?;
     let dir = root.join(common).canonicalize()?;
     // Git follows config symlinks on write. Only acknowledge this clone
@@ -77,7 +93,7 @@ fn scope(root: &Path) -> io::Result<Option<String>> {
     }
     // Keep all URL text out of reports and the saved acknowledgement.
     let bytes = serde_json::to_vec(&("tracking-only-v1", dir, urls, push))?;
-    project::fingerprint(root, |input| input.write_all(&bytes)).map(Some)
+    project::fingerprint(root, |input| input.write_all(&bytes))
 }
 
 fn saved(root: &Path) -> io::Result<Option<String>> {

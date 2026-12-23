@@ -24,6 +24,7 @@ Every user-facing feature, one file each. Find it by the command or the message 
 | [Codex hook wiring](codex-install.md) | install-codex-hooks |
 | [Setup, the /fi shortcut and uninstall](install-and-uninstall.md) | /found-issues:setup, /fi, /found-issues:uninstall |
 | [Verify a requested 4.0 patch](preview-fix.md) | review next, fix --edit, --guard, proof |
+| [Fix one issue and open a pull request (4.0)](fix-pull-request.md) | autofix on, autofix run, --trial |
 | [Supervised 4.0 auto-fixer](supervised.md) | supervised scan, status, stop, resume |
 
 ## Shared code

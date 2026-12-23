@@ -215,7 +215,7 @@ impl<'a> Suite<'a> {
     }
 }
 
-fn execute(mut cmd: Command, timeout: Duration) -> io::Result<(i32, String)> {
+pub(crate) fn execute(mut cmd: Command, timeout: Duration) -> io::Result<(i32, String)> {
     let (mut read, write) = io::pipe()?;
     fcntl_setfl(&read, OFlags::NONBLOCK)?;
     let mut child = cmd.stdout(write.try_clone()?).stderr(write).spawn()?;

@@ -46,8 +46,13 @@ pub struct Candidate {
     pub lines: std::ops::RangeInclusive<u64>,
     pub head: String,
     pub ticket: Option<String>,
+    pub number: usize,
+    pub symptom: String,
+    /// The whole ledger line, and its file.
+    pub raw: String,
+    pub ledger: PathBuf,
+    pub warning: Option<&'static str>,
     issue: Value,
-    warning: Option<&'static str>,
 }
 
 // Source-only proof. Keep test definitions, repo policy and operations out
@@ -66,7 +71,8 @@ fn caution(row: &Entry) -> Option<&'static str> {
                     | "spec"
                     | "specs"
                     | "fixtures"
-                    | "hooks"
+                    | "githooks"
+                    | "git-hooks"
                     | "migrations"
                     | "found-issues.md"
                     | "found-issues-archive.md"
@@ -151,6 +157,10 @@ fn inspect(store: &storage::Ledger, row: &Entry) -> Selection {
         lines: line..=end,
         head,
         ticket,
+        number,
+        symptom: symptom.to_owned(),
+        raw: row.raw.to_owned(),
+        ledger: ledger.clone(),
         warning,
         issue: json!({"line_no":number, "path":path, "line":line, "symptom":symptom}),
     })

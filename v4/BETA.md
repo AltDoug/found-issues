@@ -52,7 +52,9 @@ Run `fi4 upgrade` in the profile that ran 3.x. Compare `fi4` and
 that queue alone. Use only one version at a time to write to a ledger.
 For a rehearsal, use a historical revision in a separate
 disposable project with no remote. Never count a rehearsal as a landed fix.
-Get explicit approval before any [model call](pilot/README.md).
+Get explicit approval before any [model call](pilot/README.md). Try
+[`fi4 autofix run N --trial`](README.md#one-issue-one-pull-request) before
+the first run that opens a pull request.
 
 The [tracking and repair experiments](TRIALS.md#tracking-and-repair-experiments)
 tested a structured task and historical examples. Keep those diagnostics

@@ -41,10 +41,14 @@ struct Blob {
 
 pub struct Snapshot(Vec<Blob>);
 
+/// New contents for committed files, by path.
+pub type Changes<'p, 'd> = &'p [(&'p str, &'d [u8])];
+
 impl Blob {
-    fn content<'a>(&'a self, change: Option<(&str, &'a [u8])>) -> &'a [u8] {
-        change
-            .filter(|(p, _)| *p == self.path)
+    fn content<'a>(&'a self, changes: Changes<'_, 'a>) -> &'a [u8] {
+        changes
+            .iter()
+            .find(|(p, _)| *p == self.path)
             .map_or(&self.data, |(_, data)| data)
     }
 }
@@ -55,9 +59,13 @@ fn utf8(data: &[u8]) -> io::Result<&str> {
 
 impl Snapshot {
     pub fn read(candidate: &Candidate) -> io::Result<Self> {
-        let root = &candidate.root;
-        let list =
-            project::command(root, &["ls-tree", "-rlz", &candidate.head, "--", "."]).output()?;
+        let snapshot = Self::at(&candidate.root, &candidate.head)?;
+        snapshot.target(&candidate.path)?;
+        Ok(snapshot)
+    }
+
+    pub fn at(root: &Path, revision: &str) -> io::Result<Self> {
+        let list = project::command(root, &["ls-tree", "-rlz", revision, "--", "."]).output()?;
         if !list.status.success() || !list.stdout.ends_with(&[0]) {
             return Err(invalid());
         }
@@ -75,9 +83,15 @@ impl Snapshot {
         if !git.wait()?.success() {
             return Err(invalid());
         }
-        let snapshot = result?;
-        snapshot.target(&candidate.path)?;
-        Ok(snapshot)
+        result
+    }
+
+    /// Committed text files. Binary files and links are left out.
+    pub fn texts(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0
+            .iter()
+            .filter(|b| b.mode != 0)
+            .filter_map(|b| Some((b.path.as_str(), std::str::from_utf8(&b.data).ok()?)))
     }
 
     fn target(&self, path: &str) -> io::Result<&Blob> {
@@ -124,12 +138,12 @@ impl Snapshot {
         file.is_none()
     }
 
-    pub fn materialize(&self, root: &Path, change: Option<(&str, &[u8])>) -> io::Result<()> {
+    pub fn materialize(&self, root: &Path, changes: Changes) -> io::Result<()> {
         fs::create_dir(root)?;
         // Only create links after all writes. A link cannot redirect a write,
         // even on a filesystem that aliases multiple spellings of a path.
         for b in self.0.iter().filter(|b| b.mode != 0) {
-            write(&root.join(&b.path), b.mode, b.content(change))?;
+            write(&root.join(&b.path), b.mode, b.content(changes))?;
         }
         let links: Vec<_> = self.0.iter().filter(|b| b.mode == 0).collect();
         for b in &links {
@@ -152,7 +166,7 @@ impl Snapshot {
         Ok(())
     }
 
-    pub fn check_files(&self, root: &Path, change: Option<(&str, &[u8])>) -> io::Result<()> {
+    pub fn check_files(&self, root: &Path, changes: Changes) -> io::Result<()> {
         let mut buffer = Vec::new();
         for b in &self.0 {
             let path = root.join(&b.path);
@@ -163,7 +177,7 @@ impl Snapshot {
                 continue;
             }
             let file = storage::open(root, &path, storage::Access::Read)?;
-            let expected = b.content(change);
+            let expected = b.content(changes);
             if file.metadata()?.permissions().mode() & 0o700 != b.mode {
                 return Err(invalid());
             }
@@ -262,7 +276,7 @@ impl Snapshot {
 
 // User diff preferences, attributes and line-ending conversion must not
 // affect the exact bytes of the proposed patch.
-fn patch_git(dir: &Path) -> Command {
+pub(crate) fn patch_git(dir: &Path) -> Command {
     let mut git = project::command(dir, &[]);
     git.env_clear()
         .env("PATH", env::var_os("PATH").unwrap_or_default())
@@ -307,7 +321,7 @@ fn localized(patch: &str, cited: &std::ops::RangeInclusive<u64>) -> Option<bool>
     Some(start <= *cited.end() && old > *cited.start())
 }
 
-pub(super) fn write(path: &Path, mode: u32, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write(path: &Path, mode: u32, data: &[u8]) -> io::Result<()> {
     fs::create_dir_all(path.parent().ok_or_else(invalid)?)?;
     OpenOptions::new()
         .write(true)

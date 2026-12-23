@@ -8,6 +8,7 @@ COPYRIGHT-library.html for its standard library notices.
 ## MIT
 
 - bitflags 2.13.2
+- regex-lite 0.1.9
 
 ~~~text
 Copyright (c) 2014 The Rust Project Developers

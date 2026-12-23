@@ -2,9 +2,9 @@
 mod checks;
 mod handoff;
 mod regression;
-mod runner;
-mod snapshot;
-mod workspace;
+pub(crate) mod runner;
+pub(crate) mod snapshot;
+pub(crate) mod workspace;
 
 use crate::{invalid, project, review};
 use checks::{Format, Report, Run};
@@ -201,6 +201,7 @@ impl<'a> Request<'a> {
         let space = project.workspace.create()?;
         let dir = space.0.join("project");
         let change = change.map(|data| (project.path, data));
+        let change = change.as_slice();
         project
             .snapshot
             .materialize(&dir, change)

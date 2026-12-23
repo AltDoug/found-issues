@@ -14,7 +14,7 @@ const PRIVATE: &str = "Cannot create a private copy. Use --scratch with an exist
 const CHANGED: &str =
     "The approved --scratch directory changed. Review its location and permissions.";
 
-pub(super) struct Scratch(pub PathBuf, pub File);
+pub(crate) struct Scratch(pub PathBuf, pub File);
 
 pub(super) fn same_file(handle: &File, path: &Path) -> io::Result<()> {
     let a = handle.metadata()?;
@@ -25,7 +25,7 @@ pub(super) fn same_file(handle: &File, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) struct Workspace {
+pub(crate) struct Workspace {
     pub path: PathBuf,
     pub handle: File,
     requested: Option<PathBuf>,

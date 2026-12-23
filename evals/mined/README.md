@@ -41,7 +41,18 @@ case with the default reviewer. It ignores the pilot's daily limits.
 python3 -B evals/mined/trial.py held-out --limit 4 --output ~/mined.jsonl
 ```
 
-`accepted` means the visible tests, the guard and the one-change rule
+To run the built 4.0 program instead, from a one-line report to a tested
+change, use `whole.py`. It removes the tests that shipped with the fix and
+only uses them to grade the result. The reports are in
+[reports.json](reports.json). A case takes three to eight requests and a few
+minutes. The [pilot's](../../v4/pilot/SUPERVISED.md) settings do not apply.
+
+```bash
+bash v4/build.bash
+python3 -B evals/mined/whole.py held-out --output ~/whole.jsonl
+```
+
+For `trial.py`, `accepted` means the visible tests, the guard and the one-change rule
 passed. `correct` also needs the audit. Add `--reviewer none` to measure
 the first model alone. Add `--without-guard` to see what the reviewer
 catches when nobody wrote a second test. A guard failure then counts as

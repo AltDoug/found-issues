@@ -3,10 +3,12 @@
 Ask “What’s open in reader.py?” to see the relevant issues. Ask “Record that
 failing test on line 4” to remember a defect in the project’s Markdown.
 Ask “Prepare a patch for that issue” to review a change in an isolated copy.
+Ask “Fix that issue and open a pull request” if you want the whole job done.
 
-The preview keeps your current model. The command line works offline without
-a model. Conversations still use your host’s allowance. The preview starts
-no background jobs, opens no pull requests and never merges or closes issues.
+Recording and recall keep your current model, and the command line works
+offline without one. Conversations still use your host’s allowance. The
+preview starts nothing on its own and never merges. A pull request needs
+your agreement first, once for each clone.
 
 If your host offers effort levels, start with low for a focused lookup and
 medium for one small, reproducible fix. Use the CLI directly to avoid any
@@ -72,6 +74,41 @@ keep both. Only the source change appears in the patch.
 Review what the tests actually cover. Missing or skipped tests, broad work,
 uncertain results and unsupported runners need human attention. Keep normal
 review and full project CI before shipping.
+
+## A pull request for one issue
+
+`autofix run 3` takes the issue on ledger line 3 from the report to a pull
+request. `autofix run next` picks one. You start every run and you merge.
+
+1. A model writes a test that fails because of the reported problem, and a
+   few more for related cases. If the report leaves the right result open,
+   you get a question instead of a guess.
+2. A second model edits the cited file until the new tests pass. Existing
+   tests that mention the file must give the same results as before.
+3. The first model tries to break the change. An objection counts only if
+   its own test fails. A change with an open objection stays on your computer.
+4. The fix, its tests and the closed ledger entry go to a new branch in one
+   commit. Your checkout, index and branches stay as they are.
+
+It is off until you agree. `autofix on` shows what it sends, to whom and
+the daily limit. `autofix on --agree` accepts that for this clone, this
+GitHub repository and these models. Another clone or destination has to ask
+again. `autofix off` also stops a run in progress. `autofix run 3 --trial`
+does everything except the branch and the pull request.
+
+The new tests and your project’s tests run in a sandbox. They can’t use the
+network, read your home folder or change your checkout. macOS has one built
+in. On Linux install `bubblewrap`. Ubuntu 24.04 and later may also need an
+AppArmor rule that lets it start. Without a working sandbox nothing runs.
+
+You need Bats or Python tests in the project, Codex or Claude Code with a
+subscription (`--with claude`), and the GitHub CLI. A run takes about one to
+six minutes and usually 3 to 8 model requests. Tests that need the network,
+a database or packages outside the project’s own `.venv` can’t run.
+
+**Look at the behaviour before you merge.** The checks catch most wrong
+fixes, not all of them. The pull request says what was tested, what a second
+model tried and when a change deserves a closer look.
 
 ## Keeping your work safe
 

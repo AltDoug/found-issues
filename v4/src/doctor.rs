@@ -46,8 +46,9 @@ fn codex() -> Option<bool> {
 pub fn report(check_codex: bool, mut out: impl Write) -> io::Result<()> {
     writeln!(
         out,
-        "Found Issues {} · Tracking only. No background jobs or merges.",
-        env!("CARGO_PKG_VERSION")
+        "Found Issues {} · {}",
+        env!("CARGO_PKG_VERSION"),
+        crate::auto::mode()
     )?;
     match project::root() {
         Err(_) => writeln!(
