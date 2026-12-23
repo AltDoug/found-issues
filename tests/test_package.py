@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -50,7 +51,7 @@ class Package(unittest.TestCase):
         texts = {".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".antigravity-plugin/plugin.json",
                  "hooks.json", "hooks/hooks.json", "hooks/codex.json", "skills/found-issues/SKILL.md",
                  "skills/fix/SKILL.md", "agents/fixer.md", "agents/checker.md", "README.md", "LICENSE"}
-        self.assertEqual(programs | texts | {"assets/icon.png"}, files)
+        self.assertEqual(programs | texts | {"assets/icon.png", ".gitattributes"}, files)
         for name in texts:
             self.assertNotRegex((root / name).read_text(encoding="utf-8"), r"/Users/|\.t3/|agent-config")
         if os.name != "nt":
@@ -74,7 +75,8 @@ class Package(unittest.TestCase):
         (folder / "help").write_text("new")
         publish()
         self.assertEqual("", run("git", "status", "--porcelain", cwd=checkout))
-        run("git", "clone", "-q", "-b", "plugin", "server.git", "user")
+        # As Git on Windows does it.
+        run("git", "clone", "-q", "-c", "core.autocrlf=true", "-b", "plugin", "server.git", "user")
         self.assertEqual("2", run("git", "rev-list", "--count", "HEAD", cwd=self.base / "user"))
         self.assertEqual(f"found-issues {package.VERSION}", run("user/bin/found-issues", "--version"))
         self.assertEqual("", run("diff", "-r", "-x", ".git", str(folder), "user"))
@@ -93,6 +95,11 @@ class Package(unittest.TestCase):
         self.assertEqual(f"found-issues {version}\n", said(start, "--version"))
         self.assertIn(f"{start.as_posix()}' ", said(start, "settings"))
         if KIND == package.WINDOWS:
+            git = Path(shutil.which("git"))
+            bash = next(folder / "bin/bash.exe" for folder in git.parents if (folder / "bin/bash.exe").exists())
+            self.assertIn(" settings NAME", said(bash, "-c", f"'{bin.as_posix()}/found-issues' settings"))
+            path = os.pathsep.join([str(bin), os.environ["PATH"]])
+            self.assertIn(" found-issues settings NAME", said(bash, "-c", "found-issues settings", PATH=path))
             return
         # Antigravity starts it from the plugin's folder, and the agent works in the project.
         relative = subprocess.run(["./bin/found-issues", "settings"], capture_output=True, text=True,

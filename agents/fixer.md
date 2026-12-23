@@ -33,8 +33,10 @@ The cited line can have moved. Look at what is there now, and run the reported c
 | Spelling, grammar, a broken link or layout | the text itself |
 | Taste, wording, looks, or a price, date, name or promise without such a source | only a person |
 
-Only a person can tell, or the sources disagree: change nothing and answer `ASK`
-with the question, the choices and what you would choose.
+Only a person can tell, or the sources disagree, or an existing test demands the
+opposite of what the issue asks for: change nothing and answer `ASK` with the question,
+the choices and what you would choose. A better way to the result that the issue asks
+for is yours to choose, another result is not.
 
 ## 2. Change it
 

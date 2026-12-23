@@ -2,7 +2,10 @@
 # Starts the program for this computer. Windows uses found-issues.exe itself.
 self=$0
 # A host can start this from the plugin's folder. The agent works elsewhere.
-case $self in /*) ;; *) self=$PWD/${self#./} ;; esac
+case $self in
+  /* | [A-Za-z]:/*) ;;
+  *) self=$PWD/${self#./} ;;
+esac
 while [ -h "$self" ]; do
   to=$(readlink "$self")
   case $to in
@@ -11,6 +14,8 @@ while [ -h "$self" ]; do
   esac
 done
 here=${self%/*}
+FOUND_ISSUES_SELF=$self
+export FOUND_ISSUES_SELF
 system=$(uname -sm)
 case $system in
   "Darwin arm64") kind=mac-arm64 ;;
@@ -27,6 +32,4 @@ if [ ! -f "$program" ]; then
   echo "found-issues: this copy has no program for $system" >&2
   exit 1
 fi
-FOUND_ISSUES_SELF=$self
-export FOUND_ISSUES_SELF
 exec "$program" "$@"

@@ -77,13 +77,21 @@ pub fn for_shell(host: Option<&str>) -> String {
 }
 
 /// Whether the first program with our name is this one. On Windows a shell
-/// also starts `found-issues` without an ending, and 3.x is such a script.
+/// also starts `found-issues` without an ending: 3.x is such a script, and
+/// ours stands beside the program.
 fn first(folders: impl Iterator<Item = PathBuf>, own: &Path) -> Option<bool> {
     let names = [own.file_stem()?, own.file_name()?];
     folders
         .flat_map(|folder| names.map(|name| folder.join(name)))
         .find(|path| path.symlink_metadata().is_ok())
-        .map(|path| is_same_file(path, own).unwrap_or(false))
+        .map(|path| {
+            let same = |a: &Path, b: &Path| is_same_file(a, b).unwrap_or(false);
+            same(&path, own)
+                || path
+                    .parent()
+                    .zip(own.parent())
+                    .is_some_and(|(a, b)| same(a, b))
+        })
 }
 
 #[cfg(test)]
@@ -107,6 +115,10 @@ mod tests {
         assert_eq!(look(&[&empty, &ours, &other]), Some(true));
         assert_eq!(look(&[&empty, &other, &ours]), Some(false));
         assert_eq!(look(&[&empty]), None);
+        let windows = ours.join("found-issues.exe");
+        fs::write(&windows, "program").unwrap();
+        assert_eq!(first([ours.clone()].into_iter(), &windows), Some(true));
+        assert_eq!(first([other, ours].into_iter(), &windows), Some(false));
         assert_eq!(quoted("/a.b-c/found-issues"), "/a.b-c/found-issues");
         assert_eq!(quoted("/a b/found-issues"), "'/a b/found-issues'");
         assert_eq!(quoted("/it's (x)/f"), r"'/it'\''s (x)/f'");

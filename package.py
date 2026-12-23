@@ -129,6 +129,8 @@ def stage(programs, destination):
             write(package / f"skills/{text.stem}/SKILL.md", text.read_text(encoding="utf-8"))
         for text in sorted((ROOT / "agents").glob("*.md")):
             write(package / f"agents/{text.name}", text.read_text(encoding="utf-8"))
+        # Git on Windows would write other line ends into the script.
+        write(package / ".gitattributes", "* -text\n")
         write(package / "README.md", (ROOT / "help.md").read_text(encoding="utf-8"))
         write(package / "LICENSE", (ROOT / "LICENSE").read_text(encoding="utf-8") + "\n"
               + (ROOT / "THIRD-PARTY.md").read_text(encoding="utf-8"))

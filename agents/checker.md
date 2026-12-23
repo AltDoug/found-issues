@@ -46,13 +46,15 @@ it at the end. Outside a project change nothing at all.
 
 **What counts as an objection.** You saw the wrong result yourself, and one of these is true:
 
-- Something that worked before the change now fails or gives a wrong result. This
-  counts for rare inputs too, as long as somebody could really have them.
+- Something that worked before the change now fails or gives a wrong result. A rare
+  case is enough if you can say who would have it. One that only exists to break the
+  change is not.
 - A part of the reported issue is still there, for an input that a normal user would meet.
 
 Everything else belongs under `ALSO SEEN`. The author gets only one correction. So do
 every step also after a first finding, and name everything at once. The list of issues
-is updated for you, so an entry that is still open there is no finding.
+is updated for you, and files that the project rebuilds for a release are not part of a
+fix, so neither is a finding.
 
 Run tests in the foreground and wait for them. Stop only processes that you
 started, by their number.
@@ -63,6 +65,7 @@ first and then the ID:
 - `PASS k3fw:` you did every step and found nothing wrong.
 - `FIX k3fw:` what is wrong. Below, name everything: what it should be, and how you saw it.
 - `ASK k3fw:` the question, if a person has to choose or you could not check what you need.
+  Also if the change leads to another result than the issue asks for, however good the reasons.
 
 Then the evidence in a few short lines: what you ran, and what came out. If they apply,
 end with these lines:

@@ -85,7 +85,7 @@ def session(host, plug, folder, prompt, env, model=None, seconds=900, agents=Fal
                 "--dangerously-bypass-hook-trust", "--disable", "apps", "--disable", "memories", "--disable", "plugins",
                 *(["--subagents"] if agents else []), *(codex_hooks(plug) if plug else ["--disable", "hooks"]), "-"]
     done = subprocess.run(args, input=prompt, cwd=folder, env=env, capture_output=True, text=True, timeout=seconds)
-    events = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
+    events = [json.loads(line) for line in done.stdout.split("\n") if line.startswith("{")]
     result = dict(seconds=round(time.time() - start), events=events, answer="", tokens=0, commands=[])
     for event in events:
         item = event.get("item") or {}
