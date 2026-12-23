@@ -438,7 +438,9 @@ fn harmless(text: &str, project: &Project, work: &Work, quiet: fn(&str) -> Strin
         (project.root.clone(), "."),
         (home, "~"),
     ];
-    for (folder, short) in folders {
+    // Windows can write the user's name in a short way there.
+    let temporary = cfg!(windows).then(|| (env::temp_dir(), "%TEMP%"));
+    for (folder, short) in folders.into_iter().chain(temporary) {
         for name in names(&slashes(&folder)) {
             text = without(&text, &name, short);
         }
@@ -459,8 +461,9 @@ fn harmless(text: &str, project: &Project, work: &Work, quiet: fn(&str) -> Strin
     out.trim_end().to_owned()
 }
 
-/// The ways to write a folder.
+/// The other names of a folder.
 fn names(folder: &str) -> Vec<String> {
+    let folder = folder.trim_end_matches('/');
     if folder.len() < 4 {
         return Vec::new();
     }
@@ -468,29 +471,61 @@ fn names(folder: &str) -> Vec<String> {
     let mut names = vec![format!("/private{folder}"), folder.to_owned()];
     names.extend(folder.strip_prefix("/private").map(str::to_owned));
     if let Some((drive, rest)) = folder.split_once(":/") {
-        // In Git Bash, and quoted in JSON.
+        // In Git Bash.
         names.push(format!("/{drive}/{rest}"));
-        names.push(folder.replace('/', "//"));
     }
     names
 }
 
-/// Both kinds of slashes and all capitals count as the same.
-fn without(text: &str, folder: &str, short: &str) -> String {
-    let same = |text: &str| text.replace('\\', "/").to_ascii_lowercase();
-    let (plain, folder) = (same(text), same(folder));
-    let mut out = String::new();
-    let mut done = 0;
-    for (at, _) in plain.match_indices(&folder) {
-        let end = at + folder.len();
-        // Another folder that only starts with the same name.
-        if !plain[end..].starts_with(|c: char| c.is_alphanumeric() || "-_".contains(c)) {
-            out += &text[done..at];
-            out += short;
-            done = end;
-        }
+/// How long this folder is at the start of the text, in any spelling: with both
+/// kinds of slashes, in JSON, in a shell or an address, and with other capitals.
+fn written(text: &str, folder: &str) -> Option<usize> {
+    let mut at = 0;
+    for sign in folder.chars() {
+        let rest = &text[at..];
+        let ways: &[&str] = match sign {
+            '/' => &[r"\/", r"\\", "/", r"\"],
+            ' ' => &[r"\ ", "%20", " "],
+            _ => &[],
+        };
+        let first = rest.chars().next()?;
+        at += match ways.iter().find(|way| rest.starts_with(**way)) {
+            Some(way) => way.len(),
+            None if ways.is_empty() && first.to_lowercase().eq(sign.to_lowercase()) => {
+                first.len_utf8()
+            }
+            None => return None,
+        };
     }
-    out + &text[done..]
+    Some(at)
+}
+
+fn without(text: &str, folder: &str, short: &str) -> String {
+    // Another folder can start with the same name.
+    let ends = |after: &&str| {
+        let mut next = after.chars();
+        match next.next() {
+            Some('.') => !next.next().is_some_and(char::is_alphanumeric),
+            Some(sign) => !(sign.is_alphanumeric() || "-_".contains(sign)),
+            None => true,
+        }
+    };
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let after = written(rest, folder).map(|length| &rest[length..]);
+        rest = match after.filter(ends) {
+            Some(after) => {
+                out += short;
+                after
+            }
+            None => {
+                out.push(first);
+                &rest[first.len_utf8()..]
+            }
+        };
+    }
+    out
 }
 
 fn clean_lines(text: &str) -> String {
@@ -592,13 +627,15 @@ mod tests {
                 .fold(text.to_owned(), |text, name| without(&text, name, "~"))
         };
         for text in [
-            r"C:\Users\Änn\x",
-            "c:/users/Änn\\x",
-            "/c/Users/Änn/x",
-            r"C:\\Users\\Änn\\x",
+            r"C:\Users\Änn Lee\x",
+            r"c:/users/änn lee\x",
+            r"/c/Users/Änn\ Lee/x",
+            r"C:\\Users\\Änn Lee\x",
+            r"C:\/Users\/Änn Lee/x",
+            "C:/Users/Änn%20Lee/x",
         ] {
-            let left = clean(text, "C:/Users/Änn");
-            assert_eq!(left.replace(r"\\", "/").replace('\\', "/"), "~/x", "{text}");
+            let left = clean(text, "C:/Users/Änn Lee").replace('\\', "/");
+            assert_eq!(left, "~/x", "{text}");
         }
         assert_eq!(
             clean("/Users/ann, /private/Users/ann/a", "/Users/ann"),
@@ -606,7 +643,10 @@ mod tests {
         );
         assert_eq!(clean("in /var/x/a", "/private/var/x"), "in ~/a");
         // Somebody else.
-        assert_eq!(clean("/Users/anna/a", "/Users/ann"), "/Users/anna/a");
+        for text in ["/Users/anna/a", "/Users/ann.old/a", "/Users/ann-2"] {
+            assert_eq!(clean(text, "/Users/ann"), text);
+        }
+        assert_eq!(clean("in /Users/ann.", "/Users/ann/"), "in ~.");
         assert_eq!(clean("a/b", "/"), "a/b");
     }
 

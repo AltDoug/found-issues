@@ -12,6 +12,19 @@ BIN = Path(os.environ.get("FI_PREVIEW", ROOT / "target/release/found-issues")).r
 SOURCE = "\n".join(f"line {n}" for n in range(1, 41)) + "\n"
 
 
+def links():
+    """Windows lets only some users make them."""
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            os.symlink(folder, os.path.join(folder, "link"))
+            return True
+        except OSError:
+            return False
+
+
+LINKS = links()
+
+
 class Sandbox(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="found issues ")

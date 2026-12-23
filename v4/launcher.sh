@@ -1,6 +1,8 @@
 #!/bin/sh
 # Starts the program for this computer. Windows uses found-issues.exe itself.
 self=$0
+# A host can start this from the plugin's folder. The agent works elsewhere.
+case $self in /*) ;; *) self=$PWD/${self#./} ;; esac
 while [ -h "$self" ]; do
   to=$(readlink "$self")
   case $to in

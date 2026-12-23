@@ -41,6 +41,10 @@ jobs:
           rustc --version
           bash v4/build.bash --target ${{ matrix.target }} --bins --example gh
       - name: Test
+        env:
+          # On Windows the usual place is on another drive.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: |
           file=built/${{ matrix.target }}/release/found-issues
           [[ $RUNNER_OS != Windows ]] || file=$file.exe

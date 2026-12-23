@@ -102,8 +102,8 @@ WORKFLOW="$REPO_ROOT/.github/workflows/test.yml"
 @test "ci-workflow: every job counts for the one required check" {
   # A job that `ci` does not wait for can be red while the merge goes ahead.
   jobs="$(awk '/^jobs:/ { on=1; next } on && /^  [a-z0-9-]+:$/ { sub(/:$/, ""); print $1 }' "$WORKFLOW" |
-    grep -vx -e changes -e ci | sort)"
-  needs="$(sed -n 's/^    needs: \[\(bats.*\)\]$/\1/p' "$WORKFLOW" | tr -d ' ' | tr ',' '\n' | sort)"
+    grep -vx ci | sort)"
+  needs="$(sed -n 's/^    needs: \[\(changes, bats.*\)\]$/\1/p' "$WORKFLOW" | tr -d ' ' | tr ',' '\n' | sort)"
   checked="$(sed -n "s/^            \[\([a-z0-9-]*\)\]='.*/\1/p" "$WORKFLOW" | sort)"
   [ -n "$jobs" ]
   [ "$jobs" = "$needs" ]

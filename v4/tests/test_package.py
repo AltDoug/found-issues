@@ -67,6 +67,10 @@ class Package(unittest.TestCase):
         self.assertIn(f"{start.as_posix()}' ", said(start, "settings"))
         if KIND == package.WINDOWS:
             return
+        # Antigravity starts it from the plugin's folder, and the agent works in the project.
+        relative = subprocess.run(["./bin/found-issues", "settings"], capture_output=True, text=True,
+                                  cwd=start.parent.parent, env=env)
+        self.assertIn(f"{start}' settings NAME", relative.stdout)
         (self.base / "link").symlink_to(start)
         self.assertEqual(f"found-issues {version}\n", said(self.base / "link", "--version"))
         # The short name counts only if it leads here.

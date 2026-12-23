@@ -2,11 +2,12 @@
 from concurrent.futures import ThreadPoolExecutor
 import datetime
 import os
+from pathlib import Path
 import sys
 import time
 import unittest
 
-from sandbox import BIN, Sandbox, program
+from sandbox import BIN, LINKS, Sandbox, program
 
 TODAY = datetime.date.today().isoformat()
 
@@ -80,20 +81,19 @@ class Recording(Sandbox):
         at = old.index(b"- [open]")
         self.assertEqual(old[:at] + new + old[at:], self.list.read_bytes())
 
-    @unittest.skipIf(sys.platform == "win32", "needs symbolic links")
     def test_works_with_nothing_but_git(self):
         self.env["PATH"] = program(self.base / "bin", "git")
         self.log("src/a.py:3 — prints nothing")
         self.assertIn("1 open", self.fi())
 
-    @unittest.skipIf(sys.platform == "win32", "needs symbolic links")
+    @unittest.skipUnless(LINKS, "this user can't make symbolic links")
     def test_a_second_name_for_the_project_folder(self):
         alias = self.base / "alias"
         alias.symlink_to(self.root)
         self.log(f"{alias}/src/a.py:3 — one", cwd=alias)
         self.assertEqual("src/a.py", self.rows()[0]["path"])
 
-    @unittest.skipIf(sys.platform == "win32", "needs symbolic links")
+    @unittest.skipUnless(LINKS, "this user can't make symbolic links")
     def test_a_list_that_points_outside_is_refused(self):
         secret = self.base / "private.txt"
         secret.write_text("private")
@@ -109,10 +109,10 @@ class Recording(Sandbox):
         self.assertEqual("private", (self.base / "elsewhere/found-issues.md").read_text())
         self.assertEqual("private", secret.read_text())
 
-    @unittest.skipIf(sys.platform == "win32", "needs symbolic links")
+    @unittest.skipUnless(LINKS, "this user can't make symbolic links")
     def test_nothing_is_written_through_a_linked_folder(self):
         (self.base / "victim").mkdir()
-        (self.root / "docs").symlink_to("../victim")
+        (self.root / "docs").symlink_to(Path("../victim"))
         self.assertIn("outside this project", self.refused("log", "src/a.py:3 — boom"))
         self.assertEqual([], os.listdir(self.base / "victim"))
 
