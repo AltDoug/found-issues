@@ -424,10 +424,10 @@ function __fiSeg(dir) {
       // --cwd is load-bearing: the CLI prefers inherited CLAUDE_PROJECT_DIR
       // (where the session STARTED) over PWD, so cd/cwd alone is overridden.
       return execFileSync('bash', ['-c', 'cd "$1" && "$2" status --format=segment --cwd "$1"', '_', posixCwd, posixPath],
-        { encoding: 'utf8', timeout: 5000 }).trim();
+        { encoding: 'utf8', timeout: 5000 }).replace(/[\r\n]+$/, '');
     }
     return execFileSync(__fiCli, ['status', '--format=segment', '--cwd', cwd],
-      { cwd, encoding: 'utf8', timeout: 5000 }).trim();
+      { cwd, encoding: 'utf8', timeout: 5000 }).replace(/[\r\n]+$/, '');
   } catch (e) { return ''; }
 }
 try {
@@ -690,11 +690,11 @@ def _fi_seg(_dir=None):
                 [_fi_bash_bin, '-c', 'cd "$1" && "$2" status --format=segment --cwd "$1"', '_', _fi_posix_cwd, _fi_posix],
                 capture_output=True, timeout=5
             )
-            return _fi_result.stdout.decode('utf-8', errors='replace').strip()
+            return _fi_result.stdout.decode('utf-8', errors='replace').rstrip('\r\n')
         return _fi_subprocess.run(
             [_fi_cli, 'status', '--format=segment', '--cwd', _fi_cwd],
             cwd=_fi_cwd, capture_output=True, text=True, timeout=5
-        ).stdout.strip()
+        ).stdout.rstrip('\r\n')
     except Exception:
         return ''
 # === end found-issues plugin segment ===

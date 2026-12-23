@@ -1164,3 +1164,105 @@ EOF
   stray="$(ls -A tmp/sub | grep -v -e '^sl\.sh$' -e '^sl\.sh\.fi-bak-' || true)"
   [ -z "$stray" ]
 }
+
+@test "install-statusline --target node: preserves space before the counter" {
+  if ! command -v node >/dev/null 2>&1; then skip "node not available"; fi
+
+  mkdir -p tmp
+  cat > tmp/found-issues <<'EOF'
+#!/usr/bin/env bash
+printf ' | 1 issue\n'
+EOF
+  chmod +x tmp/found-issues
+  export FOUND_ISSUES_BIN="$PWD/tmp/found-issues"
+  export CLAUDE_PROJECT_DIR="$PWD"
+  cat > tmp/sl.js <<'EOF'
+#!/usr/bin/env node
+console.log(`host-node`);
+EOF
+
+  fi_run install-statusline --target tmp/sl.js --apply
+  [ "$status" -eq 0 ]
+
+  run node tmp/sl.js
+  [ "$status" -eq 0 ]
+  [ "$output" = 'host-node | 1 issue' ]
+}
+
+@test "install-statusline --target python: preserves space before the counter" {
+  if ! command -v python3 >/dev/null 2>&1; then skip "python3 not available"; fi
+
+  mkdir -p tmp
+  cat > tmp/found-issues <<'EOF'
+#!/usr/bin/env bash
+printf ' | 1 issue\n'
+EOF
+  chmod +x tmp/found-issues
+  export FOUND_ISSUES_BIN="$PWD/tmp/found-issues"
+  export CLAUDE_PROJECT_DIR="$PWD"
+  export PYTHONUTF8=1
+  export PYTHONIOENCODING=utf-8
+  cat > tmp/sl.py <<'EOF'
+#!/usr/bin/env python3
+label = 'host-python'
+print(f"{label}")
+EOF
+
+  fi_run install-statusline --target tmp/sl.py --apply
+  [ "$status" -eq 0 ]
+
+  run python3 -X utf8 tmp/sl.py
+  [ "$status" -eq 0 ]
+  [ "${output%$'\r'}" = 'host-python | 1 issue' ]
+}
+
+@test "install-statusline --target node: empty segment adds no trailing space" {
+  if ! command -v node >/dev/null 2>&1; then skip "node not available"; fi
+
+  mkdir -p tmp
+  cat > tmp/found-issues <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  chmod +x tmp/found-issues
+  export FOUND_ISSUES_BIN="$PWD/tmp/found-issues"
+  export CLAUDE_PROJECT_DIR="$PWD"
+  cat > tmp/sl.js <<'EOF'
+#!/usr/bin/env node
+console.log(`host-node`);
+EOF
+
+  fi_run install-statusline --target tmp/sl.js --apply
+  [ "$status" -eq 0 ]
+
+  run node tmp/sl.js
+  [ "$status" -eq 0 ]
+  [ "$output" = 'host-node' ]
+}
+
+@test "install-statusline --target python: empty segment adds no trailing space" {
+  if ! command -v python3 >/dev/null 2>&1; then skip "python3 not available"; fi
+
+  mkdir -p tmp
+  cat > tmp/found-issues <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  chmod +x tmp/found-issues
+  export FOUND_ISSUES_BIN="$PWD/tmp/found-issues"
+  export CLAUDE_PROJECT_DIR="$PWD"
+  export PYTHONUTF8=1
+  export PYTHONIOENCODING=utf-8
+  cat > tmp/sl.py <<'EOF'
+#!/usr/bin/env python3
+label = 'host-python'
+print(f"{label}")
+EOF
+
+  fi_run install-statusline --target tmp/sl.py --apply
+  [ "$status" -eq 0 ]
+
+  run python3 -X utf8 tmp/sl.py
+  [ "$status" -eq 0 ]
+  [ "${output%$'\r'}" = 'host-python' ]
+}
