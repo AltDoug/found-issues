@@ -4,7 +4,7 @@ use crate::git::git;
 use crate::kept::Branches;
 use crate::list::{List, Row};
 use crate::name::{me, tilde};
-use crate::project::{slashes, Project};
+use crate::project::{self, slashes, Project};
 use crate::settings::{everywhere, unattended, Home};
 use crate::{invalid, ship, store, work};
 use serde_json::Value;
@@ -85,9 +85,9 @@ fn codex_homes() -> Vec<PathBuf> {
 }
 
 /// Some people keep their settings elsewhere and link to them.
-fn real(path: PathBuf) -> PathBuf {
+fn followed(path: PathBuf) -> PathBuf {
     match path.is_symlink() {
-        true => path.canonicalize().unwrap_or(path),
+        true => project::real(&path).unwrap_or(path),
         false => path,
     }
 }
@@ -138,7 +138,7 @@ fn without_hooks(text: &str) -> io::Result<(String, usize)> {
 }
 
 fn codex(home: &Path, now: bool) -> io::Result<Part> {
-    let file = real(home.join("hooks.json"));
+    let file = followed(home.join("hooks.json"));
     let text = store::read(&file)?;
     if !text.contains(HOOK) {
         return Ok(None);
@@ -182,7 +182,7 @@ fn codex(home: &Path, now: bool) -> io::Result<Part> {
 
 /// The short command `/fi`, which some users had made for them.
 fn short(now: bool) -> io::Result<Part> {
-    let file = real(user().join(".claude/commands/fi.md"));
+    let file = followed(user().join(".claude/commands/fi.md"));
     if !store::read(&file)?.contains(OLD_SHORT) {
         return Ok(None);
     }
