@@ -7,7 +7,7 @@ use crate::observe::HOW;
 use crate::project::{real, Project};
 use crate::settings::Home;
 use crate::show::counts;
-use crate::{kept, store};
+use crate::{fix, kept, store, work};
 use reader::parse::project_path;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -29,6 +29,9 @@ fn counts_as_project(project: &Project) -> bool {
 fn start(project: &Project, name: &str, whole: bool) -> io::Result<Option<String>> {
     if !counts_as_project(project) || project.quiet() {
         return Ok(None);
+    }
+    if whole {
+        fix::close_arrived(project);
     }
     let data = store::read(&project.list)?;
     let list = List::read(&data);
@@ -189,6 +192,10 @@ fn committed(event: &Value, cwd: &Path, name: &str) -> io::Result<Option<String>
     }
     let dir = folder(cwd, command);
     let project = Project::find(&dir)?;
+    // Our own agents know what they are working on.
+    if work::is_copy(&project.root) {
+        return Ok(None);
+    }
     if !project.exists() || project.home == Home::Off || project.quiet() {
         return Ok(None);
     }
@@ -290,6 +297,17 @@ fn reply(event: &Value, host: Option<&str>) -> Option<Value> {
     }]
     .as_str()?;
     let cwd = real(Path::new(event["cwd"].as_str()?)).ok()?;
+    let agent = event["agent_type"].as_str().unwrap_or_default();
+    let ours = agent.strip_prefix("found-issues:");
+    if kind == "SubagentStop" {
+        let text = event["last_assistant_message"].as_str()?;
+        // Codex has no agents from a plugin. There the answer itself counts.
+        let ours = ours.or((host == Some("codex")).then_some(""))?;
+        let more = fix::ended(ours, text, &cwd).ok()??;
+        // Asking once is help, asking for ever is not.
+        let again = event["stop_hook_active"] == true;
+        return (!again).then(|| json!({"decision": "block", "reason": more}));
+    }
     let name = crate::name::for_shell(host);
     let text = match kind {
         // After a resume the text is still in the conversation.
@@ -297,10 +315,11 @@ fn reply(event: &Value, host: Option<&str>) -> Option<Value> {
         "SessionStart" => start(&Project::find(&cwd).ok()?, &name, true).ok()?,
         // These can't write, or have a different job.
         "SubagentStart"
-            if matches!(
-                event["agent_type"].as_str(),
-                Some("Explore" | "Plan" | "statusline-setup" | "claude-code-guide")
-            ) =>
+            if ours.is_some()
+                || matches!(
+                    agent,
+                    "Explore" | "Plan" | "statusline-setup" | "claude-code-guide"
+                ) =>
         {
             None
         }

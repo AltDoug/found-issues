@@ -1,16 +1,15 @@
 //! Everything that changes the list, and what each step answers.
 use crate::git::{git, git_exact};
 use crate::list::{insert, is_date, is_id, mark, replace, tag_value, List, Row, HEAD};
-use crate::merge::{combine, inside, leftover, settle, single, typed, Settled};
+use crate::merge::{combine, inside, leftover, settle, single, typed, without, Settled};
 use crate::name::me;
 use crate::observe::observation;
 use crate::project::Project;
 use crate::settings::{self, Home};
-use crate::{invalid, kept, store};
+use crate::{invalid, kept, store, work};
 use reader::parse::Status;
 use std::env;
 use std::io;
-use std::path::Path;
 
 const CLOSING: [&str; 3] = ["verified", "fixed", "closure"];
 const WAITING: [&str; 4] = ["until", "reason", "mute-until", "touched"];
@@ -55,7 +54,7 @@ pub fn clean(text: &str) -> String {
 }
 
 fn open_here() -> io::Result<Project> {
-    let project = Project::find(Path::new("."))?;
+    let project = work::here()?;
     project.writable()?;
     Ok(project)
 }
@@ -152,6 +151,11 @@ pub fn log(critical: bool, text: &str) -> io::Result<String> {
     let Some(raw) = raw else { return Ok(answer) };
     kept::add(&project, &raw);
     let mut answer = answer;
+    let id = answer
+        .split([' ', ':'])
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
     if seen.unknown_file {
         answer += &format!(
             "\nNote: there is no file {} in this project.",
@@ -170,11 +174,14 @@ pub fn log(critical: bool, text: &str) -> io::Result<String> {
         }
         _ => (),
     }
+    if let Some(offer) = crate::fix::offer(&project, &id, &raw) {
+        answer += &format!("\n{offer}");
+    }
     Ok(answer)
 }
 
 /// The entry that a word means, among those that `wanted` accepts.
-fn pick<'l, 'a>(
+pub fn pick<'l, 'a>(
     list: &'l List<'a>,
     word: &str,
     wanted: impl Fn(&Row) -> bool,
@@ -208,7 +215,7 @@ fn pick<'l, 'a>(
     }
 }
 
-fn no_entry(project: &Project, word: &str) -> io::Error {
+pub fn no_entry(project: &Project, word: &str) -> io::Error {
     let kept = if is_id(word) {
         kept::find(project, word)
     } else {
@@ -245,14 +252,22 @@ pub fn close(args: &[String]) -> io::Result<String> {
     if !project.exists() {
         return Err(no_entry(&project, ids[0]));
     }
-    let today = today();
-    let (mut answers, closed) = change(&project, |data, list| {
+    close_in(&project, &ids, reason, by_user)
+}
+
+pub fn close_in(
+    project: &Project,
+    ids: &[&str],
+    reason: Option<&str>,
+    by_user: bool,
+) -> io::Result<String> {
+    let (mut answers, closed) = change(project, |data, list| {
         let mut text = data.to_owned();
         let (mut answers, mut closed) = (Vec::new(), Vec::new());
         for word in ids {
             let Some(row) = pick(list, word, |row| row.entry.status != Status::Fixed)? else {
                 let Some(row) = pick(list, word, |row| row.entry.status == Status::Fixed)? else {
-                    return Err(no_entry(&project, word));
+                    return Err(no_entry(project, word));
                 };
                 answers.push(format!(
                     "Already closed {}: {}",
@@ -269,15 +284,7 @@ pub fn close(args: &[String]) -> io::Result<String> {
                     me()
                 )));
             }
-            let mut tags = Vec::new();
-            let why = reason.map(tag_value);
-            if let Some(why) = &why {
-                tags.push(("closure", why.as_str()));
-            }
-            tags.push(("verified", if by_user { "review" } else { "ai" }));
-            tags.push(("fixed", &today));
-            let drop = [&CLOSING[..], &["until", "mute-until", "hold"]].concat();
-            let raw = mark(row.entry.raw, Status::Fixed, &drop, &tags);
+            let raw = closed_line(row.entry.raw, reason, by_user);
             text = replace(&text, row.entry.line_no, &raw);
             answers.push(format!("Closed {id}: {}", title(row)));
             closed.push(row.id.clone());
@@ -289,9 +296,60 @@ pub fn close(args: &[String]) -> io::Result<String> {
         Ok((text, (answers, closed)))
     })?;
     if !closed.is_empty() && project.list_in_git().is_some() {
-        answers.push(format!("Commit {} together with the fix.", shown(&project)));
+        answers.push(format!("Commit {} together with the fix.", shown(project)));
     }
     Ok(answers.join("\n"))
+}
+
+fn closed_line(raw: &str, reason: Option<&str>, by_user: bool) -> String {
+    let (why, today) = (reason.map(tag_value), today());
+    let mut tags = Vec::new();
+    if let Some(why) = &why {
+        tags.push(("closure", why.as_str()));
+    }
+    tags.push(("verified", if by_user { "review" } else { "ai" }));
+    tags.push(("fixed", &today));
+    let drop = [&CLOSING[..], &["until", "mute-until", "hold"]].concat();
+    mark(raw, Status::Fixed, &drop, &tags)
+}
+
+/// This list with the entry closed. It may not know the entry yet.
+pub fn closed_in(data: &str, raw: &str, reason: Option<&str>) -> io::Result<String> {
+    let list = List::read(data);
+    if list.conflicts > 0 {
+        return Err(settle_first());
+    }
+    let id = Row::parse(raw).ok_or_else(invalid)?.id;
+    let text = match list.rows.iter().find(|row| row.id == id) {
+        Some(row) => {
+            let line = closed_line(row.entry.raw, reason, false);
+            replace(data, row.entry.line_no, &line)
+        }
+        None => insert(data, &closed_line(raw, reason, false)),
+    };
+    Ok(single(&text, &id))
+}
+
+/// This entry now travels with the branch of its fix. Two branches with their
+/// own versions of a new line would only give a conflict.
+pub fn hand_over(here: &Project, id: &str, branch: &str) -> io::Result<()> {
+    let mut raw = None;
+    let left = change(here, |data, list| {
+        let row = list.rows.iter().find(|row| row.id == id);
+        raw = row.map(|row| row.entry.raw.to_owned());
+        let text = without(data, id);
+        let left = List::read(&text).rows.len();
+        Ok((text, left))
+    })?;
+    if let Some(raw) = raw {
+        kept::add_for(here, &raw, branch);
+    }
+    let path = here.list.to_string_lossy();
+    let known = git(&here.root, &["ls-files", "--error-unmatch", "--", &path]).is_ok();
+    if left == 0 && !known && store::read(&here.list)? == HEAD {
+        std::fs::remove_file(&here.list)?;
+    }
+    Ok(())
 }
 
 /// Change one entry that is still open and say what it is now.
@@ -305,8 +363,18 @@ fn edit_one(
     if !project.exists() {
         return Err(no_entry(&project, word));
     }
-    change(&project, |data, list| {
-        let row = pick(list, word, wanted)?.ok_or_else(|| no_entry(&project, word))?;
+    edit_in(&project, word, said, wanted, new)
+}
+
+fn edit_in(
+    project: &Project,
+    word: &str,
+    said: &str,
+    wanted: impl Fn(&Row) -> bool,
+    new: impl Fn(&Row) -> String,
+) -> io::Result<String> {
+    change(project, |data, list| {
+        let row = pick(list, word, wanted)?.ok_or_else(|| no_entry(project, word))?;
         let text = replace(data, row.entry.line_no, &new(row));
         Ok((
             single(&text, &row.id),
@@ -363,8 +431,17 @@ fn said(text: &str) -> io::Result<String> {
 }
 
 pub fn ask(word: &str, question: &str) -> io::Result<String> {
+    let project = open_here()?;
+    if !project.exists() {
+        return Err(no_entry(&project, word));
+    }
+    ask_in(&project, word, question)
+}
+
+pub fn ask_in(project: &Project, word: &str, question: &str) -> io::Result<String> {
     let question = said(question)?;
-    edit_one(word, "Waits for the user's answer", not_closed, |row| {
+    let what = "Waits for the user's answer";
+    edit_in(project, word, what, not_closed, |row| {
         mark(
             row.entry.raw,
             row.entry.status,
@@ -486,30 +563,29 @@ pub fn restore(word: &str, forget: bool) -> io::Result<String> {
     Ok(answer)
 }
 
-/// `settings`, or `settings list project|private|off|default [--everywhere]`.
+/// `settings`, or `settings NAME VALUE [--everywhere]`.
 pub fn settings(args: &[String]) -> io::Result<String> {
-    let args: Vec<_> = args.iter().map(String::as_str).collect();
-    let here = Project::find(Path::new("."))?;
-    let (key, value, everywhere) = match args.as_slice() {
-        [] => return describe(&here),
-        [key, value] => (*key, *value, here.shared.is_none()),
-        [key, value, "--everywhere"] => (*key, *value, true),
-        _ => return Err(invalid()),
+    let mut args: Vec<_> = args.iter().map(String::as_str).collect();
+    let here = work::here()?;
+    let before = args.len();
+    args.retain(|arg| *arg != "--everywhere");
+    let everywhere = args.len() < before || here.shared.is_none();
+    let Some((name, value)) = args.split_first() else {
+        return Ok(format!("{}\n\n{}", describe(&here)?, settings::help()));
     };
-    if key != "list" {
-        return Err(invalid());
-    }
-    if List::read(&store::read(&here.list)?).conflicts > 0 {
+    let value = value.join(" ");
+    let moves = *name == "list";
+    if moves && List::read(&store::read(&here.list)?).conflicts > 0 {
         return Err(settle_first());
     }
     let place = here.shared.as_deref().filter(|_| !everywhere);
-    settings::save(place, key, value)?;
-    let now = Project::find(Path::new("."))?;
+    settings::save(place, name, &value)?;
+    let now = work::here()?;
     let mut answer = describe(&now)?;
     if everywhere {
         answer = format!("Saved for all projects without a choice of their own.\n{answer}");
     }
-    let count = take_over(&here, &now)?;
+    let count = if moves { take_over(&here, &now)? } else { 0 };
     if count > 0 {
         answer += &format!(
             "\n{} came along.",
@@ -526,7 +602,6 @@ pub fn settings(args: &[String]) -> io::Result<String> {
 }
 
 fn describe(project: &Project) -> io::Result<String> {
-    let own = settings::Settings::load(project.shared.as_deref())?.is_own("list");
     let place = match (project.home, &project.shared) {
         (Home::Off, _) => project.home.meaning().to_owned(),
         // Without Git there is only one place.
@@ -534,11 +609,8 @@ fn describe(project: &Project) -> io::Result<String> {
         (Home::Project, _) => format!("{} ({})", project.home.meaning(), shown(project)),
         (Home::Private, _) => project.home.meaning().to_owned(),
     };
-    Ok(format!(
-        "List: {place}{}\nChange it: {} settings list project|private|off|default [--everywhere]",
-        if own { ", chosen for this project" } else { "" },
-        me(),
-    ))
+    let settings = settings::Settings::load(project.shared.as_deref())?;
+    Ok(settings.describe(&place))
 }
 
 /// After a move, the new list knows every open entry of the old one, and an

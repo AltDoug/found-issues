@@ -10,8 +10,8 @@ it says what 4.0 does, why, and which measurements it rests on.
 | Step | |
 | --- | --- |
 | 1. Recording, closing, merging, start text and hooks | here |
-| 2. Fix and check agents, their settings | next |
-| 3. Windows and the other builds | |
+| 2. Fix and check agents, their settings | here |
+| 3. Windows and the other builds | next |
 | 4. Coming from 3.x, help and README | |
 | 5. All checks again, then a week of real use | |
 
@@ -32,7 +32,13 @@ Don't use it together with 3.x in the same session. Both write the same list.
 ## How it is built
 
 One small Rust program does everything that must be exact. It runs no model, no
-test and no code of the project, and it uses no network.
+test and no code of the project. Only `fix start` and `fix ship` talk to a server,
+through the user's own `git` and `gh`.
+
+The session's own agent does the rest: it starts the fix agent and the check agent,
+which are part of the plugin, with the texts that the program gives it. A hook at the
+end of these two agents stores what they said. So the program knows a verdict from the
+host and not only from the session.
 
 | File | Job |
 | --- | --- |
@@ -47,7 +53,11 @@ test and no code of the project, and it uses no network.
 | [`src/hook.rs`](src/hook.rs) | What a session hears without asking |
 | [`src/kept.rs`](src/kept.rs) | Safety copy for branches that disappear |
 | [`src/settings.rs`](src/settings.rs) | The user's choices |
+| [`src/fix.rs`](src/fix.rs), [`src/brief.rs`](src/brief.rs) | The order of a fix, and the texts for the agents |
+| [`src/work.rs`](src/work.rs) | What is known about one fix: its copies, stage and verdicts |
+| [`src/ship.rs`](src/ship.rs), [`src/careful.rs`](src/careful.rs) | The pull request, and which changes always wait for the user |
+| [`agents`](agents), [`skills`](skills) | What the two agents and the session are told |
 | [`reader`](reader) | Reads the 3.x line format. Compared with the 3.x reader in [`evals/reader`](../evals/reader) |
-| [`skill.md`](skill.md), [`help.md`](help.md), [`package.py`](package.py) | The plugin around the program |
+| [`help.md`](help.md), [`package.py`](package.py) | The plugin around the program |
 
 The line format is the one of 3.x ([`docs/format-spec.md`](../docs/format-spec.md)).

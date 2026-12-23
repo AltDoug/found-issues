@@ -43,15 +43,20 @@ def hooks(host):
         place = "PLUGIN_ROOT" if host == "codex" else "CLAUDE_PLUGIN_ROOT"
         name = " codex" if host == "codex" else ""
         return {"type": "command", "command": f'"${{{place}}}/bin/found-issues" hook{name}',
-                "timeout": 5, **only}
+                **{"timeout": 5, **only}}
     start, commit = {"hooks": [command()]}, {"matcher": "Bash", "hooks": [command()]}
     if host == "claude":
         # After a resume the text is still there. One rule can't cover both spellings.
         start["matcher"] = "startup|clear|compact"
         commit["hooks"] = [command(**{"if": rule}) for rule in
                            ("Bash(git commit *)", "Bash(git -C * commit *)")]
+    # On Claude Code only for our own two agents. Codex has no names for them.
+    ends = [{"matcher": f"found-issues:{name}", "hooks": [command(timeout=20)]} for name in ("fixer", "checker")]
+    if host == "codex":
+        ends = [{"hooks": [command(timeout=20)]}]
     return "hooks/hooks.json", {"hooks": {
-        "SessionStart": [start], "SubagentStart": [{"hooks": [command()]}], "PostToolUse": [commit]}}
+        "SessionStart": [start], "SubagentStart": [{"hooks": [command()]}],
+        "SubagentStop": ends, "PostToolUse": [commit]}}
 
 
 def write(path, text):
@@ -85,7 +90,10 @@ def stage(host, binary, destination):
         package = catalog(host, ready)
         write(package / f".{HOSTS[host]}-plugin/plugin.json", json.dumps(manifest, indent=2) + "\n")
         write(package / hook_file, json.dumps(registered, indent=2) + "\n")
-        write(package / "skills/found-issues/SKILL.md", (ROOT / "skill.md").read_text(encoding="utf-8"))
+        for text in sorted((ROOT / "skills").glob("*.md")):
+            write(package / f"skills/{text.stem}/SKILL.md", text.read_text(encoding="utf-8"))
+        for text in sorted((ROOT / "agents").glob("*.md")):
+            write(package / f"agents/{text.name}", text.read_text(encoding="utf-8"))
         write(package / "README.md", (ROOT / "help.md").read_text(encoding="utf-8"))
         write(package / "LICENSE", (ROOT.parent / "LICENSE").read_text(encoding="utf-8") + "\n"
               + (ROOT / "THIRD-PARTY.md").read_text(encoding="utf-8"))

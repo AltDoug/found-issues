@@ -2,13 +2,11 @@
 use crate::commands::{clean, title, today, waiting};
 use crate::list::{is_id, List, Row};
 use crate::name::me;
-use crate::project::Project;
 use crate::settings::Home;
-use crate::{invalid, store};
+use crate::{fix, invalid, store, work};
 use reader::ledger;
 use reader::parse::{split_tags, Status};
 use std::io;
-use std::path::Path;
 
 const AT_ONCE: usize = 40;
 
@@ -28,13 +26,14 @@ pub fn counts(list: &List, today: &str) -> (usize, usize, usize) {
     (open.count(), asks, later)
 }
 
-fn line(list: &List, row: &Row) -> String {
+fn line(list: &List, row: &Row, state: Option<&String>) -> String {
     let mark = match (row.entry.critical, row.asks()) {
         (true, _) => "[critical] ",
         (_, true) => "[waits for the user] ",
         _ => "",
     };
-    format!("{}  {mark}{}", list.short(row), title(row))
+    let state = state.map(|state| format!("{state} ")).unwrap_or_default();
+    format!("{}  {mark}{state}{}", list.short(row), title(row))
 }
 
 pub fn list(args: &[String]) -> io::Result<String> {
@@ -51,13 +50,15 @@ pub fn list(args: &[String]) -> io::Result<String> {
             _ => return Err(invalid()),
         }
     }
-    let project = Project::find(Path::new("."))?;
+    let project = work::here()?;
     if project.home == Home::Off {
         return Ok("Found Issues is off in this project.".into());
     }
+    fix::close_arrived(&project);
     let data = store::read(&project.list)?;
     let list = List::read(&data);
     let today = today();
+    let states = fix::states(&project, &list);
     let cwd = crate::project::real(&std::env::current_dir()?)?;
     let wanted = file.map(|word| crate::observe::file(&project, &cwd, word));
     let wanted = wanted.transpose()?.map(|file| file.to_lowercase());
@@ -99,12 +100,19 @@ pub fn list(args: &[String]) -> io::Result<String> {
     let limit = if all { usize::MAX } else { AT_ONCE };
     for row in rows.iter().take(limit) {
         out += "\n";
-        out += &line(&list, row);
+        out += &line(&list, row, states.get(&row.id));
     }
     if rows.len() > limit {
         out += &format!(
             "\n{} more. Show all with --all, or one file with: {} list FILE",
             rows.len() - limit,
+            me()
+        );
+    }
+    let ready = |row: &&Row| !row.asks() && !states.contains_key(&row.id);
+    if kind == "open" && rows.iter().any(ready) {
+        out += &format!(
+            "\nWhen the user wants one solved, use a fix agent and a check agent: {} fix start ID",
             me()
         );
     }
@@ -141,7 +149,7 @@ fn json(args: &[String]) -> io::Result<String> {
         "all" => None,
         status => Some(Status::from_name(status).ok_or_else(invalid)?),
     };
-    let project = Project::find(Path::new("."))?;
+    let project = work::here()?;
     let data = ledger::normalize(store::read(&project.list)?);
     let mut out = Vec::new();
     ledger::write_json(&mut out, &data, filter)?;
@@ -149,9 +157,10 @@ fn json(args: &[String]) -> io::Result<String> {
 }
 
 pub fn show(words: &[String]) -> io::Result<String> {
-    let project = Project::find(Path::new("."))?;
+    let project = work::here()?;
     let data = store::read(&project.list)?;
     let list = List::read(&data);
+    let states = fix::states(&project, &list);
     let mut out = Vec::new();
     for word in words {
         let word = word.trim_start_matches('#');
@@ -166,7 +175,10 @@ pub fn show(words: &[String]) -> io::Result<String> {
                 format!("no issue {word}. All IDs: {} list", me()),
             ));
         }
-        out.extend(found.into_iter().map(|row| whole(&list, row)));
+        out.extend(found.into_iter().map(|row| {
+            let state = states.get(&row.id).map(|state| format!("\n{state}"));
+            whole(&list, row) + &state.unwrap_or_default()
+        }));
     }
     Ok(out.join("\n\n"))
 }

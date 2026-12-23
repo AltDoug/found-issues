@@ -47,7 +47,7 @@ class Sandbox(unittest.TestCase):
 
     def commit(self, message, cwd=None):
         self.git("add", "-A", cwd=cwd)
-        return self.git("commit", "-m", message, cwd=cwd)
+        return self.git("commit", "--allow-empty", "-m", message, cwd=cwd)
 
     def fi(self, *args, cwd=None):
         done = self.run_in(cwd, BIN, *args)

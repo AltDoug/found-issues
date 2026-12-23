@@ -125,6 +125,8 @@ runs the steps with its own subagents, on the user's normal plan.
    objection ends the attempt. The issue stays open and is marked as tried.
 5. **Finish.** `fix ship` closes the entry in the same branch and opens a pull request
    with the proof. Without GitHub it shows the change and applies it after a yes.
+   A private list, or one that the default branch doesn't have yet, stays out of the
+   pull request. Its entry closes when the change has arrived.
 
 `fix stop` ends the running work. A reservation expires, and the copy is removed at the end.
 
@@ -215,7 +217,7 @@ a time per project. A fix never starts another fix. Unattended command-line runs
 | Session start, after compaction | yes | yes | The list is not off |
 | Start of a subagent | yes | yes | Same, recording part only |
 | `git commit` | only for this command | to be measured, Codex can't filter by command | The commit changed the lines of an open issue that is still open |
-| The check agent ends | only for this agent | if the host supports it | Never. It saves the verdict |
+| One of our two agents ends | only for these | for every agent, but such a verdict never merges by itself | The answer or a commit is missing. Then it asks the agent once. Otherwise it saves the answer |
 | Every other command, reading, editing, end of a turn, branch deletion | no | no | — |
 
 One start takes about 4 ms. An error in a hook never blocks the user's work. The filter

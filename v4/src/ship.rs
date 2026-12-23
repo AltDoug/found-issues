@@ -1,0 +1,568 @@
+//! Publish a checked change: close the entry in its branch, open the pull
+//! request, and let GitHub merge it if everything the user asked for holds.
+use crate::careful;
+use crate::commands::{self, clean};
+use crate::fix::refuse;
+use crate::git::{self, git, git_far};
+use crate::list::{List, Row};
+use crate::name::me;
+use crate::observe::secret;
+use crate::project::{slashes, Project};
+use crate::settings::Settings;
+use crate::work::{self, Answer, Stage, Word, Work};
+use serde_json::Value;
+use std::env;
+use std::io;
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+/// Commits and pushes can start the project's own checks.
+pub const PATIENCE: Duration = Duration::from_secs(15 * 60);
+const LONGEST: usize = 3000;
+
+pub fn ship(id: &str, apply: bool) -> io::Result<String> {
+    let project = work::here()?;
+    let mut work = work::find(&project, id)?;
+    let next = format!("{} fix next {}", me(), work.short());
+    match work.stage {
+        Stage::Passed => (),
+        Stage::Shipped | Stage::Failed => {
+            return Ok(format!("{} {}", work.all(), crate::fix::state(&work)))
+        }
+        _ => return Err(refuse(format!("this is not checked yet. Run: {next}"))),
+    }
+    let head = work.head(&project)?;
+    let seen = work
+        .checker
+        .as_ref()
+        .and_then(|answer| answer.change.clone());
+    if seen != Some(work.change(&project, &head)?) {
+        work.stage = Stage::Checking;
+        work.save(&project)?;
+        return Err(refuse(format!(
+            "this is not the change that was checked. Run: {next}"
+        )));
+    }
+    if apply {
+        return merge_here(&project, &work);
+    }
+    let repo = match Repo::find(&project) {
+        Ok(repo) => repo,
+        Err(e) => return show(&project, &work, &e),
+    };
+    close_in_branch(&project, &work)?;
+    clean_messages(&project, &work)?;
+    let refs = format!("refs/heads/{0}:refs/heads/{0}", work.branch);
+    let args = ["push", "--quiet", "origin", &refs];
+    git_far(&project.root, &args, PATIENCE).map_err(|e| {
+        io::Error::other(format!(
+            "{e}\nNothing is lost. When this is solved, run it again: {} fix ship {}",
+            me(),
+            work.short()
+        ))
+    })?;
+    let url = repo.pull_request(&project, &work)?;
+    let mut said = vec![format!("Pull request for {}: {url}", work.all())];
+    let head = work.head(&project)?;
+    work.url = Some(url.clone());
+    work.stage = Stage::Shipped;
+    work.save(&project)?;
+    let settings = Settings::load(project.shared.as_deref())?;
+    if settings.on("auto-merge") {
+        said.push(match repo.merge(&project, &work, &settings, &url, &head) {
+            Ok(()) => "GitHub merges it when its checks have passed.".into(),
+            Err(why) => format!("It waits for the user, because {why}."),
+        });
+    } else {
+        said.push("It waits for the user to merge it.".into());
+    }
+    said.extend(leave(&project, &work, &url)?);
+    work.clean(&project, true);
+    Ok(said.join("\n"))
+}
+
+/// The list where somebody asked for this fix.
+fn here(work: &Work) -> io::Result<Project> {
+    Project::find(&work.origin).or_else(|_| Project::find(Path::new(".")))
+}
+
+/// Without GitHub the user sees the change first.
+fn show(project: &Project, work: &Work, why: &io::Error) -> io::Result<String> {
+    let range = format!("{}..{}", &work.base[..7], work.branch);
+    let stat = git(&project.root, &["diff", "--stat", &range])?;
+    Ok(format!(
+        "No pull request, because {why}. Nothing was published.\n{stat}\nShow the user what changes: git diff {range}\nAfter a yes, bring it into the branch that is checked out here: {} fix ship {} --apply",
+        me(),
+        work.short()
+    ))
+}
+
+fn merge_here(project: &Project, work: &Work) -> io::Result<String> {
+    let commit = work.passed.as_deref().unwrap_or(&work.branch);
+    let text = format!("Merge the fix for {}", work.all());
+    let args = ["merge", "--quiet", "--no-ff", "-m", &text, commit];
+    if let Err(e) = git_far(&project.root, &args, PATIENCE) {
+        let _ = git(&project.root, &["merge", "--abort"]);
+        return Err(io::Error::other(format!(
+            "{e}\nNothing was changed here. The fix is still on the branch {}",
+            work.branch
+        )));
+    }
+    let here = here(work)?;
+    let mut said = vec![format!("The fix for {} is in this branch now.", work.all())];
+    for id in &work.ids {
+        let closed = commands::close_in(&here, &[id], reason(work, id).as_deref(), false);
+        said.push(closed.unwrap_or_else(|e| e.to_string()));
+    }
+    work.clean(project, true);
+    work.delete(project)?;
+    Ok(said.join("\n"))
+}
+
+/// Why an entry is closed although nothing was changed for it.
+fn reason(work: &Work, id: &str) -> Option<String> {
+    let (word, more) = work.fixer.as_ref()?.words.get(id)?;
+    (*word == Word::Gone).then(|| more.clone())
+}
+
+/// The entry and the fix travel together. Whatever else the branch did to the
+/// list was not checked, so this starts from the list as it was.
+fn close_in_branch(project: &Project, work: &Work) -> io::Result<()> {
+    let Some((list, mut data)) = work.travels(project) else {
+        return Ok(());
+    };
+    for (id, raw) in work.ids.iter().zip(&work.lines) {
+        data = commands::closed_in(&data, raw, reason(work, id).as_deref())?;
+    }
+    let text = format!("Close {} in the list of issues", work.all());
+    let scratch = work.scratch(project)?;
+    git::put(&project.root, &work.branch, (list, &data), &text, &scratch)
+}
+
+/// The entry goes with the pull request. This branch doesn't need its own
+/// version of a line that is new.
+fn leave(project: &Project, work: &Work, url: &str) -> io::Result<Vec<String>> {
+    let here = here(work)?;
+    let mut said = Vec::new();
+    let Some((list, base)) = work.travels(project) else {
+        for id in &work.ids {
+            match reason(work, id) {
+                Some(why) => {
+                    let closed = commands::close_in(&here, &[id], Some(&why), false);
+                    said.push(closed.unwrap_or_else(|e| e.to_string()));
+                }
+                None => said.push(format!(
+                    "{} stays open until {url} is merged. It closes by itself then.",
+                    &id[..4]
+                )),
+            }
+        }
+        return Ok(said);
+    };
+    if !here.exists() || here.list_in_git().as_deref() != Some(list) {
+        return Ok(said);
+    }
+    let ids = |data: &str| -> Vec<String> {
+        let rows = List::read(data).rows;
+        rows.into_iter().map(|row| row.id).collect()
+    };
+    let committed = git(&here.root, &["show", &format!("HEAD:{list}")]);
+    let (base, committed) = (ids(&base), ids(&committed.unwrap_or_default()));
+    let new = work.ids.iter().filter(|id| !base.contains(id));
+    for id in new {
+        commands::hand_over(&here, id, &work.branch)?;
+        if committed.contains(id) {
+            said.push(format!(
+                "{} is now in the list of that branch only. Commit {list} here with your next commit.",
+                &id[..4]
+            ));
+        }
+    }
+    Ok(said)
+}
+
+// ---- GitHub
+
+struct Repo {
+    host: String,
+    /// `owner/name`
+    name: String,
+    /// What GitHub says about it.
+    about: Value,
+}
+
+fn gh(dir: &Path, args: &[&str], input: &str) -> io::Result<String> {
+    let mut command = Command::new("gh");
+    command
+        .current_dir(dir)
+        .args(args)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("NO_COLOR", "1");
+    let out = git::run(command, input, Duration::from_secs(60)).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => io::Error::other("GitHub's command `gh` is not installed"),
+        _ => e,
+    })?;
+    Ok(git::said("gh", &out)?.trim().to_owned())
+}
+
+/// `https://github.com/a/b.git`, `git@github.com:a/b` and `ssh://git@host/a/b`.
+/// A name without a dot is a shortcut that this user has for GitHub.
+fn address(url: &str) -> Option<(String, String)> {
+    let url = url.trim_end_matches('/').trim_end_matches(".git");
+    let (host, path) = match url.split_once("://") {
+        Some(("file", _)) => return None,
+        Some((_, rest)) => rest.split_once('/')?,
+        None => url.split_once(':').filter(|(host, _)| host.len() > 1)?,
+    };
+    let host = host.rsplit('@').next()?.split(':').next()?;
+    let mut parts = path.rsplit('/');
+    let (name, owner) = (parts.next()?, parts.next()?);
+    let host = match host {
+        host if !host.contains('.') || host.starts_with("github.com") => "github.com",
+        "ssh.github.com" => "github.com",
+        host => host,
+    };
+    (!name.is_empty() && !owner.is_empty()).then(|| (host.to_owned(), format!("{owner}/{name}")))
+}
+
+impl Repo {
+    fn find(project: &Project) -> io::Result<Self> {
+        // `git remote get-url` would already apply the user's shortcuts.
+        let url = git(&project.root, &["config", "--get", "remote.origin.url"])
+            .map_err(|_| io::Error::other("this project has no server called origin"))?;
+        let (host, name) =
+            address(&url).ok_or_else(|| io::Error::other("the project's server is not GitHub"))?;
+        let mut repo = Self {
+            host,
+            name,
+            about: Value::Null,
+        };
+        repo.about = repo.ask(project, "")?;
+        if repo.about["permissions"]["push"] == false {
+            return Err(io::Error::other(format!(
+                "this user can't write to {}",
+                repo.name
+            )));
+        }
+        Ok(repo)
+    }
+
+    fn ask(&self, project: &Project, more: &str) -> io::Result<Value> {
+        let path = format!("repos/{}{more}", self.name);
+        let args = ["api", "--hostname", &self.host, &path];
+        let answer = gh(&project.root, &args, "")?;
+        serde_json::from_str(&answer).map_err(io::Error::from)
+    }
+
+    fn pull_request(&self, project: &Project, work: &Work) -> io::Result<String> {
+        let title = title(project, work)?;
+        let body = body(project, work);
+        let place = format!("{}/{}", self.host, self.name);
+        let at = ["--repo", &place, "--head", &work.branch];
+        let create = [
+            &["pr", "create", "--base", &work.target, "--title", &title][..],
+            &at,
+            &["--body-file", "-"],
+        ];
+        let made = gh(&project.root, &create.concat(), &body);
+        let url = made.or_else(|e| {
+            // An earlier try may have stopped right after this step.
+            let find = [
+                &["pr", "list", "--state", "open", "--json", "url"][..],
+                &at,
+                &["--jq", ".[0].url"],
+            ];
+            let known = gh(&project.root, &find.concat(), "").unwrap_or_default();
+            if known.starts_with("https://") {
+                Ok(known)
+            } else {
+                Err(e)
+            }
+        })?;
+        let url = url.lines().rev().find(|line| line.starts_with("https://"));
+        url.map(str::to_owned)
+            .ok_or_else(|| io::Error::other("GitHub gave no address for the pull request"))
+    }
+
+    /// Let GitHub merge it. The error says what speaks against it.
+    fn merge(
+        &self,
+        project: &Project,
+        work: &Work,
+        settings: &Settings,
+        url: &str,
+        head: &str,
+    ) -> Result<(), String> {
+        if !work.checker.as_ref().is_some_and(|answer| answer.witnessed) {
+            return Err("only the session itself reported the verdict of the check agent".into());
+        }
+        if let Some(why) = &work.person {
+            return Err(format!("an agent wants a person to look: {}", clean(why)));
+        }
+        let mut rows = work.lines.iter().filter_map(|line| Row::parse(line));
+        if rows.any(|row| row.entry.critical) {
+            return Err("the issue is marked as critical".into());
+        }
+        let passed = work.passed.as_deref().unwrap_or(head);
+        let why = careful::reason(project, &work.base, passed, &settings.waits());
+        if let Some(why) = why.map_err(|e| e.to_string())? {
+            return Err(why);
+        }
+        if !self.has_checks(project, &work.target) {
+            return Err(format!(
+                "GitHub requires no check for changes to {}",
+                work.target
+            ));
+        }
+        let allowed = |name: &str| self.about[name] == true;
+        if !allowed("allow_auto_merge") {
+            return Err(
+                "auto-merge is not allowed in the settings of the project on GitHub".into(),
+            );
+        }
+        let kinds = ["squash", "merge", "rebase"];
+        let names = [
+            "allow_squash_merge",
+            "allow_merge_commit",
+            "allow_rebase_merge",
+        ];
+        let kind = kinds.iter().zip(names).find(|(_, name)| allowed(name));
+        let kind = format!("--{}", kind.map_or("squash", |(kind, _)| kind));
+        let args = [
+            "pr",
+            "merge",
+            url,
+            "--auto",
+            &kind,
+            "--match-head-commit",
+            head,
+        ];
+        gh(&project.root, &args, "")
+            .map(drop)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Whether at least one check must pass before anything reaches this branch.
+    fn has_checks(&self, project: &Project, branch: &str) -> bool {
+        let some = |list: &Value| list.as_array().is_some_and(|list| !list.is_empty());
+        let branch = branch.replace('%', "%25").replace('#', "%23");
+        let old = self.ask(project, &format!("/branches/{branch}"));
+        let old = old.is_ok_and(|about| {
+            let checks = &about["protection"]["required_status_checks"];
+            about["protected"] == true && (some(&checks["contexts"]) || some(&checks["checks"]))
+        });
+        old || self
+            .ask(project, &format!("/rules/branches/{branch}"))
+            .is_ok_and(|rules| {
+                let mut rules = rules.as_array().into_iter().flatten();
+                rules.any(|rule| {
+                    rule["type"] == "required_status_checks"
+                        && some(&rule["parameters"]["required_status_checks"])
+                })
+            })
+    }
+}
+
+/// A closed pull request that nobody merged. Without an answer: no.
+pub fn rejected(project: &Project, url: &str) -> bool {
+    let args = ["pr", "view", url, "--json", "state", "--jq", ".state"];
+    gh(&project.root, &args, "").is_ok_and(|state| state == "CLOSED")
+}
+
+// ---- what others can read
+
+/// The first commit that changes more than tests says what is right now.
+fn title(project: &Project, work: &Work) -> io::Result<String> {
+    let mut args = vec!["log", "--reverse", "--name-only", "--format=%x00%s"];
+    let own = work.own(project);
+    args.extend(own.iter().map(String::as_str));
+    let log = git(&project.root, &args)?;
+    let commits: Vec<_> = log
+        .split('\0')
+        .filter_map(|commit| commit.split_once('\n'))
+        .collect();
+    let real = |files: &str| {
+        let mut files = files.lines().filter(|file| !file.is_empty());
+        files.any(|file| !careful::is_test(file))
+    };
+    let first = commits.iter().find(|(_, files)| real(files));
+    let subject = first
+        .or(commits.first())
+        .map_or("Fix a found issue", |(s, _)| s);
+    let more = match work.ids.len() {
+        1 => String::new(),
+        n => format!(" (and {} more)", n - 1),
+    };
+    Ok(public(subject, project, work).replace('\n', " ") + &more)
+}
+
+fn body(project: &Project, work: &Work) -> String {
+    let mut out = String::from("**The problem**\n");
+    for row in work.lines.iter().filter_map(|line| Row::parse(line)) {
+        let place = match row.place() {
+            "" => String::new(),
+            place => format!("`{}`: ", place.replace('`', "")),
+        };
+        out += &format!("- {place}{}\n", public(row.text(), project, work));
+    }
+    let said = |answer: &Option<Answer>| {
+        let text = answer.as_ref().map(|answer| answer.report(&work.ids));
+        public(&text.unwrap_or_default(), project, work)
+    };
+    out += &format!(
+        "\n**The fix**\n\n{}\n\n**The check**\n\n",
+        said(&work.fixer)
+    );
+    out += match work.checker.as_ref().is_some_and(|answer| answer.witnessed) {
+        true => "A second agent, which did not write this change, tried to break it.\n\n",
+        false => "The session reports this verdict of a second agent. The program did not see that agent.\n\n",
+    };
+    out + &said(&work.checker) + "\n\n<sub>Made with Found Issues.</sub>\n"
+}
+
+/// No folders of this computer, no keys, no mail to strangers, and no GitHub
+/// issue that closes by accident.
+fn public(text: &str, project: &Project, work: &Work) -> String {
+    harmless(text, project, work, quiet)
+}
+
+fn harmless(text: &str, project: &Project, work: &Work, quiet: fn(&str) -> String) -> String {
+    let mut text = clean_lines(text);
+    let home = env::home_dir().unwrap_or_default();
+    let folders = [
+        (work.second(), "."),
+        (work.folder.clone(), "."),
+        (work.origin.clone(), "."),
+        (project.root.clone(), "."),
+        (home, "~"),
+    ];
+    for (folder, short) in folders {
+        let folder = slashes(&folder);
+        if folder.len() > 3 {
+            // A Mac has two names for its temporary folders.
+            text = text.replace(&folder.replace('/', "\\"), short);
+            text = text.replace(&format!("/private{folder}"), short);
+            text = text.replace(&folder, short);
+            if let Some(other) = folder.strip_prefix("/private") {
+                text = text.replace(other, short);
+            }
+        }
+    }
+    let lines = text.lines().map(|line| match secret(line) {
+        true => "(left out, it looks like a key)".to_owned(),
+        false => quiet(line),
+    });
+    let mut out = String::new();
+    for line in lines {
+        if out.len() + line.len() > LONGEST {
+            out += "…";
+            break;
+        }
+        out += &line;
+        out.push('\n');
+    }
+    out.trim_end().to_owned()
+}
+
+fn clean_lines(text: &str) -> String {
+    text.lines().map(clean).collect::<Vec<_>>().join("\n")
+}
+
+/// The messages of the commits go out as well. The change stays the same.
+fn clean_messages(project: &Project, work: &Work) -> io::Result<()> {
+    let mut args = vec!["rev-list", "--reverse", "--topo-order"];
+    let own = work.own(project);
+    args.extend(own.iter().map(String::as_str));
+    let commits = git(&project.root, &args)?;
+    let mut new: Vec<(&str, String)> = Vec::new();
+    for commit in commits.lines() {
+        let show = |format| git(&project.root, &["show", "--no-patch", format, commit]);
+        let old = show("--format=%B")?;
+        let text = harmless(&old, project, work, |line| calling(line, None));
+        let parents = show("--format=%P")?;
+        let known = |parent: &str| new.iter().find(|(old, _)| *old == parent);
+        if text == clean_lines(&old).trim_end() && !parents.split(' ').any(|p| known(p).is_some()) {
+            continue;
+        }
+        let parents = parents.split_whitespace();
+        let parents: Vec<_> = parents
+            .map(|parent| known(parent).map_or(parent, |(_, new)| new))
+            .collect();
+        let who = show("--format=%an%n%ae%n%aI")?;
+        let made = git::commit(&project.root, &show("--format=%T")?, &parents, &text, &who)?;
+        new.push((commit, made));
+    }
+    let Some((old, last)) = new.last() else {
+        return Ok(());
+    };
+    let name = format!("refs/heads/{}", work.branch);
+    git(&project.root, &["update-ref", &name, last, old]).map(drop)
+}
+
+/// `@name` would send somebody a message, and "fixes #12" would close an issue.
+fn quiet(line: &str) -> String {
+    calling(line, Some("<!-- -->"))
+}
+
+/// Put something behind these signs, or leave the signs out.
+fn calling(line: &str, behind: Option<&str>) -> String {
+    let mut out = String::new();
+    let mut code = false;
+    let mut before = ' ';
+    let mut signs = line.chars().peekable();
+    while let Some(sign) = signs.next() {
+        out.push(sign);
+        code ^= sign == '`';
+        let after = signs.peek().copied().unwrap_or(' ');
+        let calls = match sign {
+            '@' => after.is_alphanumeric() && !before.is_alphanumeric(),
+            '#' => after.is_ascii_digit(),
+            _ => false,
+        };
+        match behind {
+            Some(text) if calls && !code => out.push_str(text),
+            None if calls => drop(out.pop()),
+            _ => (),
+        }
+        before = sign;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_way_to_write_an_address() {
+        for url in [
+            "https://github.com/a/b.git",
+            "https://token@github.com/a/b",
+            "git@github.com:a/b.git",
+            "ssh://git@github.com:22/a/b.git",
+            "ssh://git@ssh.github.com:443/a/b",
+            "git@github.com-work:a/b.git",
+            "work:a/b.git",
+        ] {
+            let known = Some(("github.com".to_owned(), "a/b".to_owned()));
+            assert_eq!(address(url), known, "{url}");
+        }
+        let own = Some(("git.example.org".to_owned(), "a/b".to_owned()));
+        assert_eq!(address("https://git.example.org/a/b"), own);
+        for url in ["/tmp/x.git", "../x", "file:///tmp/a/b", r"C:\a\b"] {
+            assert_eq!(address(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_report_calls_nobody_and_closes_nothing() {
+        assert_eq!(
+            quiet("fixes #12 for @ann, see `@x #3`, a@b.org and C# 5"),
+            "fixes #<!-- -->12 for @<!-- -->ann, see `@x #3`, a@b.org and C# 5"
+        );
+        // A commit message shows such signs as they are.
+        assert_eq!(calling("fixes #12, `@x`", None), "fixes 12, `x`");
+    }
+}

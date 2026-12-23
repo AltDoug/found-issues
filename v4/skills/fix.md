@@ -1,0 +1,17 @@
+---
+name: fix
+description: Solve recorded issues with a fix agent and an independent check agent, up to a pull request. Use when the user asks to fix an issue from the Found Issues list, to work through the list, or to correct a note, email or other text with the same two checks.
+---
+
+Use the `found-issues` command as the start of the session wrote it. If it wrote none, run `../../bin/found-issues` from the folder of this skill.
+
+**An issue from the list.** Run `found-issues fix start ID`. The answer names an agent, its model and a text. Start that agent with exactly that text, wait for it, and run the command in the last line of the answer. Go on like this: each answer says what comes next, up to `fix ship`. Don't solve, check or judge it yourself in between, and don't add to the text. If the host refuses a model, leave the model out and tell the user.
+
+- Several small text issues go together: `fix start ID ID ID`. Bugs go one by one.
+- "Fix the list": show the user what you would take first and in which order, then work through it one after the other. Leave out what waits for an answer.
+- An issue that is not in the list yet: record it first.
+- `fix` shows what is on its way, `fix stop ID` gives up.
+
+**At the end** tell the user in plain words what was wrong, what is different now, and the address of the pull request. If it waits for them, say why. If an answer asks you to show the change first, do that and wait for a yes. Record what the agents also noticed, if it is real and new.
+
+**A note, an email, or a file outside a project.** No list and no command. Start `found-issues:fixer` with the text, what seems wrong and where newer facts could be. Give its proposal, with the text before and after, to `found-issues:checker`. Show the user the result. Change a file only after a yes, and keep a copy of the old one. Never send, publish or save a message or a shared document: give the user the corrected text.

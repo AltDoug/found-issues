@@ -1,4 +1,4 @@
-//! Ask Git. Nothing here asks the user or waits without an end.
+//! Run Git. Nothing here asks the user or waits without an end.
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -148,6 +148,66 @@ pub fn git_exact(dir: &Path, args: &[&str]) -> io::Result<String> {
 /// The same for a question with a long list, inside a hook that has to be quick.
 pub fn git_quick(dir: &Path, args: &[&str], input: &str) -> io::Result<String> {
     local(dir, args, input, Duration::from_secs(1))
+}
+
+/// Make a commit, signed if the user signs. `who` can be somebody else: name,
+/// mail address and time, line by line.
+pub fn commit(
+    dir: &Path,
+    tree: &str,
+    parents: &[&str],
+    text: &str,
+    who: &str,
+) -> io::Result<String> {
+    let mut args = vec!["commit-tree", tree, "-m", text];
+    args.extend(parents.iter().flat_map(|parent| ["-p", parent]));
+    let signs = git(dir, &["config", "--type=bool", "commit.gpgSign"]);
+    if signs.is_ok_and(|answer| answer == "true") {
+        args.push("-S");
+    }
+    let mut command = command(dir, &args);
+    let names = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE"];
+    command.envs(names.into_iter().zip(who.lines()));
+    Ok(said("git", &run(command, "", USUAL)?)?
+        .trim_end()
+        .to_owned())
+}
+
+/// Put one file into a branch. No working folder is involved, so nothing of
+/// the user can get in. `scratch` is a free place for a file.
+pub fn put(
+    dir: &Path,
+    branch: &str,
+    file: (&str, &str),
+    text: &str,
+    scratch: &Path,
+) -> io::Result<()> {
+    let (path, data) = file;
+    let name = format!("refs/heads/{branch}");
+    let head = git(dir, &["rev-parse", "--verify", &name])?;
+    let blob = local(dir, &["hash-object", "-w", "--stdin"], data, USUAL)?;
+    let index = |args: &[&str]| {
+        let mut command = command(dir, args);
+        command.env("GIT_INDEX_FILE", scratch);
+        said("git", &run(command, "", USUAL)?)
+    };
+    let entry = format!("100644,{},{path}", blob.trim_end());
+    let tree = index(&["read-tree", &head])
+        .and_then(|_| index(&["update-index", "--add", "--cacheinfo", &entry]))
+        .and_then(|_| index(&["write-tree"]));
+    let _ = std::fs::remove_file(scratch);
+    let tree = tree?.trim_end().to_owned();
+    if tree == git(dir, &["rev-parse", &format!("{head}^{{tree}}")])? {
+        return Ok(());
+    }
+    let commit = commit(dir, &tree, &[&head], text, "")?;
+    git(dir, &["update-ref", &name, &commit, &head]).map(drop)
+}
+
+/// Anything that may talk to the server. It can also start the project's hooks.
+pub fn git_far(dir: &Path, args: &[&str], limit: Duration) -> io::Result<String> {
+    let out = run(command(dir, args), "", limit)?;
+    Ok(said("git", &out)?.trim_end().to_owned())
 }
 
 #[cfg(test)]
