@@ -1,0 +1,773 @@
+"""From the list to a pull request. The test plays both agents and GitHub."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import unittest
+
+from sandbox import BIN, Sandbox
+
+GH = '''#!/usr/bin/env python3
+import json, pathlib, sys
+here = pathlib.Path(__file__).parent
+args = sys.argv[1:]
+text = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+with (here / "calls").open("a") as file:
+    file.write(json.dumps([args, text]) + "\\n")
+answers = json.loads((here / "answers").read_text())
+key = args[-1] if args[0] == "api" else " ".join(args[:2])
+answer = answers.get(key)
+if answer is None:
+    sys.exit(f"HTTP 404: Not Found ({key})")
+print(answer if isinstance(answer, str) else json.dumps(answer))
+'''
+REPO = {"permissions": {"push": True}, "allow_auto_merge": True, "allow_squash_merge": True}
+URL = "https://github.com/o/r/pull/7"
+
+
+class Fixing(Sandbox):
+    def setUp(self):
+        super().setUp()
+        self.env["CLAUDECODE"] = "1"
+
+    # ---- the two agents and the host
+
+    def text(self, *args, cwd=None):
+        """What the agent gets: everything after the first line of the order."""
+        said = self.fi("fix", *args, cwd=cwd)
+        self.assertRegex(said, r"found-issues fix next \w{4}$")
+        return said
+
+    def copy(self, ident, check=False):
+        return self.root / f".claude/worktrees/found-issues-{ident}{'-check' if check else ''}"
+
+    def work(self, ident, message="Print the total", file="src/a.py", line=3, text="line three"):
+        path = self.copy(ident) / file
+        lines = path.read_text().split("\n")
+        lines[line - 1] = text
+        path.write_text("\n".join(lines))
+        self.commit(message, cwd=self.copy(ident))
+
+    def ended(self, kind, text, again=False):
+        """The host tells us that an agent has ended. The answer sends it back to work."""
+        data = {"hook_event_name": "SubagentStop", "cwd": str(self.root), "agent_type": f"found-issues:{kind}",
+                "last_assistant_message": text, "stop_hook_active": again}
+        done = self.run_in(self.root, BIN, "hook", input=json.dumps(data))
+        self.assertEqual((0, ""), (done.returncode, done.stderr))
+        return json.loads(done.stdout)["reason"] if done.stdout else None
+
+    def passed(self, *more, text="src/a.py:3 — prints nothing"):
+        """An issue whose fix has passed the check."""
+        ident = self.log(text, *more)
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        self.work(ident)
+        self.assertIsNone(self.ended("fixer", f"DONE {ident}: the total was never printed\nTest: tests/a.py"))
+        self.fi("fix", "next", ident)
+        self.assertIsNone(self.ended("checker", f"PASS {ident}: ran 9 inputs"))
+        self.assertIn(f"fix ship {ident}", self.fi("fix", "next", ident))
+        return ident
+
+    def age(self, ident):
+        """As if nobody had touched it for a long time."""
+        file = self.root / f".git/found-issues/work/{ident}.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "seen": 1}))
+
+    def push(self):
+        if self.git("remote"):
+            self.git("push", "-q", "origin", "main")
+
+    def github(self, **answers):
+        """A server, and a `gh` that knows it."""
+        server = self.base / "server.git"
+        self.git("clone", "-q", "--bare", self.root, server)
+        self.git("config", f"url.{server}.insteadOf", "https://github.com/o/r.git")
+        self.git("remote", "add", "origin", "https://github.com/o/r.git")
+        self.git("fetch", "-q")
+        self.bin = self.base / "gh"
+        self.bin.mkdir()
+        gh = self.bin / "gh"
+        gh.write_text(GH)
+        gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
+        self.env["PATH"] = os.pathsep.join([str(self.bin), self.env["PATH"]])
+        self.answers = {"repos/o/r": REPO, "pr create": URL, "pr merge": "", **answers}
+        self.answer()
+
+    def answer(self, **more):
+        self.answers.update({key.replace("_", " "): value for key, value in more.items()})
+        (self.bin / "answers").write_text(json.dumps(self.answers))
+
+    def calls(self, start):
+        lines = (self.bin / "calls").read_text().splitlines()
+        return [call for call in map(json.loads, lines) if " ".join(call[0]).startswith(start)]
+
+    def server_list(self, branch):
+        return self.git("show", f"{branch}:docs/found-issues.md", cwd=self.base / "server.git")
+
+
+class Way(Fixing):
+    def test_the_whole_way_with_one_correction(self):
+        ident = self.log("src/a.py:10 — prints nothing, should print the total")
+        self.commit("list")
+        (self.root / "src/a.py").write_text("unsaved work of the user\n" + (self.root / "src/a.py").read_text())
+        said = self.text("start", ident)
+        self.assertIn(f"Reserved {ident}.", said)
+        self.assertIn("agent `found-issues:fixer` with the model `haiku`", said)
+        self.assertIn("prints nothing, should print the total", said)
+        self.assertIn(f"cd '{self.copy(ident).as_posix()}' &&", said)
+        self.assertNotIn("unsaved", (self.copy(ident) / "src/a.py").read_text())
+        self.assertEqual(" M src/a.py\n", self.git("status", "--porcelain"))
+        self.assertIn(f"{ident}  [being fixed] src/a.py:10", self.fi("fix"))
+        self.assertIn("[being fixed]", self.fi())
+        # The agent hears no list and no reminders.
+        self.assertIsNone(self.hook("SubagentStart", agent_type="found-issues:fixer"))
+        self.work(ident)
+        self.assertIsNone(self.committed(command=f"cd '{self.copy(ident)}' && git commit -m x"))
+        self.ended("fixer", f"DONE {ident}: fixed")
+        said = self.text("next", ident)
+        self.assertIn("agent `found-issues:checker` with the model `opus`", said)
+        self.assertNotIn("DONE", said)
+        self.assertEqual("line three", (self.copy(ident, True) / "src/a.py").read_text().split("\n")[2])
+        self.ended("checker", f"**FIX {ident}:** the empty list still prints nothing\n\nExpected 0.")
+        said = self.text("next", ident)
+        self.assertIn("with the model `sonnet`", said)
+        self.assertIn("Expected 0.", said)
+        self.work(ident, "Print 0 for an empty list", text="line zero")
+        self.ended("fixer", f"DONE {ident}: also for an empty list")
+        self.text("next", ident)
+        self.assertEqual("line zero", (self.copy(ident, True) / "src/a.py").read_text().split("\n")[2])
+        self.ended("checker", f"PASS {ident}: ran it\n\nALSO SEEN: src/b.py:4 has the same loop")
+        said = self.fi("fix", "next", ident)
+        self.assertIn("src/b.py:4 has the same loop", said)
+        self.assertIn(f"found-issues fix ship {ident}", said)
+
+    def test_a_second_objection_ends_it(self):
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        for text in ("one", "two"):
+            self.work(ident, text=text)
+            self.ended("fixer", f"DONE {ident}: x")
+            self.fi("fix", "next", ident)
+            self.ended("checker", f"FIX {ident}: still wrong, {text}")
+            said = self.fi("fix", "next", ident)
+        self.assertIn("still wrong, two", said)
+        self.assertIn("stays open", said)
+        self.assertFalse(self.copy(ident).exists() or self.copy(ident, True).exists())
+        self.assertEqual("* main\n", self.git("branch"))
+        self.assertIn("[tried without success]", self.fi())
+        # Not again by itself, but if the user wants it.
+        self.fi("settings", "auto-fix", "on")
+        self.assertIn("tried before", self.refused("fix", "start", ident, "--auto"))
+        self.fi("fix", "start", ident)
+
+    def test_an_agent_that_stops_too_early_is_sent_back_once(self):
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.assertIn("no commit and no answer", self.ended("fixer", "I looked around."))
+        self.assertIsNone(self.ended("fixer", "I looked around.", again=True))
+        (self.copy(ident) / "src/new.py").write_text("x\n")
+        self.assertIn("?? src/new.py", self.ended("fixer", f"DONE {ident}: x"))
+        self.assertIn("no commit on fix/", self.refused("fix", "next", ident))
+        (self.copy(ident) / "src/a.py").write_text("x\n")
+        self.assertIn("changes without a commit", self.refused("fix", "next", ident))
+        self.commit("Fix it", cwd=self.copy(ident))
+        self.fi("fix", "next", ident)
+        self.assertIn(f"verdict is missing for: {ident}", self.ended("checker", "Looks good."))
+        self.assertIn("no verdict for", self.refused("fix", "next", ident))
+        self.fi("fix", "next", ident, "pass", "looks good")
+
+    def test_already_solved_and_only_the_user_knows(self):
+        gone, choice = self.log("src/a.py:3 — crashes"), self.log("src/b.py:3 — the price is old")
+        self.commit("list")
+        self.fi("fix", "start", gone, choice)
+        self.ended("fixer", f"GONE {gone}: `a.py 0` prints 0 since March\nASK {choice}: 10 or 12 dollars?")
+        said = self.text("next", gone)
+        self.assertIn("Nothing was changed.", said)
+        self.assertIn(f"About {gone} the author says that this problem no longer exists: `a.py 0` prints 0", said)
+        self.assertIn(f"PASS {gone}, PASS {choice}", said)
+        self.ended("checker", f"PASS {gone} ran it\nPASS {choice} nothing in the project says it")
+        said = self.fi("fix", "next", choice)
+        self.assertIn(f"Closed {gone}", said)
+        self.assertIn("Question for the user: 10 or 12 dollars?", self.fi("show", choice))
+        self.assertIn("prints 0 since March", self.fi("show", gone))
+        self.assertIn("No fix is on its way", self.fi("fix"))
+        self.assertIn("The question: 10 or 12 dollars?", said)
+        self.assertIn("waits for the user's word: 10 or 12", self.refused("fix", "start", choice))
+        self.fi("answer", choice, "12 dollars")
+        self.assertIn("The user decided: 12 dollars", self.fi("fix", "start", choice))
+
+    def test_what_cannot_be_done_here_is_no_attempt(self):
+        one, two = self.log("src/a.py:3 — one"), self.log("src/b.py:3 — two")
+        self.commit("list")
+        self.fi("fix", "start", one, two)
+        self.work(two, file="src/b.py") if self.copy(two).exists() else self.work(one, file="src/b.py")
+        self.ended("fixer", f"BLOCKED {one}: needs a printer\nDONE {two}: ok")
+        said = self.text("next", two)
+        self.assertIn("needs a printer", said)
+        self.assertNotIn(f"PASS {one}", said)
+        self.assertNotIn("being checked", [line for line in self.fi().split("\n") if line.startswith(one)][0])
+
+    def test_one_of_several_fails_and_the_others_are_free_again(self):
+        one, two = self.log("src/a.py:3 — one"), self.log("src/b.py:3 — two")
+        self.commit("list")
+        self.fi("fix", "start", one, two)
+        for text in ("1", "2"):
+            self.work(one, text=text)
+            self.ended("fixer", f"DONE {one}: x\nDONE {two}: x")
+            self.fi("fix", "next", one)
+            self.ended("checker", f"PASS {one}\nFIX {two}: no")
+            said = self.fi("fix", "next", one)
+        self.assertIn(f"{two} stays open", said)
+        self.assertIn(f"found-issues fix start {one}", said)
+        self.fi("fix", "start", one)
+
+    def test_a_change_after_the_check_needs_another_check(self):
+        ident = self.passed()
+        self.work(ident, "Sneak in", text="something else")
+        self.assertIn("not the change that was checked", self.refused("fix", "ship", ident))
+        self.assertIn("needs another one", self.text("next", ident))
+
+    def test_what_the_agent_did_to_the_list_is_undone(self):
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.fi("close", ident, cwd=self.copy(ident))
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        text = (self.copy(ident, True) / "docs/found-issues.md").read_text(encoding="utf-8")
+        self.assertEqual(1, text.count("- [open]"))
+
+
+    def test_a_command_inside_a_copy_uses_the_list_of_the_project(self):
+        ident = self.passed()
+        (self.copy(ident) / "src/new.py").write_text("one\ntwo\n")
+        for text in ("src/b.py:4 — one", "src/new.py:2 — two", f"{self.copy(ident)}/src/c.py:5 — three"):
+            self.log(text, cwd=self.copy(ident))
+        self.assertEqual(["src/a.py", "src/b.py", "src/c.py", "src/new.py"], sorted(row["path"] for row in self.rows()))
+        self.assertIn("4 open", self.fi(cwd=self.copy(ident)))
+        self.fi("fix", "ship", ident, "--apply", cwd=self.copy(ident))
+        self.assertIn("3 open", self.fi())
+
+
+class Starting(Fixing):
+    def test_only_one_session_gets_it(self):
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        said = self.refused("fix", "start", ident)
+        self.assertIn("being fixed right now", said)
+        self.assertIn("Stopped", self.fi("fix", "stop", ident))
+        self.assertEqual("* main\n", self.git("branch"))
+        self.fi("fix", "start", ident)
+
+    def test_a_checked_change_waits_for_the_user_as_long_as_it_takes(self):
+        ident = self.passed()
+        self.assertIn("Nothing was published", self.fi("fix", "ship", ident))
+        self.age(ident)
+        self.assertIn("[checked, not published]", self.fi("list"))
+        # It doesn't hold up the others.
+        self.fi("settings", "auto-fix", "on")
+        self.assertIn("Auto-fix is on", self.fi("log", "src/b.py:3 — two"))
+        self.assertIn("is in this branch now", self.fi("fix", "ship", ident, "--apply"))
+
+    def test_the_default_branch_comes_from_the_server(self):
+        self.git("branch", "-qm", "trunk")
+        self.github()
+        self.git("remote", "set-head", "origin", "--delete")
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.git("switch", "-qc", "feature")
+        (self.root / "src/c.py").write_text("nobody has seen this\n")
+        self.commit("feature")
+        said = self.fi("fix", "start", ident)
+        self.assertIn("made from trunk at", said)
+        self.fi("fix", "stop", ident)
+        # Without an answer it must not take the user's own branch.
+        self.git("remote", "set-head", "origin", "--delete")
+        self.git("config", "remote.origin.url", "https://github.com/o/gone.git")
+        self.git("config", "url./nowhere/.insteadOf", "https://github.com/o/gone.git")
+        self.assertIn("which branch is the default one", self.refused("fix", "start", ident))
+
+    def test_a_project_in_a_part_of_the_repository(self):
+        part = self.root / "app"
+        (part / "src").mkdir(parents=True)
+        (part / "src/a.py").write_text("one\ntwo\nthree\n")
+        (part / "docs").mkdir()
+        (part / "docs/found-issues.md").write_text("# Found issues\n", encoding="utf-8")
+        ident = self.log("src/a.py:2 — wrong", cwd=part)
+        self.commit("app")
+        said = self.fi("fix", "start", ident, cwd=part)
+        self.assertIn(f"cd '{self.copy(ident).as_posix()}/app' &&", said)
+        self.assertIn(f"a part of the repository in '{self.copy(ident).as_posix()}'", said)
+        self.work(ident, file="app/src/a.py", line=2)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.assertIn(f"cd '{self.copy(ident, True).as_posix()}/app' &&", self.fi("fix", "next", ident, cwd=part))
+
+    def test_a_reservation_ends_by_itself(self):
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.age(ident)
+        self.assertIn("No fix is on its way", self.fi("fix"))
+        self.assertFalse(self.copy(ident).exists())
+        self.fi("fix", "start", ident)
+
+    def test_code_that_is_not_on_the_default_branch_waits(self):
+        self.git("switch", "-qc", "feature")
+        (self.root / "src/new.py").write_text("one\ntwo\n")
+        path = self.root / "src/a.py"
+        path.write_text(path.read_text().replace("line 20", "line twenty"))
+        new, changed, same = (self.log(text) for text in (
+            "src/new.py:1 — x", "src/a.py:21 — y", "src/a.py:3 — z"))
+        self.commit("feature")
+        for ident in (new, changed):
+            self.assertIn("not on main yet", self.refused("fix", "start", ident))
+        self.assertIn("from main at", self.fi("fix", "start", same))
+
+    def test_already_solved_on_the_default_branch(self):
+        ident = self.log("src/a.py:3 — x")
+        self.commit("list")
+        self.git("switch", "-qc", "feature")
+        self.git("switch", "-q", "main")
+        self.fi("close", ident)
+        self.commit("fix")
+        self.git("switch", "-q", "feature")
+        self.assertIn("already solved on main", self.refused("fix", "start", ident))
+
+    def test_nothing_starts_from_a_copy_or_without_git(self):
+        ident = self.log("src/a.py:3 — x")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.assertIn("copy of another fix", self.refused("fix", "start", ident, cwd=self.copy(ident)))
+        folder = self.base / "notes"
+        folder.mkdir()
+        other = self.log("letter — old date", cwd=folder)
+        self.assertIn("not in Git", self.refused("fix", "start", other, cwd=folder))
+
+    def test_codex_reads_the_guide_from_a_file(self):
+        del self.env["CLAUDECODE"]
+        self.env["CODEX_THREAD_ID"] = "x"
+        ident = self.log("src/a.py:3 — x")
+        self.commit("list")
+        said = self.fi("fix", "start", ident)
+        self.assertIn("Start a new subagent and give it exactly", said)
+        self.assertRegex(said, r"Read \S*agents/fixer.md\S* and follow it")
+        self.fi("fix", "stop", ident)
+        self.fi("settings", "fix-model", "gpt-6.2-sol medium")
+        self.assertIn("with the model `gpt-6.2-sol` and the effort `medium`", self.fi("fix", "start", ident))
+
+
+class ByItself(Fixing):
+    def test_a_new_issue_is_offered_only_if_the_user_wants_it(self):
+        self.assertNotIn("Auto-fix", self.fi("log", "src/a.py:3 — one"))
+        self.fi("settings", "auto-fix", "on")
+        said = self.fi("log", "src/a.py:30 — two")
+        ident = said.split()[1].rstrip(":")
+        self.assertIn(f"found-issues fix start {ident} --auto", said)
+        self.assertNotIn("Auto-fix", self.fi("log", "src/a.py:20 — urgent", "--critical"))
+        self.assertIn("in the background", self.fi("fix", "start", ident, "--auto"))
+        # One at a time, never from inside a fix, and not without a person.
+        self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:3 — three"))
+        self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:4 — four", cwd=self.copy(ident)))
+        self.fi("fix", "stop", ident)
+        self.env["CLAUDE_CODE_ENTRYPOINT"] = "sdk-cli"
+        self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:5 — five"))
+        self.assertIn("nobody is here", self.refused("fix", "start", ident, "--auto"))
+
+    def test_two_sessions_start_only_one_automatic_fix(self):
+        self.fi("settings", "auto-fix", "on")
+        ids = [self.log(f"src/{name}.py:3 — {name}") for name in "abc"]
+        self.commit("list")
+        with ThreadPoolExecutor(3) as pool:
+            done = list(pool.map(lambda ident: self.run_in(None, BIN, "fix", "start", ident, "--auto"), ids))
+        self.assertEqual([0, 2, 2], sorted(one.returncode for one in done))
+        self.assertIn('"fixes":1', (self.root / ".git/found-issues/today.json").read_text())
+
+    def test_a_fix_never_starts_another_one(self):
+        self.github()
+        self.fi("settings", "auto-fix", "on")
+        ident = self.passed()
+        self.fi("fix", "ship", ident)
+        self.assertIn("Auto-fix is on", self.fi("log", "src/b.py:3 — three"))
+        # The same file would lead to a conflict until the first change is merged.
+        said = self.fi("log", "src/a.py:20 — four")
+        self.assertNotIn("Auto-fix", said)
+        four = said.split()[1].rstrip(":")
+        self.assertIn("not merged yet", self.refused("fix", "start", four, "--auto"))
+        self.git("push", "-q", "origin", f"origin/fix/prints-nothing-{ident}:main")
+        self.git("fetch", "-q")
+        self.assertIn("Auto-fix is on", self.fi("log", "src/a.py:21 — five"))
+
+    def test_what_the_agents_noticed_waits_for_the_user(self):
+        self.fi("settings", "auto-fix", "on")
+        ident = self.log("src/a.py:3 — one")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x\n\nALSO SEEN: src/b.py:7 has the same loop")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}")
+        self.fi("fix", "next", ident)
+        self.fi("fix", "ship", ident, "--apply")
+        self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:7 — the same loop"))
+
+    def test_the_daily_limit(self):
+        self.fi("settings", "auto-fix", "on")
+        self.fi("settings", "daily-limit", "1")
+        one, two = self.log("src/a.py:3 — one"), self.log("src/b.py:3 — two")
+        self.commit("list")
+        self.fi("fix", "start", one, "--auto")
+        self.fi("fix", "stop", one)
+        self.assertIn("daily limit of 1", self.refused("fix", "start", two, "--auto"))
+        self.assertFalse(self.copy(two).exists())
+        self.fi("fix", "start", two)
+
+    def test_settings_are_shown_and_checked(self):
+        said = self.fi("settings")
+        for line in ("Auto-fix: off", "Auto-merge: off", "Model for fixes: auto (now Haiku", "Daily limit: 3"):
+            self.assertIn(line, said)
+        self.fi("settings", "check-model", "sonnet", "xhigh")
+        self.fi("settings", "auto-fix", "on", "--everywhere")
+        said = self.fi("settings")
+        self.assertIn("Model for checks: sonnet xhigh, chosen for this project", said)
+        self.assertIn("Auto-fix: on\n", said)
+        for wrong in (("auto-fix", "maybe"), ("check-model", "gpt"), ("daily-limit", "0"), ("speed", "default")):
+            self.assertIn("no such setting", self.refused("settings", *wrong))
+        ident = self.log("src/a.py:3 — x")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.assertIn("model `sonnet` and the effort `xhigh`", self.fi("fix", "next", ident))
+
+
+class WithoutGitHub(Fixing):
+    def test_the_user_sees_it_first(self):
+        ident = self.passed()
+        said = self.fi("fix", "ship", ident)
+        self.assertIn("no server called origin", said)
+        self.assertIn("src/a.py | 2 +-", said)
+        self.assertNotIn("line three", (self.root / "src/a.py").read_text())
+        said = self.fi("fix", "ship", ident, "--apply")
+        self.assertIn(f"Closed {ident}", said)
+        self.assertIn("line three", (self.root / "src/a.py").read_text())
+        self.assertEqual("* main\n", self.git("branch"))
+        self.assertEqual(" M docs/found-issues.md\n", self.git("status", "--porcelain"))
+
+    def test_a_conflict_with_the_users_work_changes_nothing(self):
+        ident = self.passed()
+        path = self.root / "src/a.py"
+        path.write_text(path.read_text().replace("line 3\n", "line drei\n"))
+        self.commit("work")
+        before = self.git("rev-parse", "HEAD")
+        self.assertIn("still on the branch fix/", self.refused("fix", "ship", ident, "--apply"))
+        self.assertEqual((before, ""), (self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")))
+
+
+@unittest.skipIf(sys.platform == "win32", "the stand-in for gh is a script")
+class Shipping(Fixing):
+    CHECKS = {"protected": True, "protection": {"required_status_checks": {"contexts": ["ci"]}}}
+
+    def test_a_pull_request_closes_the_entry(self):
+        self.github()
+        ident = self.passed()
+        said = self.fi("fix", "ship", ident)
+        self.assertIn(f"Pull request for {ident}: {URL}\nIt waits for the user to merge it.", said)
+        (args, body), = self.calls("pr create")
+        self.assertEqual("Print the total", args[args.index("--title") + 1])
+        self.assertEqual("main", args[args.index("--base") + 1])
+        self.assertEqual("github.com/o/r", args[args.index("--repo") + 1])
+        branch = args[args.index("--head") + 1]
+        self.assertEqual(f"fix/prints-nothing-{ident}", branch)
+        self.assertIn("- `src/a.py:3`: prints nothing", body)
+        self.assertIn("the total was never printed", body)
+        self.assertIn("ran 9 inputs", body)
+        self.assertIn("A second agent, which did not write this change", body)
+        self.assertIn("- [fixed]", self.server_list(branch))
+        self.assertEqual([], self.calls("pr merge"))
+        # Nothing is left behind here.
+        self.assertFalse(self.copy(ident).exists() or self.copy(ident, True).exists())
+        self.assertEqual("* main\n", self.git("branch"))
+        self.assertIn(f"[solved in {URL}]", self.fi())
+        self.assertIn("already solved in", self.refused("fix", "start", ident))
+        self.git("merge", "-q", f"origin/{branch}")
+        self.assertEqual("No open issues.", self.fi())
+        self.assertIn("No fix is on its way", self.fi("fix"))
+
+    def test_the_title_names_the_fix_and_not_its_test(self):
+        self.github()
+        one, two = self.log("src/a.py:3 — one"), self.log("src/b.py:3 — two")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", one, two)
+        (self.copy(one) / "tests").mkdir()
+        (self.copy(one) / "tests/a.py").write_text("x\n")
+        self.commit("Add a test", cwd=self.copy(one))
+        self.work(one, "Print the sum")
+        self.work(one, "Print more", file="src/b.py")
+        self.ended("fixer", f"DONE {one}: x\nDONE {two}: x")
+        self.fi("fix", "next", one)
+        self.ended("checker", f"PASS {one}\nPASS {two}\n\n**ALSO SEEN:**\n- `src/c.py:1`: odd")
+        self.assertIn("log`:\n- `src/c.py:1`: odd\n", self.fi("fix", "next", one))
+        self.fi("fix", "ship", two)
+        (args, _), = self.calls("pr create")
+        self.assertEqual("Print the sum (and 1 more)", args[args.index("--title") + 1])
+
+    def test_a_new_entry_travels_with_the_fix(self):
+        self.github()
+        self.git("switch", "-qc", "feature")
+        (self.root / "src/c.py").write_text("feature\n")
+        self.commit("feature")
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.fi("fix", "start", ident)
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: x")
+        self.fi("fix", "next", ident)
+        self.assertNotIn("Commit", self.fi("fix", "ship", ident))
+        self.assertEqual("", self.git("status", "--porcelain"))
+        self.assertFalse(self.list.exists())
+        self.assertNotIn("in no branch", self.hook("SessionStart"))
+        # It is merged, and then comes to this branch without a conflict.
+        branch = f"fix/prints-nothing-{ident}"
+        self.git("push", "-q", "origin", f"origin/{branch}:main", f":{branch}")
+        self.git("fetch", "-q", "--prune")
+        self.assertNotIn("in no branch", self.hook("SessionStart"))
+        self.git("merge", "-q", "--no-edit", "origin/main")
+        self.assertEqual(["fixed"], [row["status"] for row in self.rows()])
+
+    def test_a_rejected_pull_request_brings_a_new_entry_back(self):
+        self.github()
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: x")
+        self.fi("fix", "next", ident)
+        said = self.fi("fix", "ship", ident)
+        self.assertIn(f"{ident} is now in the list of that branch only. Commit docs/found-issues.md here", said)
+        self.commit("moved")
+        self.assertNotIn("in no branch", self.hook("SessionStart"))
+        self.git("push", "-q", "origin", f":fix/prints-nothing-{ident}")
+        self.git("push", "-q", "origin", "main")
+        file, = (self.root / ".git/found-issues").glob("new.json")
+        file.write_text(json.dumps([{**kept, "gone": 1} for kept in json.loads(file.read_text())]))
+        self.assertIn(f"in no branch: {ident}", self.hook("SessionStart"))
+        self.fi("restore", ident)
+        self.assertIn("1 open", self.fi())
+
+    def test_auto_merge_only_if_everything_holds(self):
+        self.github(**{"repos/o/r/branches/main": self.CHECKS})
+        self.fi("settings", "auto-merge", "on")
+        ident = self.passed()
+        self.assertIn("GitHub merges it when its checks have passed", self.fi("fix", "ship", ident))
+        (args, _), = self.calls("pr merge")
+        head = self.git("rev-parse", f"origin/fix/prints-nothing-{ident}").strip()
+        self.assertEqual(["pr", "merge", URL, "--auto", "--squash", "--match-head-commit", head], args)
+
+    def test_auto_merge_says_what_is_missing(self):
+        self.github(**{"repos/o/r/rules/branches/main": []})
+        self.fi("settings", "auto-merge", "on")
+        ident = self.passed()
+        self.assertIn("requires no check for changes to main", self.fi("fix", "ship", ident))
+        rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci"}]}}]
+        self.answers["repos/o/r/rules/branches/main"] = rules
+        self.answer()
+        for step, (message, why) in enumerate((
+                ("PERSON: the project wants a person", "the project wants a person"), ("", "changes src/auth/x.py"),
+                ("", "changes existing tests in tests/x.py"))):
+            text = f"src/b.py:{step + 3} — number {step}"
+            ident = self.log(text)
+            self.commit("list")
+            self.push()
+            self.fi("fix", "start", ident)
+            if step:
+                folder = self.copy(ident) / why.split()[-1]
+                self.assertTrue(folder.exists())
+                folder.write_text("changed\n")
+                self.commit("Change", cwd=self.copy(ident))
+            else:
+                self.work(ident)
+                for name in ("src/auth/x.py", "tests/x.py"):
+                    (self.root / name).parent.mkdir()
+                    (self.root / name).write_text("one\n")
+                self.commit("more files")
+                self.git("push", "-q", "origin", "main")
+            self.ended("fixer", f"DONE {ident}: x")
+            self.fi("fix", "next", ident)
+            self.ended("checker", f"PASS {ident}: x\n{message}")
+            self.fi("fix", "next", ident)
+            self.assertIn(why, self.fi("fix", "ship", ident))
+        self.assertEqual([], self.calls("pr merge"))
+
+    def test_a_verdict_that_nobody_saw_never_merges(self):
+        self.github(**{"repos/o/r/branches/main": self.CHECKS})
+        self.fi("settings", "auto-merge", "on")
+        ident = self.log("src/a.py:3 — x")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.work(ident)
+        self.fi("fix", "next", ident)
+        self.fi("fix", "next", ident, "pass", "it said PASS")
+        self.assertIn("only the session itself", self.fi("fix", "ship", ident))
+        (_, body), = self.calls("pr create")
+        self.assertIn("The program did not see that agent", body)
+
+    def test_the_session_can_not_overrule_the_check_agent(self):
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"FIX {ident}: still prints nothing")
+        self.assertIn("still prints nothing", self.refused("fix", "next", ident, "pass", "looks fine to me"))
+        self.assertIn("objected", self.fi("fix", "next", ident, "fix", "it says"))
+
+    def test_a_host_without_names_for_agents_never_merges(self):
+        self.github(**{"repos/o/r/branches/main": self.CHECKS})
+        self.fi("settings", "auto-merge", "on")
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.work(ident)
+        self.fi("fix", "next", ident)
+        data = {"hook_event_name": "SubagentStop", "cwd": str(self.root), "agent_type": "explorer",
+                "last_assistant_message": f"PASS {ident}: a summary"}
+        self.run_in(self.root, BIN, "hook", "codex", input=json.dumps(data))
+        self.fi("fix", "next", ident)
+        self.assertIn("only the session itself reported", self.fi("fix", "ship", ident))
+        self.assertEqual([], self.calls("pr merge"))
+
+    def test_a_failure_on_the_way_loses_nothing(self):
+        self.github()
+        ident = self.passed()
+        hook = self.base / "server.git/hooks/pre-receive"
+        hook.write_text("#!/bin/sh\necho 'no pushes today' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertIn("no pushes today", self.refused("fix", "ship", ident))
+        hook.unlink()
+        self.answer(pr_create=None)
+        self.assertIn("404", self.refused("fix", "ship", ident))
+        self.answer(pr_list=URL)
+        self.assertIn(URL, self.fi("fix", "ship", ident))
+        branch = f"fix/prints-nothing-{ident}"
+        self.assertEqual(2, len(self.git("log", "--format=%s", f"main..origin/{branch}").splitlines()))
+
+    def test_a_rejected_pull_request_allows_a_new_try(self):
+        self.github()
+        ident = self.passed()
+        self.fi("fix", "ship", ident)
+        self.answer(pr_view="CLOSED")
+        self.fi("fix", "start", ident)
+        self.work(ident, text="another way")
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: x")
+        self.fi("fix", "next", ident)
+        self.assertIn(URL, self.fi("fix", "ship", ident))
+        self.assertIn("another way", self.git("show", f"origin/fix/prints-nothing-2-{ident}:src/a.py"))
+
+    def test_no_folder_no_key_and_no_stranger_in_the_pull_request(self):
+        self.github()
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.work(ident)
+        key = "ghp_" + "a1B2" * 9
+        self.ended("fixer", f"DONE {ident}: see {self.copy(ident)}/src/a.py and {self.base}/home/x\n"
+                            f"Token {key}\nFixes #12, thanks @ann\nALSO SEEN: more")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: ran {self.copy(ident, True)}/src/a.py")
+        self.fi("fix", "next", ident)
+        self.fi("fix", "ship", ident)
+        (_, body), = self.calls("pr create")
+        for wrong in (str(self.base), key, "#12", "@ann", "ALSO SEEN"):
+            self.assertNotIn(wrong, body)
+        self.assertIn("see ./src/a.py and ~/x", body)
+        self.assertIn("ran ./src/a.py", body)
+
+    def test_a_private_list_stays_private(self):
+        self.fi("settings", "list", "private")
+        self.github()
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.fi("fix", "start", ident)
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: x")
+        self.fi("fix", "next", ident)
+        # It is not solved before the pull request is merged.
+        self.assertIn("stays in the private list", self.fi("fix", "ship", ident))
+        branch = f"fix/prints-nothing-{ident}"
+        self.assertEqual("src/a.py\n", self.git("diff", "--name-only", f"main..origin/{branch}"))
+        self.assertIn(f"[solved in {URL}]", self.fi("list"))
+        self.fi("settings", "auto-fix", "on")
+        self.assertNotIn("Auto-fix", self.fi("log", "src/a.py:9 — the same file"))
+        self.git("merge", "-q", "--squash", f"origin/{branch}")
+        self.git("commit", "-qm", "squash")
+        self.git("push", "-q", "origin", "main", f":{branch}")
+        self.git("fetch", "-qp")
+        self.assertIn("1 open", self.hook("SessionStart"))
+        self.assertIn(f"{ident}", self.fi("list", "--closed"))
+        self.assertIn("No fix is on its way", self.fi("fix"))
+
+    def test_a_rejected_pull_request_leaves_a_private_entry_open(self):
+        self.fi("settings", "list", "private")
+        self.github()
+        ident = self.passed()
+        self.fi("fix", "ship", ident)
+        self.assertIn("already solved in", self.refused("fix", "start", ident))
+        self.answer(pr_view="CLOSED")
+        self.fi("fix", "start", ident)
+
+    def test_commit_messages_are_as_clean_as_the_pull_request(self):
+        self.github()
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        key = "ghp_" + "a1B2" * 9
+        self.work(ident, "Print the total", text="one")
+        self.work(ident, f"Print more\n\nTried in {self.copy(ident)}\n{key}\nthanks @ann, fixes #12", text="two")
+        self.work(ident, "Print all", text="three")
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: x")
+        self.fi("fix", "next", ident)
+        before = self.git("log", "--format=%an %ae %aI", f"fix/prints-nothing-{ident}")
+        self.fi("fix", "ship", ident)
+        branch = f"origin/fix/prints-nothing-{ident}"
+        said = self.git("log", "--format=%B", f"origin/main..{branch}")
+        for wrong in (str(self.base), key, "#12", "@ann"):
+            self.assertNotIn(wrong, said)
+        self.assertIn("Tried in .\n", said)
+        self.assertEqual(4, len(self.git("log", "--format=%h", f"origin/main..{branch}").split()))
+        self.assertIn(before, self.git("log", "--format=%an %ae %aI", branch))
+        self.assertIn("three", self.git("show", f"{branch}:src/a.py"))
+
+    def test_the_list_that_goes_out_is_the_one_that_was_there(self):
+        self.github(**{"repos/o/r/branches/main": self.CHECKS})
+        self.fi("settings", "auto-merge", "on")
+        other = self.log("src/b.py:3 — of somebody else")
+        ident = self.passed()
+        path = self.copy(ident) / "docs/found-issues.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("- [open]", "- [fixed]"), encoding="utf-8")
+        self.commit("Change the list", cwd=self.copy(ident))
+        self.fi("fix", "ship", ident)
+        lines = self.server_list(f"fix/prints-nothing-{ident}").splitlines()
+        self.assertEqual(2, len([line for line in lines if line.startswith("- [")]))
+        self.assertIn("of somebody else", next(line for line in lines if line.startswith("- [open]")), other)
+
+
+if __name__ == "__main__":
+    unittest.main()

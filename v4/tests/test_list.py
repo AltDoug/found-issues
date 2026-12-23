@@ -170,7 +170,7 @@ class Reading(Sandbox):
         self.fi("later", later, "not now")
         out = self.fi().split("\n")
         self.assertEqual("3 open · 1 waits for the user's answer · 1 for later", out[0])
-        self.assertEqual([urgent, normal, asks], [line.split()[0] for line in out[1:]])
+        self.assertEqual([urgent, normal, asks], [line.split()[0] for line in out[1:4]])
         self.assertIn("[critical]", out[1])
         self.assertIn("1 later\n" + later, self.fi("list", "--later"))
         self.assertIn("Question for the user: Keep [or remove] it?", self.fi("show", asks))
@@ -189,7 +189,7 @@ class Reading(Sandbox):
         out = self.fi()
         self.assertIn("60 more", out)
         self.assertLess(len(out), 9000)
-        self.assertEqual(101, len(self.fi("list", "--all").split("\n")))
+        self.assertEqual(102, len(self.fi("list", "--all").split("\n")))
 
     def test_every_way_to_name_a_file(self):
         self.log("src/a.py:3 — one")
@@ -397,7 +397,7 @@ class Merging(Sandbox):
         self.write(["# Found issues", "", *lines])
         self.assertIn("no double entry", self.fi("merge"))
         self.assertEqual(lines, self.lines())
-        ids = [line.split()[0] for line in self.fi().split("\n")[1:]]
+        ids = [line.split()[0] for line in self.fi().split("\n")[1:-1]]
         self.assertEqual(6, len(set(ids)))
         self.assertIn("3 open for src/a.py", self.fi("list", "src/a.py"))
         for ident in ids:

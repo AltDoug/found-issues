@@ -353,6 +353,13 @@ pub fn single(data: &str, id: &str) -> String {
     text(&parts(data, |other| other == id).0, ending(data))
 }
 
+/// The list without this entry and its notes.
+pub fn without(data: &str, id: &str) -> String {
+    let (mut all, _) = parts(data, |other| other == id);
+    all.retain(|part| part.id.as_deref() != Some(id));
+    text(&all, ending(data))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

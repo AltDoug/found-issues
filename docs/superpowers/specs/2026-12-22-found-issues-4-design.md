@@ -215,7 +215,7 @@ a time per project. A fix never starts another fix. Unattended command-line runs
 | Session start, after compaction | yes | yes | The list is not off |
 | Start of a subagent | yes | yes | Same, recording part only |
 | `git commit` | only for this command | to be measured, Codex can't filter by command | The commit changed the lines of an open issue that is still open |
-| The check agent ends | only for this agent | if the host supports it | Never. It saves the verdict |
+| One of our two agents ends | only for these | for every agent, but such a verdict never merges by itself | The answer or a commit is missing. Then it asks the agent once. Otherwise it saves the answer |
 | Every other command, reading, editing, end of a turn, branch deletion | no | no | — |
 
 One start takes about 4 ms. An error in a hook never blocks the user's work. The filter

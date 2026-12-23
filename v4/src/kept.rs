@@ -59,13 +59,17 @@ fn change(project: &Project, edit: impl FnOnce(&mut Vec<Kept>)) {
 }
 
 pub fn add(project: &Project, line: &str) {
+    // Empty without a branch. It then counts as gone.
+    add_for(project, line, &project.branch().unwrap_or_default());
+}
+
+pub fn add_for(project: &Project, line: &str, branch: &str) {
     let Some(list) = project.list_in_git() else {
         return;
     };
     let new = Kept {
         list,
-        // Empty without a branch. It then counts as gone.
-        branch: project.branch().unwrap_or_default(),
+        branch: branch.to_owned(),
         line: line.to_owned(),
         gone: 0,
     };

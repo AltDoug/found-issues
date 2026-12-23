@@ -2,10 +2,11 @@
 //! Be generous with the spelling and strict with what ends up in the list.
 use crate::name::me;
 use crate::project::{real, slashes, Project};
+use crate::work::COPIES;
 use reader::parse;
 use std::fs;
 use std::io;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 pub const HOW: &str = "log 'path/file:line — what happens, and what should happen'";
 const LONGEST: usize = 2000;
@@ -34,7 +35,7 @@ pub fn hidden(c: char) -> bool {
 }
 
 /// Keys and tokens with a well-known shape. The list is part of the project.
-fn secret(text: &str) -> bool {
+pub fn secret(text: &str) -> bool {
     const STARTS: [&str; 16] = [
         "ghp_",
         "gho_",
@@ -133,14 +134,21 @@ pub fn file(project: &Project, cwd: &Path, word: &str) -> io::Result<String> {
 
 /// Paths in the list start at the folder that holds it.
 fn in_project(project: &Project, cwd: &Path, name: &str) -> io::Result<Option<String>> {
-    let found = [project.base.join(name), cwd.join(name)]
-        .into_iter()
-        .find(|path| path.is_file() || path.is_dir());
-    let Some(found) = found else {
-        return Ok(None);
-    };
+    let found = [project.base.join(name), cwd.join(name)];
+    let mut found = found.iter().filter(|path| path.is_file() || path.is_dir());
+    // `../a.py` can also lead to a file next to the project. Ours goes first.
+    let inside = |path: &PathBuf| inside(project, path).transpose();
+    match found.clone().find_map(inside) {
+        Some(path) => path.map(|path| Some(path).filter(|path| !path.is_empty())),
+        None if found.next().is_some() => Err(wrong(&format!("{name} is outside this project"))),
+        None => Ok(None),
+    }
+}
+
+/// The path from the project to this file, or nothing if it is somewhere else.
+fn inside(project: &Project, found: &Path) -> io::Result<Option<String>> {
     // Don't resolve links inside the project, but do resolve `..`.
-    let mut path = std::path::PathBuf::new();
+    let mut path = PathBuf::new();
     for part in found.components() {
         match part {
             Component::ParentDir => {
@@ -154,11 +162,11 @@ fn in_project(project: &Project, cwd: &Path, name: &str) -> io::Result<Option<St
     if !path.starts_with(&project.base) {
         path = real(&path)?;
     }
-    match path.strip_prefix(&project.base) {
-        Ok(inside) if !inside.as_os_str().is_empty() => Ok(Some(slashes(inside))),
-        Ok(_) => Ok(None),
-        Err(_) => Err(wrong(&format!("{name} is outside this project"))),
-    }
+    let path = path.strip_prefix(&project.base).ok().map(slashes);
+    // A copy made for a fix goes away. The same file of the project is meant.
+    let copy = path.as_deref().and_then(|path| path.strip_prefix(COPIES));
+    let file = copy.and_then(|rest| Some(rest.split_once('/')?.1.to_owned()));
+    Ok(file.or(path))
 }
 
 pub fn observation(project: &Project, cwd: &Path, text: &str) -> io::Result<Observation> {
@@ -271,7 +279,13 @@ mod tests {
             );
         }
         let deep = folder.0.join("src/deep");
+        // Another one next to the project must not get in the way.
+        let next = folder.0.with_file_name("a.py");
+        let ours = fs::File::create_new(&next).is_ok();
         let seen = observation(&project, &deep, "../a.py:1-3 — wrong").unwrap();
+        if ours {
+            fs::remove_file(&next).unwrap();
+        }
         assert_eq!(seen.place, "src/a.py:1-3");
         let text = "src/a.py:2: stops here — should go on";
         let seen = observation(&project, &folder.0, text).unwrap();

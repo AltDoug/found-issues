@@ -24,6 +24,7 @@ Every user-facing feature, one file each. Find it by the command or the message 
 | [Codex hook wiring](codex-install.md) | install-codex-hooks |
 | [Setup, the /fi shortcut and uninstall](install-and-uninstall.md) | /found-issues:setup, /fi, /found-issues:uninstall |
 | [Record, close and merge with 4.0](core-4.md) | v4, fi4, found-issues close, found-issues merge |
+| [Fix an issue with 4.0](fix-4.md) | fix start, fix ship, Auto-fix, Auto-merge, check agent |
 
 ## Shared code
 

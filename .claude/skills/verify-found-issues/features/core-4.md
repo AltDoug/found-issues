@@ -1,14 +1,25 @@
 ---
 feature: Record, close and merge with 4.0
 sources:
-  - v4/src/
+  - v4/src/commands.rs
+  - v4/src/git.rs
+  - v4/src/hook.rs
+  - v4/src/kept.rs
+  - v4/src/list.rs
+  - v4/src/main.rs
+  - v4/src/merge.rs
+  - v4/src/name.rs
+  - v4/src/observe.rs
+  - v4/src/project.rs
+  - v4/src/show.rs
+  - v4/src/store.rs
   - v4/reader/src/
   - v4/package.py
-  - v4/skill.md
+  - v4/skills/found-issues.md
   - v4/Cargo.toml
 proven: 2026-12-23
 proven-hash: f4a23bb95fca
-proven-sources: f1343768a89d
+proven-sources: 2c43589aa191
 ---
 
 ## What it is

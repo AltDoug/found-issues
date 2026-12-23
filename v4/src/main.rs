@@ -1,6 +1,10 @@
-//! Found Issues keeps a project's list of noticed problems. It runs no model,
-//! no test and no code of the project, and it uses no network.
+//! Found Issues keeps a project's list of noticed problems and leads the way of
+//! a fix. It runs no model. It talks to a server only when a fix starts or is
+//! published, and only through the user's own `git` and `gh`.
+mod brief;
+mod careful;
 mod commands;
+mod fix;
 mod git;
 mod hook;
 mod kept;
@@ -10,8 +14,10 @@ mod name;
 mod observe;
 mod project;
 mod settings;
+mod ship;
 mod show;
 mod store;
+mod work;
 
 use std::env;
 use std::io::{self, Write};
@@ -31,7 +37,13 @@ const HELP: &str = "Found Issues keeps a list of problems that were noticed alon
   found-issues answer ID 'answer'
   found-issues merge                 Settle a merge conflict in the list
   found-issues restore ID            Bring back an entry from a deleted branch, or forget ID
-  found-issues settings              Where the list lives, and how to change that
+  found-issues settings              What is switched on, which models, and where the list lives
+
+  found-issues fix                   What is being fixed
+  found-issues fix start ID...       Reserve and get the text for the fix agent
+  found-issues fix next ID           The next step after an agent has ended
+  found-issues fix ship ID           Publish the change that passed the check
+  found-issues fix stop ID           Give up and free the issue
 
 Use log --critical for something urgent. The user closes such an entry: close ID --by-user.
 For scripts: found-issues list --json [--status open|deferred|fixed|all]";
@@ -61,6 +73,7 @@ fn run(args: &[String]) -> io::Result<String> {
         ["restore", id] => commands::restore(id, false),
         ["forget", id] => commands::restore(id, true),
         ["settings", ..] => commands::settings(&args[1..]),
+        ["fix", ..] => fix::run(&args[1..]),
         ["help" | "--help" | "-h", ..] | [_, "--help" | "-h"] => Ok(HELP.into()),
         ["version" | "--version"] => Ok(format!("found-issues {}", env!("CARGO_PKG_VERSION"))),
         _ => Err(invalid()),
