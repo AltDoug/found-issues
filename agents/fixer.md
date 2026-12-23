@@ -75,7 +75,8 @@ started, by their number.
 Your last message is all that anybody sees. Begin the report for each issue with one
 of these words, its ID and one sentence. Then at most five short lines: the cause, what
 proves the result (file and line, or command and output), where else you found it, the
-tests you ran with their result, and what you are unsure about.
+tests you ran with their result, and what you are unsure about. Don't name commits or
+the branch: they get other names when the fix is published.
 
 - `DONE k3fw:` it is solved and committed. For a text outside a project: `PROPOSED`.
 - `GONE k3fw:` what shows that it is already solved.

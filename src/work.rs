@@ -89,7 +89,13 @@ fn verdict<'i, 't>(line: &'t str, ids: &'i [String]) -> Option<(Word, &'i String
     let start = rest.find(&id[..4]).unwrap_or(0);
     let same = rest[start..].bytes().zip(id.bytes());
     let start = start + same.take_while(|(a, b)| a == b).count();
-    let more = rest[start..].trim_start_matches(['`', ')', ']']);
+    // What closes the word, as in `DONE k3fw:` or **DONE k3fw:**
+    let more = &rest[start..];
+    let (glued, after) = more.split_at(more.find(char::is_whitespace).unwrap_or(more.len()));
+    let more = match glued.contains(char::is_alphanumeric) {
+        true => more,
+        false => after,
+    };
     let more = more.trim_start_matches([' ', ':', '*', '-', '–', '—']);
     Some((word, id, more.trim()))
 }
@@ -570,6 +576,16 @@ mod tests {
             answer.words["m2xd3333"],
             (Word::Fix, "still 3 instead of 4".into())
         );
+        for text in [
+            "`DONE k3fw:` `a` prints 0",
+            "DONE k3fw `a` prints 0",
+            "**DONE** (k3fw): `a` prints 0",
+        ] {
+            assert_eq!(
+                Answer::read(text, &ids[..1]).report(&ids[..1]),
+                "`a` prints 0"
+            );
+        }
         let code = Answer::read("**GONE k3fw:** `a 0` prints 0", &ids);
         assert_eq!(
             code.words["k3fw2222"],
