@@ -11,8 +11,8 @@ it says what 4.0 does, why, and which measurements it rests on.
 | --- | --- |
 | 1. Recording, closing, merging, start text and hooks | here |
 | 2. Fix and check agents, their settings | here |
-| 3. Windows and the other builds | next |
-| 4. Coming from 3.x, help and README | |
+| 3. Windows and the other builds | here |
+| 4. Coming from 3.x, help and README | next |
 | 5. All checks again, then a week of real use | |
 
 ## Try it
@@ -23,11 +23,26 @@ runs all checks and makes a plugin in a new folder.
 ```bash
 export CARGO_TARGET_DIR="$PWD/v4/target"
 bash v4/check.bash
-python3 v4/package.py claude v4/target/release/found-issues /tmp/found-issues-try
+python3 v4/package.py v4/target/release/found-issues /tmp/found-issues-try
 claude --plugin-dir /tmp/found-issues-try/plugins/found-issues
 ```
 
 Don't use it together with 3.x in the same session. Both write the same list.
+
+## One plugin for every computer
+
+| Kind | Made on |
+| --- | --- |
+| `mac-arm64`, `mac-x64` | Mac |
+| `linux-x64`, `linux-arm64` | Linux, without a system library, so it starts on every distribution |
+| `windows-x64` | Windows. It also runs on Windows for ARM |
+
+[`v4-programs.yml`](../.github/workflows/v4-programs.yml) builds and tests each one on
+its own system and then starts the plugin with all of them inside. In the plugin,
+`bin/found-issues` is a small script that picks the program for the computer. Windows
+finds `bin/found-issues.exe` next to it under the same name, so the hooks and the texts
+are the same everywhere. One folder also serves all hosts: Claude Code, Codex and
+Antigravity each read their own manifest and hook file.
 
 ## How it is built
 
@@ -58,6 +73,7 @@ host and not only from the session.
 | [`src/ship.rs`](src/ship.rs), [`src/careful.rs`](src/careful.rs) | The pull request, and which changes always wait for the user |
 | [`agents`](agents), [`skills`](skills) | What the two agents and the session are told |
 | [`reader`](reader) | Reads the 3.x line format. Compared with the 3.x reader in [`evals/reader`](../evals/reader) |
-| [`help.md`](help.md), [`package.py`](package.py) | The plugin around the program |
+| [`help.md`](help.md), [`package.py`](package.py), [`launcher.sh`](launcher.sh) | The plugin around the program |
+| [`examples/gh.rs`](examples/gh.rs) | Plays GitHub in the tests |
 
 The line format is the one of 3.x ([`docs/format-spec.md`](../docs/format-spec.md)).

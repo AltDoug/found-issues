@@ -3,7 +3,7 @@ name: fix
 description: Solve recorded issues with a fix agent and an independent check agent, up to a pull request. Use when the user asks to fix an issue from the Found Issues list, to work through the list, or to correct a note, email or other text with the same two checks.
 ---
 
-Use the `found-issues` command as the start of the session wrote it. If it wrote none, run `../../bin/found-issues` from the folder of this skill.
+Use the `found-issues` command as the start of the session wrote it. If it wrote none, run `../../bin/found-issues` from the folder of this skill, or `found-issues.exe` there in PowerShell.
 
 **An issue from the list.** Run `found-issues fix start ID`. The answer names an agent, its model and a text. Start that agent with exactly that text, wait for it, and run the command in the last line of the answer. Go on like this: each answer says what comes next, up to `fix ship`. Don't solve, check or judge it yourself in between, and don't add to the text. If the host refuses a model, leave the model out and tell the user.
 

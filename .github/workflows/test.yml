@@ -153,6 +153,7 @@ jobs:
               - '.github/workflows/test.yml'
             preview:
               - 'v4/**'
+              - '.github/workflows/v4-programs.yml'
 
   bats:
     needs: changes
@@ -228,6 +229,14 @@ jobs:
           else
             bats tests/
           fi
+
+  # The 4.0 program for Mac, Linux and Windows. Standard runners are free for a
+  # public repository, so pull requests build all of them.
+  v4-programs:
+    needs: changes
+    if: needs.changes.outputs.preview == 'true'
+    name: 4.0 programs
+    uses: ./.github/workflows/v4-programs.yml
 
   shellcheck:
     needs: changes
@@ -324,7 +333,7 @@ jobs:
   # failures.
   ci:
     name: ci
-    needs: [bats, shellcheck, json-lint, test-name-lint, version-check]
+    needs: [bats, v4-programs, shellcheck, json-lint, test-name-lint, version-check]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -336,6 +345,7 @@ jobs:
           # failure / cancelled → fail the aggregator → block the merge.
           declare -A results=(
             [bats]='${{ needs.bats.result }}'
+            [v4-programs]='${{ needs.v4-programs.result }}'
             [shellcheck]='${{ needs.shellcheck.result }}'
             [json-lint]='${{ needs.json-lint.result }}'
             [test-name-lint]='${{ needs.test-name-lint.result }}'

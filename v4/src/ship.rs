@@ -439,15 +439,8 @@ fn harmless(text: &str, project: &Project, work: &Work, quiet: fn(&str) -> Strin
         (home, "~"),
     ];
     for (folder, short) in folders {
-        let folder = slashes(&folder);
-        if folder.len() > 3 {
-            // A Mac has two names for its temporary folders.
-            text = text.replace(&folder.replace('/', "\\"), short);
-            text = text.replace(&format!("/private{folder}"), short);
-            text = text.replace(&folder, short);
-            if let Some(other) = folder.strip_prefix("/private") {
-                text = text.replace(other, short);
-            }
+        for name in names(&slashes(&folder)) {
+            text = without(&text, &name, short);
         }
     }
     let lines = text.lines().map(|line| match secret(line) {
@@ -464,6 +457,40 @@ fn harmless(text: &str, project: &Project, work: &Work, quiet: fn(&str) -> Strin
         out.push('\n');
     }
     out.trim_end().to_owned()
+}
+
+/// The ways to write a folder.
+fn names(folder: &str) -> Vec<String> {
+    if folder.len() < 4 {
+        return Vec::new();
+    }
+    // A Mac has two names for its temporary folders.
+    let mut names = vec![format!("/private{folder}"), folder.to_owned()];
+    names.extend(folder.strip_prefix("/private").map(str::to_owned));
+    if let Some((drive, rest)) = folder.split_once(":/") {
+        // In Git Bash, and quoted in JSON.
+        names.push(format!("/{drive}/{rest}"));
+        names.push(folder.replace('/', "//"));
+    }
+    names
+}
+
+/// Both kinds of slashes and all capitals count as the same.
+fn without(text: &str, folder: &str, short: &str) -> String {
+    let same = |text: &str| text.replace('\\', "/").to_ascii_lowercase();
+    let (plain, folder) = (same(text), same(folder));
+    let mut out = String::new();
+    let mut done = 0;
+    for (at, _) in plain.match_indices(&folder) {
+        let end = at + folder.len();
+        // Another folder that only starts with the same name.
+        if !plain[end..].starts_with(|c: char| c.is_alphanumeric() || "-_".contains(c)) {
+            out += &text[done..at];
+            out += short;
+            done = end;
+        }
+    }
+    out + &text[done..]
 }
 
 fn clean_lines(text: &str) -> String {
@@ -554,6 +581,33 @@ mod tests {
         for url in ["/tmp/x.git", "../x", "file:///tmp/a/b", r"C:\a\b"] {
             assert_eq!(address(url), None, "{url}");
         }
+    }
+
+    #[test]
+    fn a_folder_goes_in_every_spelling() {
+        let clean = |text: &str, folder| {
+            let names = names(folder);
+            names
+                .iter()
+                .fold(text.to_owned(), |text, name| without(&text, name, "~"))
+        };
+        for text in [
+            r"C:\Users\Änn\x",
+            "c:/users/Änn\\x",
+            "/c/Users/Änn/x",
+            r"C:\\Users\\Änn\\x",
+        ] {
+            let left = clean(text, "C:/Users/Änn");
+            assert_eq!(left.replace(r"\\", "/").replace('\\', "/"), "~/x", "{text}");
+        }
+        assert_eq!(
+            clean("/Users/ann, /private/Users/ann/a", "/Users/ann"),
+            "~, ~/a"
+        );
+        assert_eq!(clean("in /var/x/a", "/private/var/x"), "in ~/a");
+        // Somebody else.
+        assert_eq!(clean("/Users/anna/a", "/Users/ann"), "/Users/anna/a");
+        assert_eq!(clean("a/b", "/"), "a/b");
     }
 
     #[test]

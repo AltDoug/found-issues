@@ -7,7 +7,6 @@ use crate::project::slashes;
 use crate::settings::{host, Host, Settings};
 use crate::work::{Word, Work};
 use reader::parse::{split_tags, Status};
-use std::env;
 use std::path::Path;
 
 fn shell(path: &Path) -> String {
@@ -71,8 +70,8 @@ fn agent(name: &str, usual: &str, settings: &Settings, work: &Work, text: &str) 
         }
         Host::Codex => {
             // Agents can't come with a plugin there.
-            let guide = env::current_exe().ok().and_then(|exe| {
-                let root = exe.parent()?.parent()?;
+            let guide = crate::name::own().and_then(|own| {
+                let root = own.parent()?.parent()?;
                 Some(shell(&root.join(format!("agents/{name}.md"))))
             });
             let model = chosen.map(|(model, _)| format!(" with the model `{model}`{effort}"));

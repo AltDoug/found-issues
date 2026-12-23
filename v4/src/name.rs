@@ -16,8 +16,28 @@ pub fn quoted(path: &str) -> String {
     }
 }
 
+/// The file that people and agents start. In the plugin a small script chooses
+/// the program for this computer and says where it is itself.
+pub fn own() -> Option<PathBuf> {
+    let exe = env::current_exe().ok()?;
+    let script = env::var_os("FOUND_ISSUES_SELF").map(PathBuf::from);
+    // The variable can come from another copy that started a shell.
+    let ours = |script: &PathBuf| {
+        let programs = script.parent()?.parent()?.join("programs");
+        let programs = programs.canonicalize().ok()?;
+        Some(exe.canonicalize().ok()?.starts_with(programs))
+    };
+    match script {
+        Some(script) if ours(&script) == Some(true) => Some(script),
+        _ => Some(exe),
+    }
+}
+
 /// The way it was called just now, for the commands in an answer.
 pub fn me() -> String {
+    if env::var_os("FOUND_ISSUES_SELF").is_some() {
+        return for_shell(Some("any"));
+    }
     let called = env::args().next().unwrap_or_default();
     if called.contains(['/', '\\']) {
         quoted(&called)
@@ -30,7 +50,7 @@ pub fn me() -> String {
 /// here. Claude Code adds a plugin's commands after all the others, so any
 /// other program with this name would win.
 pub fn for_shell(host: Option<&str>) -> String {
-    let Ok(own) = env::current_exe() else {
+    let Some(own) = own() else {
         return NAME.into();
     };
     let home = env::home_dir().unwrap_or_default();

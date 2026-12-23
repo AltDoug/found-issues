@@ -648,15 +648,16 @@ class Hooks(Sandbox):
         self.assertIsNone(self.hook("SubagentStart", agent_type="Explore"))
 
     def test_the_whole_path_where_the_name_means_another_program(self):
+        full = BIN.as_posix()
         text = self.hook("SessionStart", host="codex")
-        self.assertIn(f"{BIN} log '", text)
+        self.assertIn(f"{full} log '", text)
         self.assertIn("with the same program: `close ID` (IDs: `list`)", text)
-        old = self.base / "home/.local/bin/found-issues"
+        old = self.base / "home/.local/bin" / BIN.name
         old.parent.mkdir(parents=True)
         old.write_text("3.x")
-        self.assertIn(f"{BIN} log '", self.hook("SessionStart"))
+        self.assertIn(f"{full} log '", self.hook("SessionStart"))
         old.unlink()
-        old.symlink_to(BIN)
+        (os.link if os.name == "nt" else os.symlink)(BIN, old)
         for host in (None, "codex"):
             self.assertIn("`found-issues log '", self.hook("SessionStart", host=host))
 
