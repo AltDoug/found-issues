@@ -178,6 +178,11 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
     // Git throws commits without a branch away after some weeks.
     work.tried =
         tried.filter(|(commit, _)| git(&project.root, &["cat-file", "-e", commit]).is_ok());
+    // Nothing can refuse the new try any more, so forget the old ones.
+    let again = |old: &&Work| rows.iter().any(|row| old.ids.contains(&row.id));
+    for old in running.iter().filter(again) {
+        old.delete(&project)?;
+    }
     if auto {
         // Two sessions can get here together. Look and reserve in one step.
         Today::change(&project, |today| {
@@ -272,13 +277,12 @@ fn free(project: &Project, running: &[Work], row: &Row, auto: bool) -> io::Resul
     let id = &row.id[..4];
     let mine = |work: &&Work| work.ids.contains(&row.id);
     let mut rejected = false;
-    if let Some(pull) = row.tag("PR") {
-        if !ship::rejected(project, pull) {
-            return Err(refuse(format!(
-                "according to the list, {pull} already solves {id}. If that is merged: {} upgrade",
-                me()
-            )));
-        }
+    // Version 3 wrote down which pull request solves an entry.
+    let open = |pull: &&str| ship::state(project, pull).as_deref() == Some("OPEN");
+    if let Some(pull) = row.tag("PR").filter(open) {
+        return Err(refuse(format!(
+            "according to the list, {pull} solves {id} and is still open. Merge or close it first"
+        )));
     }
     if let Some(work) = running.iter().find(mine) {
         match (work.stage, &work.url) {
@@ -288,7 +292,7 @@ fn free(project: &Project, running: &[Work], row: &Row, auto: bool) -> io::Resul
             (Stage::Shipped, Some(url)) if !ship::rejected(project, url) => {
                 return Err(refuse(format!("{id} is already solved in {url}")));
             }
-            (Stage::Failed | Stage::Shipped, _) => work.delete(project)?,
+            (Stage::Failed | Stage::Shipped, _) => (),
             _ => {
                 return Err(refuse(format!(
                     "{id} is being fixed right now. Its next step: {0} fix next {1}. To give it up: {0} fix stop {1}",
