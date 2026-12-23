@@ -16,25 +16,21 @@ You need Git, and for pull requests the [GitHub command line](https://cli.github
 
 ## What it does
 
-You ask for one thing, and on the way your agent sees another:
+<p>
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="assets/readme/story-dark-narrow.png">
+  <source media="(max-width: 600px)" srcset="assets/readme/story-light-narrow.png">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/story-dark.png">
+  <img src="assets/readme/story-light.png" alt="You ask for a date filter. The agent adds it and says: on the way I saw that an empty list exports no header. That's not part of this, so I recorded it. Later you say: fix the one about the empty export. A fix agent solves it, a check agent tries to break it and can't, and a pull request is ready for you to merge. In docs/found-issues.md the line changes from open to fixed.">
+</picture>
+</p>
 
-> *The export writes no header when the list is empty. That has nothing to do with this
-> change, so I recorded it.*
+What your agent notices on the way becomes one line in `docs/found-issues.md`, a file in
+your project. Every later session knows about it, on every computer that has the project.
 
-It is one line in `docs/found-issues.md`, a file in your project:
-
-```
-- [open] 2026-12-01 src/export.ts:88 — an empty list exports no header, and it should
-```
-
-Every later session knows about it, on every computer that has the project. When you want
-it solved, you say so:
-
-> **You:** Fix the one about the empty export.
-
-One helper agent fixes it. A second one, which didn't write the change, tries to break it.
-Then you get a pull request that says what was wrong, what changed and what was tried. The
-same change closes the line in the list.
+When you want it solved, one helper agent fixes it. A second one, which didn't write the
+change, tries to break it. Then you get a pull request that says what was wrong, what
+changed and what was tried. The same change closes the line in the list.
 
 ## Install
 
