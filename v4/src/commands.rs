@@ -1,7 +1,7 @@
 //! Everything that changes the list, and what each step answers.
 use crate::git::{git, git_exact};
 use crate::list::{insert, is_date, is_id, mark, replace, tag_value, List, Row, HEAD};
-use crate::merge::{combine, inside, leftover, settle, single, Settled};
+use crate::merge::{combine, inside, leftover, settle, single, typed, Settled};
 use crate::name::me;
 use crate::observe::observation;
 use crate::project::Project;
@@ -412,22 +412,20 @@ fn unmerged(project: &Project) -> io::Result<Option<(Option<String>, String, Str
 pub fn merge() -> io::Result<String> {
     let project = open_here()?;
     let sides = unmerged(&project)?;
-    let exists = project.exists();
-    if !exists && sides.is_none() {
+    if !project.exists() && sides.is_none() {
         return Ok("There is no list yet.".into());
     }
     let (done, left) = store::update(&project.list, HEAD, |data| {
         let done = match &sides {
             None => settle(data),
             Some((old, ours, theirs)) => {
-                let unix = |text: &str| text.replace("\r\n", "\n");
                 let mut text = combine(old.as_deref(), ours, theirs);
-                let conflicts = inside(data).0;
-                let same = [ours, theirs].iter().any(|side| unix(side) == unix(data));
-                if exists && conflicts == 0 && !same {
-                    // Somebody has already worked on it by hand.
-                    text = combine(None, data, &text);
+                let known = [old.as_deref().unwrap_or(HEAD), ours, theirs];
+                let typed = typed(data, &known, &text);
+                if !typed.is_empty() {
+                    text = combine(None, &text, &typed);
                 }
+                let conflicts = inside(data).0;
                 if data.contains("\r\n") && !text.contains("\r\n") {
                     text = text.replace('\n', "\r\n");
                 }

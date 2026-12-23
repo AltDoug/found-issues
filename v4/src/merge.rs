@@ -279,6 +279,37 @@ pub fn combine(old: Option<&str>, ours: &str, theirs: &str) -> String {
     out
 }
 
+/// What somebody typed into a list that Git could not merge: everything that
+/// is in none of the versions Git knows. `now` is the result so far.
+pub fn typed(data: &str, known: &[&str], now: &str) -> String {
+    let lines: Vec<_> = data.split_inclusive('\n').collect();
+    let mut markers = BTreeSet::new();
+    for conflict in conflicts(&lines) {
+        markers.extend([conflict.start, conflict.middle, conflict.end]);
+        markers.extend(conflict.old);
+    }
+    let lines = lines.iter().enumerate();
+    let text: String = lines
+        .filter(|(at, _)| !markers.contains(at))
+        .map(|(_, line)| *line)
+        .collect();
+    let known: BTreeSet<_> = known.iter().flat_map(|text| text.lines()).collect();
+    let (now, _) = parts(now, |_| true);
+    let mut new = parts(&text, |_| false).0;
+    new.retain_mut(|part| {
+        if !known.contains(bare(&part.line)) {
+            return true;
+        }
+        // Only a note below it is new. The entry itself is up to date.
+        part.notes.retain(|note| !known.contains(bare(note)));
+        if let Some(entry) = now.iter().find(|entry| entry.id == part.id) {
+            part.line.clone_from(&entry.line);
+        }
+        part.id.is_some() && !part.notes.is_empty()
+    });
+    self::text(&new, ending(data))
+}
+
 pub struct Settled {
     pub text: String,
     pub conflicts: usize,
@@ -436,6 +467,29 @@ mod tests {
             assert_eq!(done.text, format!("{}End\n", list(&[&a, &b, new])));
             assert_eq!(leftover(&done.text), None);
         }
+    }
+
+    #[test]
+    fn what_somebody_typed_into_a_conflict_is_found() {
+        let new = "- [open] 2026-12-09 src/d.py:1 — typed";
+        let answered = format!("{A} (decided: red)");
+        let asks = format!("{A} (decide: red?)");
+        let base = list(&[&asks, B]);
+        let data = list(&[
+            &answered,
+            new,
+            "<<<<<<< HEAD",
+            B,
+            "  a note",
+            "=======",
+            B,
+            ">>>>>>> x",
+        ]);
+        assert_eq!(
+            typed(&data, &[&base], &base),
+            format!("{answered}\n{new}\n{B}\n  a note\n")
+        );
+        assert_eq!(typed(&base, &[&base], &base), "");
     }
 
     #[test]

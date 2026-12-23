@@ -248,7 +248,7 @@ fn in_git(project: &Project, from: &[String], lists: &BTreeSet<&str>) -> io::Res
     Ok(names)
 }
 
-/// Every `git stash` of this clone.
+/// Every `git stash` of this clone. New files are in a commit of their own.
 fn put_away(project: &Project) -> Vec<String> {
     let log = project
         .shared
@@ -257,7 +257,9 @@ fn put_away(project: &Project) -> Vec<String> {
     let log = log.and_then(|path| fs::read_to_string(path).ok());
     let names = log.unwrap_or_default();
     let names = names.lines().filter_map(|line| line.split(' ').nth(1));
-    names.map(str::to_owned).collect()
+    names
+        .flat_map(|name| [name.to_owned(), format!("{name}^3")])
+        .collect()
 }
 
 /// A clone without old file contents can't tell what is in other branches.
@@ -273,10 +275,12 @@ fn worktrees(project: &Project) -> Vec<PathBuf> {
     let linked = fs::read_dir(shared.join("worktrees")).into_iter().flatten();
     let linked = linked.flatten().filter_map(|entry| {
         let git = fs::read_to_string(entry.path().join("gitdir")).ok()?;
-        Some(PathBuf::from(git.trim()).parent()?.to_owned())
+        // Git can write this path relative to its own folder.
+        Some(entry.path().join(git.trim()).parent()?.to_owned())
     });
     let main = shared.parent().map(PathBuf::from);
-    main.into_iter().chain(linked).collect()
+    let here = [project.root.clone()].into_iter();
+    here.chain(main).chain(linked).collect()
 }
 
 /// A branch is often deleted right after its merge, before this clone hears of

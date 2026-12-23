@@ -355,6 +355,27 @@ class Merging(Sandbox):
         self.fi("merge")
         self.assertEqual({self.A, new, more, by_hand}, set(self.lines()))
 
+    def test_a_conflict_that_is_half_resolved_by_hand(self):
+        far = [self.A.replace("a.py:3", f"b.py:{n}") for n in range(1, 9)]
+        asks, last = f"{self.A} (decide: red?)", self.A.replace("a.py:3", "c.py:9")
+        tag = lambda line, value: f"{line} (reason: {value})"
+        for style in ("merge", "diff3"):
+            self.settled([tag(asks, 1), *far, tag(last, 1)], [tag(asks, 2), *far, tag(last, 2)],
+                         [asks, *far, last], style)
+            text = self.list.read_text(encoding="utf-8")
+            self.assertEqual(2, text.count("<<<<<<<"))
+            end = text.index("\n", text.index(">>>>>>>")) + 1
+            answer, new = f"{self.A} (decided: red)", self.A.replace("first", "typed")
+            text = text[:text.index("<<<<<<<")] + f"{answer}\n{new}\n" + text[end:]
+            self.list.write_text(text.replace(far[3], far[3] + "\n  a note"), encoding="utf-8")
+            self.assertIn("staged", self.fi("merge"))
+            lines = "\n".join(self.lines())
+            for wanted in ("(decided: red)", new, far[3] + "\n  a note\n", last):
+                self.assertIn(wanted, lines, style)
+            self.git("merge", "--abort")
+            self.git("switch", "-q", "main")
+            self.git("branch", "-qD", "other")
+
     def test_short_markers_and_leftovers(self):
         (self.root / ".gitattributes").write_text("docs/found-issues.md conflict-marker-size=5\n")
         new, more = self.A.replace("a.py:3", "a.py:7"), self.A.replace("a.py:3", "a.py:8")
@@ -529,6 +550,20 @@ class Places(Sandbox):
         self.log("src/a.py:9 — typo in the header")
         self.commit("list")
         self.assertIn(f"in no branch: {ident}.", self.hook("SessionStart"))
+
+    def test_a_worktree_with_a_relative_path(self):
+        self.git("config", "worktree.useRelativePaths", "true")
+        self.git("worktree", "add", "-qb", "feat", "../feat")
+        self.log("src/a.py:3 — only there", cwd=self.base / "feat")
+        for folder in (self.root, self.base / "feat"):
+            self.assertNotIn("in no branch", self.hook("SessionStart", cwd=folder))
+
+    def test_a_new_list_in_a_stash(self):
+        self.log("src/a.py:3 — put away")
+        self.git("stash", "push", "-qu")
+        self.assertNotIn("in no branch", self.hook("SessionStart"))
+        self.git("stash", "pop", "-q")
+        self.assertIn("1 open", self.fi())
 
     def test_a_stash_is_a_safe_place(self):
         self.log("src/b.py:1 — known")

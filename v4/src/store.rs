@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 const MAX: u64 = 32 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(5);
+/// Many agents can write at once on a busy computer. Waiting beats losing.
+const TURN: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_millis(10);
 
 fn problem(path: &Path, what: &str) -> io::Error {
@@ -80,7 +82,7 @@ fn no_locks(error: &io::Error) -> bool {
 /// Lock the file that has this name now. While we waited, another command may
 /// have swapped in a new file. Its lock counts then, not the one we hold.
 fn lock(path: &Path, first: &str) -> io::Result<Handle> {
-    let deadline = Instant::now() + PATIENCE;
+    let deadline = Instant::now() + TURN;
     loop {
         let file = match patient(|| {
             regular(path)?;
