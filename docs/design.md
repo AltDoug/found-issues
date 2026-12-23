@@ -178,7 +178,7 @@ still go out.
 | Auto-merge | off | On: a pull request merges itself after the check agent and GitHub's checks pass |
 | Model for fixes | auto | Now Sonnet at medium effort |
 | Model for checks | auto | Now Opus at high effort |
-| Daily limit | 3 | Automatic fixes per project per day |
+| Daily limit | 3 | Automatic fixes per project per day. Any number, or off for no limit |
 | List | in the project | In the project, private or off |
 
 For all projects, with a different choice per project if wanted. In plain words

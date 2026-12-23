@@ -78,7 +78,7 @@ Both start switched off, and count for one project or for all of them.
 
 | | Off | On |
 | --- | --- | --- |
-| **Auto-fix** | Issues wait until you ask | New issues that need no choice get fixed in the background, up to three a day |
+| **Auto-fix** | Issues wait until you ask | New issues that need no choice get fixed in the background, up to three a day, or as many as you allow |
 | **Auto-merge** | You merge | A pull request merges itself after the check agent and GitHub's own checks have passed |
 
 Even then, changes to existing tests, logins, payments, dependencies, database migrations

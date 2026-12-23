@@ -86,9 +86,9 @@ const ALL: [[&str; 4]; 7] = [
     ],
     [
         "daily-limit",
-        "1 to 20",
+        "NUMBER|off",
         "Daily limit",
-        "Automatic fixes per project and day",
+        "Automatic fixes per project and day, off for no limit",
     ],
     [
         "wait-for-me",
@@ -183,10 +183,12 @@ impl Settings {
         self.get(name) == Some("on")
     }
 
-    pub fn daily(&self) -> usize {
-        self.get("daily-limit")
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(3)
+    /// Automatic fixes per day. None is no limit.
+    pub fn daily(&self) -> Option<usize> {
+        match self.get("daily-limit") {
+            Some("off") => None,
+            chosen => Some(chosen.and_then(|n| n.parse().ok()).unwrap_or(3)),
+        }
     }
 
     /// Paths that always wait for a person, on top of the built-in ones.
@@ -235,7 +237,7 @@ fn known(name: &str, value: &str) -> bool {
     match name {
         "list" => Home::known(value).is_some(),
         "auto-fix" | "auto-merge" => matches!(value, "on" | "off"),
-        "daily-limit" => value.parse().is_ok_and(|n| (1..=20).contains(&n)),
+        "daily-limit" => value == "off" || value.parse().is_ok_and(|n: usize| n > 0),
         "wait-for-me" => !value.trim().is_empty(),
         "fix-model" | "check-model" => {
             let (model, effort) = value.split_once(' ').unwrap_or((value, ""));

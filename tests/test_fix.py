@@ -469,6 +469,16 @@ class ByItself(Fixing):
         self.assertIn("daily limit of 1", self.refused("fix", "start", two, "--auto"))
         self.assertFalse(self.copy(two).exists())
         self.fi("fix", "start", two)
+        self.fi("fix", "stop", two)
+        # Nobody is asked to start what would be refused.
+        said = self.fi("log", "src/c.py:3 — three")
+        self.assertIn("daily limit of 1", said)
+        self.assertNotIn("--auto", said)
+        for more in ("off", "500"):
+            self.fi("settings", "daily-limit", more)
+            self.assertIn(f"Daily limit: {more}, chosen", self.fi("settings"))
+            self.fi("fix", "start", two, "--auto")
+            self.fi("fix", "stop", two)
 
     def test_settings_are_shown_and_checked(self):
         said = self.fi("settings")
@@ -479,7 +489,7 @@ class ByItself(Fixing):
         said = self.fi("settings")
         self.assertIn("Model for checks: sonnet xhigh, chosen for this project", said)
         self.assertIn("Auto-fix: on\n", said)
-        for wrong in (("auto-fix", "maybe"), ("check-model", "gpt"), ("daily-limit", "0"), ("speed", "default")):
+        for wrong in (("auto-fix", "maybe"), ("check-model", "gpt"), ("daily-limit", "0"), ("daily-limit", "many"), ("speed", "default")):
             self.assertIn("no such setting", self.refused("settings", *wrong))
         ident = self.log("src/a.py:3 — x")
         self.commit("list")

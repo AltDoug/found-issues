@@ -37,7 +37,7 @@ Say what you want, for example “turn on Auto-fix here” or “use Opus for th
 | Auto-merge | off | A pull request merges itself after the check agent and GitHub's own checks have passed |
 | Model for fixes | auto | auto takes Sonnet. Or a model and effort of your choice |
 | Model for checks | auto | auto takes Opus at high effort |
-| Daily limit | 3 | Automatic fixes per project and day |
+| Daily limit | 3 | Automatic fixes per project and day. Any number, or off for no limit |
 | Always wait for me | empty | Files and folders whose changes never merge by themselves |
 | List | project | project, private or off |
 

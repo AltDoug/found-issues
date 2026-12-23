@@ -349,11 +349,17 @@ impl Today {
         }
     }
 
-    fn count(&mut self, limit: usize) -> io::Result<()> {
-        if self.fixes >= limit {
-            return Err(refuse(format!(
-                "the daily limit of {limit} automatic fixes is reached"
-            )));
+    /// Why no more automatic fixes begin today.
+    fn full(&self, limit: Option<usize>) -> Option<String> {
+        let limit = limit.filter(|limit| self.fixes >= *limit)?;
+        Some(format!(
+            "the daily limit of {limit} for automatic fixes is reached. The issue stays in the list. The user can change the limit in the settings"
+        ))
+    }
+
+    fn count(&mut self, limit: Option<usize>) -> io::Result<()> {
+        if let Some(why) = self.full(limit) {
+            return Err(refuse(why));
         }
         self.fixes += 1;
         Ok(())
@@ -900,10 +906,14 @@ pub fn offer(project: &Project, id: &str, raw: &str) -> Option<String> {
         && !work::is_copy(&project.root)
         && allowed(&settings, &all).is_ok()
         && waits(project, &all, &row).is_none();
-    fits.then(|| {
-        format!(
+    if !fits {
+        return None;
+    }
+    Some(match Today::load(project).full(settings.daily()) {
+        Some(why) => format!("Auto-fix is on, but {why}."),
+        None => format!(
             "Auto-fix is on. In the main session, start it now and go on with your work: {} fix start {id} --auto\nIn a subagent, name {id} in your report instead.",
             me()
-        )
+        ),
     })
 }
