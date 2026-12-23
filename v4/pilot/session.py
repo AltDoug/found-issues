@@ -131,13 +131,20 @@ class Rpc(Lines):
         return config
 
 
+def answer(**fields):
+    """A JSON schema for one flat object with only these fields."""
+    return dict(type="object", properties=fields, required=list(fields), additionalProperties=False)
+
+
+TEXT = dict(type="string")
+EDIT = answer(old=TEXT, new=TEXT)
+VERDICT = answer(verdict=dict(type="string", enum=["accept", "reject"]), input=TEXT, why=TEXT)
+
+
 class Codex:
     """An isolated thread has no inherited instructions, skills, MCP servers or tools."""
-    EDIT = dict(type="object", properties=dict(old=dict(type="string"), new=dict(type="string")),
-                required=["old", "new"], additionalProperties=False)
-
-    def __init__(self, args, spec, instructions, **limits):
-        self.spec, self.total = spec, [0, 0, 0]
+    def __init__(self, args, spec, instructions, schema=EDIT, **limits):
+        self.spec, self.schema, self.total = spec, schema, [0, 0, 0]
         self.lines = Rpc(args, **limits)
         try:
             self.start(instructions, limits["cwd"])
@@ -172,7 +179,7 @@ class Codex:
     def ask(self, message):
         request = self.lines.request("turn/start", dict(
             threadId=self.thread, input=[dict(type="text", text=message)],
-            effort=self.spec["effort"], outputSchema=self.EDIT))
+            effort=self.spec["effort"], outputSchema=self.schema))
         texts, meter, clean = [], None, True
         while True:
             event = self.lines.receive()
@@ -206,7 +213,8 @@ class Codex:
 
 class Claude:
     """Claude Code with a replaced system prompt, no tools and no saved session."""
-    def __init__(self, args, spec, instructions, **limits):
+    def __init__(self, args, spec, instructions, schema=EDIT, **limits):
+        # The instructions describe the fields. The caller checks them.
         self.lines = Lines([*args, "--system-prompt", instructions], **limits)
 
     def ask(self, message):

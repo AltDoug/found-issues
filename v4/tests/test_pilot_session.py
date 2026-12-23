@@ -35,6 +35,7 @@ for line in sys.stdin:
         out(id=n, result=reply)
     elif method == "turn/start":
         turns += 1
+        open("turn.json", "w").write(line)
         out(id=n, result=dict(turn={}))
         if mode == "silent": time.sleep(30)
         if mode == "loud": out(method="item/started", params=dict(text="x"*700000))
@@ -81,6 +82,18 @@ class Conversations(unittest.TestCase):
         sent = json.loads((self.root / "start.json").read_text())["params"]
         self.assertEqual((True, True, [], [], "rules"), tuple(sent[k] for k in (
             "isolatedDynamicTools", "ephemeral", "environments", "dynamicTools", "baseInstructions")))
+
+    def test_a_reviewer_uses_its_own_model_rules_and_answer_shape(self):
+        opened = []
+        with patch.dict(models.HOSTS, claude=lambda args, spec, rules, schema, **_: opened.append(
+                (args[args.index("--model") + 1], rules, schema)) or self.open(session.Codex, CODEX, "good")):
+            spec = dict(self.spec, provider="claude", reviewer="critic", host=dict(path="/x", store="claude.ai"),
+                        scratch=str(self.root), stop_file=None, timeout_seconds=5)
+            with models.reviewing(spec) as ask:
+                ask("review")
+        self.assertEqual([("critic", models.REVIEW, session.VERDICT)], opened)
+        self.open(session.Codex, CODEX, "good", schema=session.VERDICT).ask("review")
+        self.assertEqual(session.VERDICT, json.loads((self.root / "turn.json").read_text())["params"]["outputSchema"])
 
     def test_codex_without_confirmed_isolation_never_gets_the_prompt(self):
         for mode in ("old", "profile", "proxy", "url", "named", "chat"):

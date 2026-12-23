@@ -5,7 +5,8 @@ or Linux. You choose which files have trustworthy checks. The pilot
 matches open issues, reproduces failures, works on one issue per project
 and tests each proposed edit in a fresh container. A failed edit can get
 up to two corrections. It saves a local patch only when the original
-tests and an independent check pass.
+tests and an independent check pass. A second model then tries to break
+the edit. Read the patches it did not sign off first.
 
 **Nothing starts on installation.** Each paid round needs a new approval.
 There is no timer, worker service, application of patches to your project,
@@ -104,7 +105,16 @@ Use an available model on your subscription. Claude Code also supports
 `--provider claude --model sonnet`. Both use medium effort. For Gemini
 use the interactive Antigravity command. Keep the plan private.
 
-Read **every** `cases[].prompt` and the shared `instructions`. The pilot
+**A stronger model reviews every edit that passes.** The default is
+`gpt-6.3-astra` on Codex and `opus` on Claude Code, on the same
+subscription. Choose another with `--reviewer MODEL` or skip the review
+with `--reviewer none`. In our tests the Codex default caught many more
+wrong edits than `opus`. It gets the approved prompt and the proposed
+change. It never sees the guard, the first model's reasoning or another
+part of the project.
+
+Read **every** `cases[].prompt`, the shared `instructions` and the
+`review_instructions`. The pilot
 sends the relative path, line, source excerpts, visible test, case and
 expected diagnostic. Without a radius it adds up to 1,800 bytes of output
 from the visible tests to each request. That output comes from a second
@@ -136,11 +146,12 @@ call can still use the subscription and counts against the limit.
 
 - The default is one issue. Increase `--max-fixes` up to four in
   `selection` before scanning. Only one supervised round runs at a time.
-- Each issue can use three model requests: the first proposal and two
-  corrections. `max_calls` in the plan is the total. Add `--follow-ups 0`
-  to `round` to allow only the first. Failed visible tests, an edit that
-  does not match the file and a scattered change can be corrected. An
-  abstention or a failed guard ends the attempt.
+- Each issue can use six model requests: the first proposal, two
+  corrections, two reviews and one answer to an objection. `max_calls` in
+  the plan is the total. Add `--follow-ups 0` to `round` to allow only one
+  proposal and one review. Failed visible tests, an edit that does not
+  match the file and a scattered change can be corrected. An abstention
+  or a failed guard ends the attempt.
 - Over a rolling 24 hours, the local limit is four issues and one per
   project. Worktrees of a clone and clones with identical remote
   configurations share a limit. Different state directories, machines
@@ -157,7 +168,8 @@ call can still use the subscription and counts against the limit.
 ## Stop and review
 
 Press Ctrl+C, or run `python3 -IB /absolute/path/to/v4/pilot supervised stop`
-from another terminal. This also pauses the one-off pilot. Run `status`
+from another terminal. This also pauses the one-off pilot. An issue that
+is still being checked or reviewed ends without a patch. Run `status`
 to check the result. Use `resume` after the worker exits. It clears only
 the pilot's own stop marker and starts no work.
 
@@ -169,6 +181,13 @@ its lock. An `incomplete_export` is an interrupted write. It blocks
 further calls for that project until reviewed and marked `declined`.
 Keep receipts in `~/.local/state/found-issues/pilot/`. They are private
 and carry the local budget and duplicate history.
+
+**`signed_off` tells you where to look first.** It is `true` when the
+reviewer traced the change and named no case that breaks it. Otherwise
+`review` holds the case and the reason, or explains why no review
+finished. An objection can be wrong. A sign-off can be wrong too, most
+often when a rule is written nowhere in the prompt. It never replaces
+your own review.
 
 Read each `review.patch` and the before, after and guard counts. Rerun
 the wider project suite independently. Passing this narrow proof says
