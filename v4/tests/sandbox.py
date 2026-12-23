@@ -12,6 +12,19 @@ BIN = Path(os.environ.get("FI_PREVIEW", ROOT / "target/release/found-issues")).r
 SOURCE = "\n".join(f"line {n}" for n in range(1, 41)) + "\n"
 
 
+def links():
+    """Windows lets only some users make them."""
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            os.symlink(folder, os.path.join(folder, "link"))
+            return True
+        except OSError:
+            return False
+
+
+LINKS = links()
+
+
 class Sandbox(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="found issues ")
@@ -20,8 +33,8 @@ class Sandbox(unittest.TestCase):
         self.root = self.base / "project"
         self.env = {
             "PATH": os.pathsep.join(folder for folder in os.environ["PATH"].split(os.pathsep)
-                                    if not (Path(folder) / BIN.name).exists()),
-            "HOME": str(self.base / "home"),
+                                    if not os.path.exists(os.path.join(folder, BIN.name))),
+            "HOME": str(self.base / "home"), "USERPROFILE": str(self.base / "home"),
             "APPDATA": str(self.base / "home"), "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
             "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C.UTF-8",
             "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.org",
@@ -35,9 +48,12 @@ class Sandbox(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.commit("start")
 
-    def run_in(self, cwd, *args, **more):
-        return subprocess.run([str(a) for a in args], cwd=cwd or self.root, env=self.env,
-                              capture_output=True, timeout=20, text=True, encoding="utf-8", **more)
+    def run_in(self, cwd, *args, input=None):
+        """Python would change the line ends on Windows, so read and write bytes."""
+        done = subprocess.run([str(a) for a in args], cwd=cwd or self.root, env=self.env, timeout=20,
+                              capture_output=True, input=None if input is None else input.encode())
+        done.stdout, done.stderr = done.stdout.decode(), done.stderr.decode()
+        return done
 
     def git(self, *args, cwd=None, ok=True):
         done = self.run_in(cwd, "git", *args)
@@ -53,7 +69,8 @@ class Sandbox(unittest.TestCase):
         done = self.run_in(cwd, BIN, *args)
         self.assertEqual(0, done.returncode, done.stderr)
         self.assertEqual("", done.stderr)
-        return done.stdout.rstrip("\n")
+        # The answers name the program in full. The tests only look at the end of that name.
+        return done.stdout.rstrip("\n").replace("found-issues.exe", "found-issues")
 
     def refused(self, *args, cwd=None):
         done = self.run_in(cwd, BIN, *args)
@@ -88,6 +105,8 @@ class Sandbox(unittest.TestCase):
 
 def program(folder, name):
     """A PATH with only this program on it."""
+    if os.name == "nt":
+        return str(Path(shutil.which(name)).parent)
     folder.mkdir(exist_ok=True)
     (folder / name).symlink_to(shutil.which(name))
     return str(folder)

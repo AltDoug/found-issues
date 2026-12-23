@@ -9,7 +9,8 @@ rustc --version
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-bash build.bash
+# The tests need a stand-in for `gh` next to it.
+bash build.bash --bins --example gh
 export FI_PREVIEW="$target/release/found-issues"
 "$FI_PREVIEW" --version
 python3 -B tests/run.py

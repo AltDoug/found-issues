@@ -89,7 +89,14 @@ impl Project {
     pub fn project_list(start: &Path, root: &Path) -> io::Result<(PathBuf, PathBuf)> {
         for base in start.ancestors().take_while(|dir| dir.starts_with(root)) {
             if let Some(list) = ledger::in_dir(base)? {
-                if !real(&list)?.starts_with(root) {
+                // Somebody may be replacing the list right now. Windows would name
+                // the old file then, in a place for deleted ones. Its folder stays.
+                let place = if list.is_symlink() {
+                    &list
+                } else {
+                    list.parent().unwrap_or(root)
+                };
+                if !real(place)?.starts_with(root) {
                     return Err(io::Error::other(
                         "the list is a link to a file outside this project",
                     ));

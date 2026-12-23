@@ -4,27 +4,12 @@ import json
 import os
 from pathlib import Path
 import shutil
-import stat
 import subprocess
 import sys
 import unittest
 
 from sandbox import BIN, Sandbox
 
-GH = '''#!/usr/bin/env python3
-import json, pathlib, sys
-here = pathlib.Path(__file__).parent
-args = sys.argv[1:]
-text = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
-with (here / "calls").open("a") as file:
-    file.write(json.dumps([args, text]) + "\\n")
-answers = json.loads((here / "answers").read_text())
-key = args[-1] if args[0] == "api" else " ".join(args[:2])
-answer = answers.get(key)
-if answer is None:
-    sys.exit(f"HTTP 404: Not Found ({key})")
-print(answer if isinstance(answer, str) else json.dumps(answer))
-'''
 REPO = {"permissions": {"push": True}, "allow_auto_merge": True, "allow_squash_merge": True}
 URL = "https://github.com/o/r/pull/7"
 
@@ -91,9 +76,7 @@ class Fixing(Sandbox):
         self.git("fetch", "-q")
         self.bin = self.base / "gh"
         self.bin.mkdir()
-        gh = self.bin / "gh"
-        gh.write_text(GH)
-        gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
+        shutil.copy(BIN.parent / "examples" / f"gh{BIN.suffix}", self.bin)
         self.env["PATH"] = os.pathsep.join([str(self.bin), self.env["PATH"]])
         self.answers = {"repos/o/r": REPO, "pr create": URL, "pr merge": "", **answers}
         self.answer()
@@ -342,7 +325,9 @@ class Starting(Fixing):
         self.age(ident)
         new = self.log("src/b.py:3 — seen from the copy", cwd=self.copy(ident))
         self.assertIn(new, self.fi())
-        self.assertFalse(self.copy(ident).exists())
+        # Windows keeps the folder that a program stands in.
+        copy = self.copy(ident)
+        self.assertEqual([], list(copy.iterdir()) if os.name == "nt" and copy.exists() else [copy][:copy.exists()])
         self.assertEqual("* main\n", self.git("branch"))
         self.fi("fix", "start", ident)
 
@@ -515,7 +500,6 @@ class WithoutGitHub(Fixing):
         self.assertEqual((before, ""), (self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")))
 
 
-@unittest.skipIf(sys.platform == "win32", "the stand-in for gh is a script")
 class Shipping(Fixing):
     CHECKS = {"protected": True, "protection": {"required_status_checks": {"contexts": ["ci"]}}}
 
@@ -714,6 +698,7 @@ class Shipping(Fixing):
         self.assertIn("- [fixed]", self.server_list(branch))
         self.assertEqual("docs/found-issues.md\nsrc/a.py\n", self.git("diff", "--name-only", f"main..origin/{branch}"))
 
+    @unittest.skipIf(os.name == "nt", "ssh-keygen makes no key here")
     def test_whoever_signs_commits_signs_these_too(self):
         self.github()
         key = self.base / "key"

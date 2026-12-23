@@ -1,5 +1,6 @@
 """What a user would install, without installing it."""
 import json
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -13,15 +14,19 @@ sys.path.insert(0, str(ROOT))
 import package  # noqa: E402
 
 
+KIND = package.here()
+
+
 class Package(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="a profile ")
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.base = Path(folder.name).resolve()
+        self.root = self.base / "new"
 
-    def stage(self, host):
-        package.stage(host, BIN, self.root / host)
-        return self.root / host / ("found-issues" if host == "agy" else "plugins/found-issues")
+    def stage(self, **programs):
+        package.stage(programs or {KIND: BIN}, self.root)
+        return self.root / "plugins/found-issues"
 
     def test_every_dependency_has_its_licence(self):
         lock = (ROOT / "Cargo.lock").read_text()
@@ -29,25 +34,68 @@ class Package(unittest.TestCase):
         notices = (ROOT / "THIRD-PARTY.md").read_text(encoding="utf-8")
         self.assertEqual(used, set(re.findall(r"^- ([\w-]+) (\S+)$", notices, re.M)))
 
+    def test_every_kind_of_computer_is_built(self):
+        text = (ROOT.parent / ".github/workflows/v4-programs.yml").read_text(encoding="utf-8")
+        self.assertEqual(sorted(package.KINDS), sorted(re.findall(r"kind: ([\w-]+),", text)))
+
     def test_what_is_in_the_box(self):
-        for host, kind in package.HOSTS.items():
-            with self.subTest(host=host):
-                root = self.stage(host)
-                files = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
-                hooks = "hooks.json" if host == "agy" else "hooks/hooks.json"
-                self.assertEqual({f".{kind}-plugin/plugin.json", hooks, "skills/found-issues/SKILL.md",
-                                  "skills/fix/SKILL.md", "agents/fixer.md", "agents/checker.md",
-                                  "bin/found-issues", "README.md", "LICENSE", "assets/icon.png"}, files)
-                manifest = json.loads((root / f".{kind}-plugin/plugin.json").read_text())
-                said = subprocess.check_output([root / "bin/found-issues", "--version"], text=True)
-                self.assertEqual(f"found-issues {manifest['version']}\n", said)
-                for name in files - {"bin/found-issues", "assets/icon.png"}:
-                    text = (root / name).read_text(encoding="utf-8")
-                    self.assertNotRegex(text, r"/Users/|\.t3/|agent-config")
+        root = self.stage(**dict.fromkeys(package.KINDS, BIN))
+        files = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+        programs = {f"programs/{kind}/found-issues" for kind in package.KINDS if kind != package.WINDOWS}
+        programs |= {"bin/found-issues", "bin/found-issues.exe"}
+        texts = {".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".antigravity-plugin/plugin.json",
+                 "hooks.json", "hooks/hooks.json", "hooks/codex.json", "skills/found-issues/SKILL.md",
+                 "skills/fix/SKILL.md", "agents/fixer.md", "agents/checker.md", "README.md", "LICENSE"}
+        self.assertEqual(programs | texts | {"assets/icon.png"}, files)
+        for name in texts:
+            self.assertNotRegex((root / name).read_text(encoding="utf-8"), r"/Users/|\.t3/|agent-config")
+        if os.name != "nt":
+            self.assertTrue(all(os.access(root / name, os.X_OK) for name in programs))
+
+    def test_it_starts_from_everywhere(self):
+        """The script finds the program, and answers name the script."""
+        bin = self.stage() / "bin"
+        start = bin / ("found-issues.exe" if KIND == package.WINDOWS else "found-issues")
+        version = json.loads((bin.parent / ".claude-plugin/plugin.json").read_text())["version"]
+        env = {**os.environ, "HOME": str(self.base), "PATH": os.environ["PATH"]}
+
+        def said(*args, **more):
+            done = subprocess.run([str(a) for a in args], capture_output=True, text=True, cwd=self.base,
+                                  env={**env, **more})
+            return done.stdout + done.stderr
+        self.assertEqual(f"found-issues {version}\n", said(start, "--version"))
+        self.assertIn(f"{start.as_posix()}' ", said(start, "settings"))
+        if KIND == package.WINDOWS:
+            return
+        # Antigravity starts it from the plugin's folder, and the agent works in the project.
+        relative = subprocess.run(["./bin/found-issues", "settings"], capture_output=True, text=True,
+                                  cwd=start.parent.parent, env=env)
+        self.assertIn(f"{start}' settings NAME", relative.stdout)
+        (self.base / "link").symlink_to(start)
+        self.assertEqual(f"found-issues {version}\n", said(self.base / "link", "--version"))
+        # The short name counts only if it leads here.
+        path = os.pathsep.join([str(bin), "/usr/bin", "/bin"])
+        self.assertIn(" found-issues settings NAME", said("found-issues", "settings", PATH=path))
+        other = self.base / "other"
+        other.mkdir()
+        (other / "found-issues").write_text("#!/bin/sh\n")
+        self.assertIn(f"{start}' settings NAME", said(start, "settings", PATH=f"{other}{os.pathsep}{path}"))
+
+    @unittest.skipIf(os.name == "nt", "a script for the others")
+    def test_a_computer_without_a_program(self):
+        other = next(kind for kind in package.KINDS if kind not in (KIND, package.WINDOWS))
+        start = self.stage(**{other: BIN}) / "bin/found-issues"
+        done = subprocess.run([start, "list"], capture_output=True, text=True)
+        self.assertEqual(1, done.returncode)
+        self.assertIn("no program for", done.stderr)
+        done = subprocess.run([start, "hook"], capture_output=True, text=True)
+        self.assertEqual((0, "", ""), (done.returncode, done.stdout, done.stderr))
 
     def test_hooks_start_only_when_they_have_a_job(self):
+        root = self.stage()
         for host in ("claude", "codex"):
-            hooks = json.loads((self.stage(host) / "hooks/hooks.json").read_text())["hooks"]
+            name = json.loads((root / f".{host}-plugin/plugin.json").read_text()).get("hooks", "hooks/hooks.json")
+            hooks = json.loads((root / name).read_text())["hooks"]
             self.assertEqual({"SessionStart", "SubagentStart", "SubagentStop", "PostToolUse"}, set(hooks))
             commit, = hooks["PostToolUse"]
             self.assertEqual("Bash", commit["matcher"])
@@ -74,14 +122,14 @@ class Package(unittest.TestCase):
             self.assertLess(len(text), 6000)
 
     def test_private_folder_names_stay_out(self):
-        program = self.root / "program"
-        for text in (b"/Users/somebody/.cargo", b"/home/somebody/x", bytes(ROOT)):
+        program = self.base / "program"
+        for text in (b"/Users/somebody/.cargo", b"/home/somebody/x", b"C:\\Users\\somebody", bytes(ROOT)):
             program.write_bytes(BIN.read_bytes() + text)
             with self.assertRaisesRegex(ValueError, "private folder"):
-                package.stage("claude", program, self.root / "new")
-        (self.root / "claude").mkdir()
+                self.stage(**{KIND: program})
+        self.root.mkdir()
         with self.assertRaisesRegex(ValueError, "new folder"):
-            package.stage("claude", BIN, self.root / "claude")
+            self.stage()
 
 
 if __name__ == "__main__":

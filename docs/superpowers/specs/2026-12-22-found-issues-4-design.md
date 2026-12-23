@@ -220,9 +220,14 @@ a time per project. A fix never starts another fix. Unattended command-line runs
 | One of our two agents ends | only for these | for every agent, but such a verdict never merges by itself | The answer or a commit is missing. Then it asks the agent once. Otherwise it saves the answer |
 | Every other command, reading, editing, end of a turn, branch deletion | no | no | — |
 
-One start takes about 4 ms. An error in a hook never blocks the user's work. The filter
+One start takes a few milliseconds. An error in a hook never blocks the user's work. The filter
 for `git commit` is not exact: it can miss unusual spellings and start for a few other
 commands. Closing therefore doesn't depend on it.
+
+Codex runs the hooks of a plugin only after the user has approved them with `/hooks`, and
+an approval counts for exactly these files. After every update it has to be given again.
+Until then Codex reports the hook as failed, and the skills still work. 4.0 doesn't go
+around this with hooks in the user's own settings, as 3.x does.
 
 | What must hold | Who makes sure |
 | --- | --- |

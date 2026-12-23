@@ -1,0 +1,87 @@
+name: 4.0 programs
+
+# Build and test the 4.0 program on every kind of computer it is made for, and
+# try the plugin with all of them inside. `test.yml` calls this when something
+# in v4/ changed, and the release will call it for the files it ships.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: 4.0 ${{ matrix.kind }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: mac-arm64, os: macos-latest, target: aarch64-apple-darwin }
+          # The same Mac can run this one too.
+          - { kind: mac-x64, os: macos-latest, target: x86_64-apple-darwin }
+          # Without a system library, so that it starts on every Linux.
+          - { kind: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { kind: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { kind: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc, flags: -C target-feature=+crt-static }
+    env:
+      RUSTFLAGS: ${{ matrix.flags }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/built
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          rustup target add ${{ matrix.target }}
+          rustc --version
+          bash v4/build.bash --target ${{ matrix.target }} --bins --example gh
+      - name: Test
+        env:
+          # On Windows the usual place is on another drive.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          file=built/${{ matrix.target }}/release/found-issues
+          [[ $RUNNER_OS != Windows ]] || file=$file.exe
+          (cd v4 && cargo test --locked --target ${{ matrix.target }})
+          FI_PREVIEW="$PWD/$file" PYTHONUTF8=1 python3 -B v4/tests/run.py
+          mkdir -p "programs/${{ matrix.kind }}" && cp "$file" "programs/${{ matrix.kind }}/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-${{ matrix.kind }}
+          path: programs
+          if-no-files-found: error
+
+  plugin:
+    name: 4.0 plugin (${{ matrix.os }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: program-*
+          path: programs
+          merge-multiple: true
+      - name: Put the plugin together and start it
+        run: |
+          python3 v4/package.py programs plugin
+          du -sh plugin
+          plugin/plugins/found-issues/bin/found-issues --version
+          plugin/plugins/found-issues/bin/found-issues --help >/dev/null
+      - name: Start it from PowerShell
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          plugin/plugins/found-issues/bin/found-issues.exe --version
+          if ($LASTEXITCODE) { exit 1 }
