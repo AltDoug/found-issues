@@ -20,6 +20,15 @@ use std::time::Duration;
 /// Commits and pushes can start the project's own checks.
 pub const PATIENCE: Duration = Duration::from_secs(15 * 60);
 const LONGEST: usize = 3000;
+/// What Git leaves in its folder while it waits for the user.
+const BEGUN: [&str; 6] = [
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "sequencer",
+    "rebase-merge",
+    "rebase-apply",
+];
 
 pub fn ship(id: &str, apply: bool) -> io::Result<String> {
     let project = work::here()?;
@@ -32,7 +41,8 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
         }
         _ => return Err(refuse(format!("this is not checked yet. Run: {next}"))),
     }
-    checked(&project, &mut work, &next)?;
+    let head = work.head(&project)?;
+    checked(&project, &mut work, &head, &next)?;
     if apply {
         return merge_here(&project, &work);
     }
@@ -41,9 +51,9 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
         Err(e) => return show(&project, &work, &e),
     };
     close_in_branch(&project, &work)?;
-    clean_messages(&project, &work)?;
-    // An agent that still runs can have added something.
-    let head = checked(&project, &mut work, &next)?;
+    // An agent that still runs can have added something. Exactly this goes out.
+    let head = clean_messages(&project, &work)?;
+    checked(&project, &mut work, &head, &next)?;
     let refs = format!("{head}:refs/heads/{}", work.branch);
     let args = ["push", "--quiet", "origin", &refs];
     git_far(&project.root, &args, PATIENCE).map_err(|e| {
@@ -72,12 +82,11 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
     Ok(said.join("\n"))
 }
 
-/// The last commit, if its change is the one that was checked.
-fn checked(project: &Project, work: &mut Work, next: &str) -> io::Result<String> {
-    let head = work.head(project)?;
+/// Refuse everything but the change that was checked.
+fn checked(project: &Project, work: &mut Work, head: &str, next: &str) -> io::Result<()> {
     let seen = work.checker.as_ref().and_then(|c| c.change.as_deref());
-    if seen == Some(&work.change(project, &head)?) {
-        return Ok(head);
+    if seen == Some(&work.change(project, head)?) {
+        return Ok(());
     }
     work.stage = Stage::Checking;
     work.save(project)?;
@@ -102,13 +111,31 @@ fn show(project: &Project, work: &Work, why: &io::Error) -> io::Result<String> {
     ))
 }
 
-/// Only the commits of the fix. This branch can be older than the one that the
-/// fix starts from, and a merge would bring all the rest too.
+/// Only the change that was checked, as one commit. This branch can be older than
+/// the one that the fix starts from, and a merge would bring all the rest too.
 fn merge_here(project: &Project, work: &Work) -> io::Result<String> {
-    let commit = work.passed.as_deref().unwrap_or(&work.branch);
-    let range = format!("{}..{commit}", work.base);
-    if let Err(e) = git_far(&project.root, &["cherry-pick", &range], PATIENCE) {
-        let _ = git(&project.root, &["cherry-pick", "--abort"]);
+    let root = &project.root;
+    let folder = git(root, &["rev-parse", "--absolute-git-dir"])?;
+    let why = if git(root, &["symbolic-ref", "--quiet", "HEAD"]).is_err() {
+        "no branch is checked out here, so the fix would get lost. Let the user switch to the one that should have it"
+    } else if BEGUN.iter().any(|it| Path::new(&folder).join(it).exists()) {
+        // Giving up below must never end something that the user has begun.
+        "a merge, rebase or cherry-pick is not finished here. Let the user finish it first"
+    } else {
+        ""
+    };
+    if !why.is_empty() {
+        return Err(refuse(format!(
+            "{why}. The fix waits on the branch {}",
+            work.branch
+        )));
+    }
+    let tree = work.passed.as_deref().unwrap_or(&work.branch).to_owned() + "^{tree}";
+    let one = git::commit(root, &tree, &[&work.base], &messages(project, work)?, "")?;
+    // The same change can be here already.
+    let args = ["cherry-pick", "--keep-redundant-commits", &one];
+    if let Err(e) = git_far(root, &args, PATIENCE) {
+        let _ = git(root, &["cherry-pick", "--abort"]);
         return Err(io::Error::other(format!(
             "{e}\nNothing was changed here. The fix is still on the branch {}",
             work.branch
@@ -415,24 +442,31 @@ pub fn rejected(project: &Project, pull: &str) -> bool {
 
 // ---- what others can read
 
-/// The first commit that changes more than tests says what is right now.
-fn title(project: &Project, work: &Work) -> io::Result<String> {
-    let mut args = vec!["log", "--reverse", "--name-only", "--format=%x00%s"];
+/// What each commit of the fix says, and the files that it changes.
+fn commits(project: &Project, work: &Work) -> io::Result<Vec<(String, Vec<String>)>> {
+    let mut args = vec!["log", "--reverse", "--name-only", "--format=%x00%B%x01"];
     let own = work.own(project);
     args.extend(own.iter().map(String::as_str));
     let log = git(&project.root, &args)?;
-    let commits: Vec<_> = log
-        .split('\0')
-        .filter_map(|commit| commit.split_once('\n'))
-        .collect();
-    let real = |files: &str| {
-        let mut files = files.lines().filter(|file| !file.is_empty());
-        files.any(|file| !careful::is_test(file))
+    let parts = log.split('\0').filter_map(|part| part.split_once('\x01'));
+    let lines = |files: &str| {
+        let files = files.lines().filter(|file| !file.is_empty());
+        files.map(str::to_owned).collect()
     };
+    Ok(parts
+        .map(|(text, files)| (text.trim().to_owned(), lines(files)))
+        .collect())
+}
+
+/// The first commit that changes more than tests says what is right now.
+fn title(project: &Project, work: &Work) -> io::Result<String> {
+    let commits = commits(project, work)?;
+    let real = |files: &[String]| files.iter().any(|file| !careful::is_test(file));
     let first = commits.iter().find(|(_, files)| real(files));
     let subject = first
         .or(commits.first())
-        .map_or("Fix a found issue", |(s, _)| s);
+        .and_then(|(text, _)| text.lines().next())
+        .unwrap_or("Fix a found issue");
     let more = match work.ids.len() {
         1 => String::new(),
         n => format!(" (and {} more)", n - 1),
@@ -574,8 +608,22 @@ fn clean_lines(text: &str) -> String {
     text.lines().map(clean).collect::<Vec<_>>().join("\n")
 }
 
+/// What the commits of the fix say, without those that only touch the list.
+fn messages(project: &Project, work: &Work) -> io::Result<String> {
+    let real = |files: &[String]| files.iter().any(|file| Some(file) != work.list.as_ref());
+    let texts = commits(project, work)?
+        .into_iter()
+        .filter_map(|(text, files)| real(&files).then_some(text));
+    let text = texts.collect::<Vec<_>>().join("\n\n");
+    Ok(match text.is_empty() {
+        true => "Fix a found issue".into(),
+        false => text,
+    })
+}
+
 /// The messages of the commits go out as well. The change stays the same.
-fn clean_messages(project: &Project, work: &Work) -> io::Result<()> {
+/// Says which commit is the last one.
+fn clean_messages(project: &Project, work: &Work) -> io::Result<String> {
     let mut args = vec!["rev-list", "--reverse", "--topo-order"];
     let own = work.own(project);
     args.extend(own.iter().map(String::as_str));
@@ -599,10 +647,14 @@ fn clean_messages(project: &Project, work: &Work) -> io::Result<()> {
         new.push((commit, made));
     }
     let Some((old, last)) = new.last() else {
-        return Ok(());
+        return match commits.lines().last() {
+            Some(last) => Ok(last.into()),
+            None => work.head(project),
+        };
     };
     let name = format!("refs/heads/{}", work.branch);
-    git(&project.root, &["update-ref", &name, last, old]).map(drop)
+    git(&project.root, &["update-ref", &name, last, old])?;
+    Ok(last.clone())
 }
 
 /// `@name` would send somebody a message, and "fixes #12" would close an issue.

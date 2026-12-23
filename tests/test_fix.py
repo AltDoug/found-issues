@@ -522,6 +522,64 @@ class WithoutGitHub(Fixing):
         self.assertIn("line three", (self.root / "src/a.py").read_text())
         self.assertFalse((self.root / "news.py").exists())
 
+    def test_what_the_user_has_begun_stays(self):
+        ident = self.passed()
+        self.git("switch", "-qc", "theirs")
+        (self.root / "src/b.py").write_text("theirs\n")
+        self.commit("theirs")
+        self.git("switch", "-q", "main")
+        (self.root / "src/b.py").write_text("mine\n")
+        self.commit("mine")
+        self.git("cherry-pick", "theirs", ok=False)
+        (self.root / "src/b.py").write_text("both, solved with much work\n")
+        self.assertIn("is not finished here", self.refused("fix", "ship", ident, "--apply"))
+        self.assertEqual("both, solved with much work\n", (self.root / "src/b.py").read_text())
+        self.assertTrue((self.root / ".git/CHERRY_PICK_HEAD").exists())
+
+    def test_whatever_the_agent_committed_becomes_one_commit(self):
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        copy = self.copy(ident)
+        self.work(ident)
+        # A try beside it, brought in with a merge, a commit without a change, and one of the list.
+        self.git("switch", "-qc", "aside", "HEAD~1", cwd=copy)
+        (copy / "src/new.py").write_text("new\n")
+        self.commit("Add the missing part", cwd=copy)
+        self.git("switch", "-q", "-", cwd=copy)
+        self.git("merge", "-q", "--no-edit", "aside", cwd=copy)
+        self.git("commit", "-q", "--allow-empty", "-m", "Nothing", cwd=copy)
+        (copy / "docs/found-issues.md").write_text("# Found issues\n")
+        self.commit("Empty the list", cwd=copy)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: ran it")
+        self.fi("fix", "next", ident)
+        before = int(self.git("rev-list", "--count", "HEAD"))
+        other = self.log("src/b.py:2 — not in a commit yet")
+        self.assertIn(f"Closed {ident}", self.fi("fix", "ship", ident, "--apply"))
+        self.assertEqual(before + 1, int(self.git("rev-list", "--count", "HEAD")))
+        self.assertEqual("new\n", (self.root / "src/new.py").read_text())
+        self.assertIn("line three", (self.root / "src/a.py").read_text())
+        self.assertEqual({ident: "fixed", other: "open"}, {row["id"][:4]: row["status"] for row in self.rows()})
+        said = self.git("log", "-1", "--format=%B")
+        self.assertIn("Add the missing part", said)
+        self.assertNotIn("Empty the list", said)
+
+    def test_without_a_branch_the_fix_would_get_lost(self):
+        ident = self.passed()
+        self.git("checkout", "-q", "--detach")
+        self.assertIn("no branch is checked out here", self.refused("fix", "ship", ident, "--apply"))
+        self.git("switch", "-q", "main")
+        self.assertIn(f"Closed {ident}", self.fi("fix", "ship", ident, "--apply"))
+
+    def test_a_fix_that_is_already_here_closes_the_entry(self):
+        ident = self.passed()
+        path = self.root / "src/a.py"
+        path.write_text(path.read_text().replace("line 3\n", "line three\n"))
+        self.commit("the same by hand")
+        self.assertIn(f"Closed {ident}", self.fi("fix", "ship", ident, "--apply"))
+
     def test_a_conflict_with_the_users_work_changes_nothing(self):
         ident = self.passed()
         path = self.root / "src/a.py"
