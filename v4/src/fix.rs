@@ -59,8 +59,9 @@ fn base(project: &Project) -> io::Result<(String, String)> {
             let _ = git_far(&project.root, &args, Duration::from_secs(30));
         }
     }
-    let branches = Branches::read(project)?;
-    let name = match (branches.default.first(), project.branch()) {
+    let mut known = Branches::read(project)?.default;
+    known.retain(|name| !server || name.starts_with("refs/remotes/"));
+    let name = match (known.first(), project.branch()) {
         (Some(name), _) => name.clone(),
         // The user's own branch can hold work that nobody has seen yet.
         _ if server => {
@@ -245,7 +246,7 @@ fn waits(project: &Project, all: &[Work], row: &Row) -> Option<String> {
 fn arrived(project: &Project, work: &Work) -> bool {
     let branches = Branches::read(project).map(|branches| branches.default);
     let mut branches = branches.unwrap_or_default().into_iter();
-    let Some(list) = &work.list else {
+    let Some((list, _)) = work.travels(project) else {
         return branches.any(|branch| work.is_in(project, &branch));
     };
     let lists =
@@ -462,7 +463,7 @@ impl Step<'_> {
     fn change(&mut self) -> io::Result<(String, String)> {
         let (project, work) = (self.project, &self.work);
         let mut head = work.head(project)?;
-        if let (Some(list), true) = (&work.list, work.folder.exists()) {
+        if let (Some(list), true) = (&work.list, Work::has(&work.folder)) {
             let args = ["diff", "--quiet", &work.base, &head, "--", list];
             if git(&project.root, &args).is_err() {
                 let known = git(&work.folder, &["checkout", &work.base, "--", list]);
@@ -483,7 +484,7 @@ impl Step<'_> {
             self.work.note(&answer);
             self.work.fixer = Some(answer);
         }
-        if !self.work.folder.exists() {
+        if !Work::has(&self.work.folder) {
             return Err(refuse(format!(
                 "the copy for {0} is gone. Start again: {1} fix stop {0}",
                 self.work.short(),
@@ -741,18 +742,19 @@ pub fn state(work: &Work) -> String {
     }
 }
 
-/// Entries of a private list close when their pull request has arrived.
+/// Entries that didn't travel with their pull request close when it has arrived.
 pub fn close_arrived(project: &Project) {
-    if project.home != Home::Private {
-        return;
-    }
     for work in work::all(project) {
-        let url = work.url.as_deref().filter(|_| work.list.is_none());
-        if work.stage != Stage::Shipped || url.is_none() || !arrived(project, &work) {
+        let ours = work.list == project.list_in_git();
+        let open = work.stage == Stage::Shipped && ours && work.travels(project).is_none();
+        if !open || !arrived(project, &work) {
             continue;
         }
-        let ids: Vec<_> = work.ids.iter().map(String::as_str).collect();
-        if commands::close_in(project, &ids, url, false).is_ok() {
+        // Somebody merged it, also if it is critical.
+        let close =
+            |id: &String, by_user| commands::close_in(project, &[id], work.url.as_deref(), by_user);
+        let mut ids = work.ids.iter();
+        if ids.all(|id| close(id, false).or_else(|_| close(id, true)).is_ok()) {
             let _ = work.delete(project);
         }
     }
@@ -815,6 +817,13 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
         (None, [only]) => only.clone(),
         _ => return Ok(None),
     };
+    let copy = match work.stage {
+        Stage::Checking => work.second(),
+        _ => work.folder.clone(),
+    };
+    if !Work::has(&copy) {
+        return Ok(None);
+    }
     let mut answer = Answer::read(text, &work.ids);
     // Without a name it could be any agent that writes these words.
     answer.witnessed = !kind.is_empty();
@@ -834,11 +843,11 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
             ));
         }
         // What this agent saw is the commit in its own copy.
-        let seen = git(&work.second(), &["rev-parse", "HEAD"])?;
+        let seen = git(&copy, &["rev-parse", "HEAD"])?;
         answer.change = Some(work.change(&project, &seen)?);
         work.checker = Some(answer);
     } else {
-        let left = dirty(&work.folder, true)?;
+        let left = dirty(&copy, true)?;
         if !left.is_empty() {
             more = Some(format!(
                 "Your copy still has changes without a commit:\n{left}\nCommit what belongs to the fix, undo or delete the rest, and repeat your report."

@@ -1,6 +1,6 @@
 //! One fix on its way: which issues, which branch, which copy, how far.
 //! Kept in the shared Git folder, so every session of this clone sees it.
-use crate::git::git;
+use crate::git::{git, git_exact};
 use crate::list::Row;
 use crate::project::{slashes, Project};
 use crate::store;
@@ -412,17 +412,57 @@ impl Work {
         git(&project.root, &["rev-parse", "--verify", "--quiet", &name])
     }
 
+    /// The list that closes the entry in the pull request, as it was at the
+    /// start. A private list stays here. A list that the default branch doesn't
+    /// have yet would meet its other version later.
+    pub fn travels(&self, project: &Project) -> Option<(&str, String)> {
+        let list = self.list.as_deref()?;
+        let name = format!("{}:{list}", self.base);
+        let data = git_exact(&project.root, &["show", &name]).ok()?;
+        Some((list, data))
+    }
+
+    /// The commits of this fix, for `git log`. It can have brought in newer
+    /// ones of others.
+    pub fn own(&self, project: &Project) -> Vec<String> {
+        let server = format!("refs/remotes/origin/{}", self.target);
+        let mut range = vec![self.branch.clone(), format!("^{}", self.base)];
+        if git(
+            &project.root,
+            &["rev-parse", "--verify", "--quiet", &server],
+        )
+        .is_ok()
+        {
+            range.push(format!("^{server}"));
+        }
+        range
+    }
+
+    /// Whether the agents still have this copy. Without this file Git would
+    /// take the user's own project for it.
+    pub fn has(copy: &Path) -> bool {
+        copy.join(".git").is_file()
+    }
+
+    pub fn scratch(&self, project: &Project) -> io::Result<PathBuf> {
+        Ok(self.file(project)?.with_extension("index"))
+    }
+
     /// Remove the copies. The branch goes too, unless it was published.
     pub fn clean(&self, project: &Project, branch: bool) {
+        // We may be inside of a copy.
+        let Ok(place) = shared(project) else {
+            return;
+        };
         for folder in [self.second(), self.folder.clone()] {
             if folder.exists() {
                 let path = folder.to_string_lossy();
-                let _ = git(&project.root, &["worktree", "remove", "--force", &path]);
+                let _ = git(place, &["worktree", "remove", "--force", &path]);
             }
         }
-        let _ = git(&project.root, &["worktree", "prune"]);
+        let _ = git(place, &["worktree", "prune"]);
         if branch {
-            let _ = git(&project.root, &["branch", "-D", &self.branch]);
+            let _ = git(place, &["branch", "-D", &self.branch]);
         }
     }
 
@@ -458,16 +498,21 @@ pub fn shared(project: &Project) -> io::Result<&Path> {
     })
 }
 
-/// Everything on its way in this clone. What expired is cleaned up.
-pub fn all(project: &Project) -> Vec<Work> {
+/// Everything on its way in this clone, also what expired.
+fn stored(project: &Project) -> Vec<Work> {
     let Some(shared) = &project.shared else {
         return Vec::new();
     };
     let files = fs::read_dir(folder(shared)).into_iter().flatten().flatten();
-    let mut all: Vec<Work> = files
+    files
         .filter(|file| file.path().extension().is_some_and(|e| e == "json"))
         .filter_map(|file| serde_json::from_str(&store::read(&file.path()).ok()?).ok())
-        .collect();
+        .collect()
+}
+
+/// Everything on its way in this clone. What expired is cleaned up.
+pub fn all(project: &Project) -> Vec<Work> {
+    let mut all = stored(project);
     all.retain(|work| {
         if work.expired() {
             work.clean(project, true);
@@ -498,7 +543,7 @@ pub fn here() -> io::Result<Project> {
         return Ok(project);
     }
     let folder = |work: &Work| [work.folder.clone(), work.second()].contains(&project.root);
-    let work = all(&project).into_iter().find(folder);
+    let work = stored(&project).into_iter().find(folder);
     work.map_or(Ok(project), |work| Project::find(&work.origin))
 }
 

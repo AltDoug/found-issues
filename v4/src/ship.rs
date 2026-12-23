@@ -1,5 +1,6 @@
 //! Publish a checked change: close the entry in its branch, open the pull
 //! request, and let GitHub merge it if everything the user asked for holds.
+use crate::careful;
 use crate::commands::{self, clean};
 use crate::fix::refuse;
 use crate::git::{self, git, git_far};
@@ -7,9 +8,8 @@ use crate::list::{List, Row};
 use crate::name::me;
 use crate::observe::secret;
 use crate::project::{slashes, Project};
-use crate::settings::{Home, Settings};
+use crate::settings::Settings;
 use crate::work::{self, Answer, Stage, Word, Work};
-use crate::{careful, store};
 use serde_json::Value;
 use std::env;
 use std::io;
@@ -129,28 +129,15 @@ fn reason(work: &Work, id: &str) -> Option<String> {
 /// The entry and the fix travel together. Whatever else the branch did to the
 /// list was not checked, so this starts from the list as it was.
 fn close_in_branch(project: &Project, work: &Work) -> io::Result<()> {
-    let Some(list) = &work.list else {
+    let Some((list, mut data)) = work.travels(project) else {
         return Ok(());
     };
-    let copy = Project {
-        root: work.folder.clone(),
-        shared: project.shared.clone(),
-        base: work.folder.clone(),
-        list: work.folder.join(list),
-        home: Home::Project,
-    };
-    let before = git::git_exact(&project.root, &["show", &format!("{}:{list}", work.base)]);
-    store::update(&copy.list, "", |_| Ok((before.unwrap_or_default(), ())))?;
     for (id, raw) in work.ids.iter().zip(&work.lines) {
-        commands::close_there(&copy, raw, reason(work, id).as_deref())?;
-    }
-    git(&copy.root, &["add", "--force", "--", list])?;
-    if git(&copy.root, &["diff", "--cached", "--quiet", "--", list]).is_ok() {
-        return Ok(());
+        data = commands::closed_in(&data, raw, reason(work, id).as_deref())?;
     }
     let text = format!("Close {} in the list of issues", work.all());
-    let args = ["commit", "--quiet", "-m", &text, "--", list];
-    git_far(&copy.root, &args, PATIENCE).map(drop)
+    let scratch = work.scratch(project)?;
+    git::put(&project.root, &work.branch, (list, &data), &text, &scratch)
 }
 
 /// The entry goes with the pull request. This branch doesn't need its own
@@ -158,7 +145,7 @@ fn close_in_branch(project: &Project, work: &Work) -> io::Result<()> {
 fn leave(project: &Project, work: &Work, url: &str) -> io::Result<Vec<String>> {
     let here = here(work)?;
     let mut said = Vec::new();
-    let Some(list) = &work.list else {
+    let Some((list, base)) = work.travels(project) else {
         for id in &work.ids {
             match reason(work, id) {
                 Some(why) => {
@@ -166,28 +153,22 @@ fn leave(project: &Project, work: &Work, url: &str) -> io::Result<Vec<String>> {
                     said.push(closed.unwrap_or_else(|e| e.to_string()));
                 }
                 None => said.push(format!(
-                    "{} stays in the private list until {url} is merged. It closes by itself then.",
+                    "{} stays open until {url} is merged. It closes by itself then.",
                     &id[..4]
                 )),
             }
         }
         return Ok(said);
     };
-    if !here.exists() || here.list_in_git().as_ref() != Some(list) {
+    if !here.exists() || here.list_in_git().as_deref() != Some(list) {
         return Ok(said);
     }
-    let version = |name: &str| {
-        let data = git(&project.root, &["show", &format!("{name}:{list}")]);
-        data.unwrap_or_default()
-    };
     let ids = |data: &str| -> Vec<String> {
         let rows = List::read(data).rows;
         rows.into_iter().map(|row| row.id).collect()
     };
-    let (base, committed) = (ids(&version(&work.base)), {
-        let head = git(&here.root, &["rev-parse", "HEAD"])?;
-        ids(&version(&head))
-    });
+    let committed = git(&here.root, &["show", &format!("HEAD:{list}")]);
+    let (base, committed) = (ids(&base), ids(&committed.unwrap_or_default()));
     let new = work.ids.iter().filter(|id| !base.contains(id));
     for id in new {
         commands::hand_over(&here, id, &work.branch)?;
@@ -394,8 +375,9 @@ pub fn rejected(project: &Project, url: &str) -> bool {
 
 /// The first commit that changes more than tests says what is right now.
 fn title(project: &Project, work: &Work) -> io::Result<String> {
-    let range = format!("{}..{}", work.base, work.branch);
-    let args = ["log", "--reverse", "--name-only", "--format=%x00%s", &range];
+    let mut args = vec!["log", "--reverse", "--name-only", "--format=%x00%s"];
+    let own = work.own(project);
+    args.extend(own.iter().map(String::as_str));
     let log = git(&project.root, &args)?;
     let commits: Vec<_> = log
         .split('\0')
@@ -490,11 +472,10 @@ fn clean_lines(text: &str) -> String {
 
 /// The messages of the commits go out as well. The change stays the same.
 fn clean_messages(project: &Project, work: &Work) -> io::Result<()> {
-    let range = format!("{}..{}", work.base, work.branch);
-    let commits = git(
-        &project.root,
-        &["rev-list", "--reverse", "--topo-order", &range],
-    )?;
+    let mut args = vec!["rev-list", "--reverse", "--topo-order"];
+    let own = work.own(project);
+    args.extend(own.iter().map(String::as_str));
+    let commits = git(&project.root, &args)?;
     let mut new: Vec<(&str, String)> = Vec::new();
     for commit in commits.lines() {
         let show = |format| git(&project.root, &["show", "--no-patch", format, commit]);
@@ -505,15 +486,13 @@ fn clean_messages(project: &Project, work: &Work) -> io::Result<()> {
         if text == clean_lines(&old).trim_end() && !parents.split(' ').any(|p| known(p).is_some()) {
             continue;
         }
-        let mut args = vec!["commit-tree".to_owned(), show("--format=%T")?];
-        for parent in parents.split_whitespace() {
-            let parent = known(parent).map_or(parent, |(_, new)| new);
-            args.extend(["-p".to_owned(), parent.to_owned()]);
-        }
-        args.extend(["-m".to_owned(), text]);
-        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        let parents = parents.split_whitespace();
+        let parents: Vec<_> = parents
+            .map(|parent| known(parent).map_or(parent, |(_, new)| new))
+            .collect();
         let who = show("--format=%an%n%ae%n%aI")?;
-        new.push((commit, git::git_as(&project.root, &args, &who)?));
+        let made = git::commit(&project.root, &show("--format=%T")?, &parents, &text, &who)?;
+        new.push((commit, made));
     }
     let Some((old, last)) = new.last() else {
         return Ok(());

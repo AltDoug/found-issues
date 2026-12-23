@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -294,6 +295,22 @@ class Starting(Fixing):
         self.git("config", "url./nowhere/.insteadOf", "https://github.com/o/gone.git")
         self.assertIn("which branch is the default one", self.refused("fix", "start", ident))
 
+    def test_unpublished_work_never_becomes_the_start(self):
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.github()
+        # A server that calls its branch something else, and does not answer.
+        self.git("branch", "-m", "main", "trunk", cwd=self.base / "server.git")
+        self.git("fetch", "-q", "--prune")
+        self.git("config", "--unset-all", f"url.{self.base / 'server.git'}.insteadOf")
+        self.git("config", "remote.origin.url", str(self.base / "nowhere.git"))
+        self.git("commit", "-q", "--allow-empty", "-m", "unpublished")
+        self.git("switch", "-qc", "feature")
+        self.assertIn("did not say which branch", self.refused("fix", "start", ident))
+        self.git("remote", "set-head", "origin", "trunk")
+        self.fi("fix", "start", ident)
+        self.assertNotIn("unpublished", self.git("log", "--format=%s", cwd=self.copy(ident)))
+
     def test_a_project_in_a_part_of_the_repository(self):
         part = self.root / "app"
         (part / "src").mkdir(parents=True)
@@ -317,6 +334,34 @@ class Starting(Fixing):
         self.assertIn("No fix is on its way", self.fi("fix"))
         self.assertFalse(self.copy(ident).exists())
         self.fi("fix", "start", ident)
+
+    def test_an_expired_copy_goes_completely_also_from_inside(self):
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.age(ident)
+        new = self.log("src/b.py:3 — seen from the copy", cwd=self.copy(ident))
+        self.assertIn(new, self.fi())
+        self.assertFalse(self.copy(ident).exists())
+        self.assertEqual("* main\n", self.git("branch"))
+        self.fi("fix", "start", ident)
+
+    def test_a_copy_that_is_gone_never_means_the_users_files(self):
+        first, second = self.log("src/a.py:3 — one"), self.log("src/b.py:3 — two")
+        self.commit("list")
+        for ident in (first, second):
+            self.fi("fix", "start", ident)
+        before = self.git("rev-parse", "HEAD")
+        # Somebody cleaned up, and left a folder behind.
+        for ident in (first, second):
+            self.work(ident)
+            shutil.rmtree(self.copy(ident))
+        self.copy(second).mkdir()
+        (self.root / "src/c.py").write_text("work of the user\n")
+        for ident in (first, second):
+            self.ended("fixer", f"DONE {ident}: x")
+            self.assertIn("is gone", self.refused("fix", "next", ident))
+        self.assertEqual(before, self.git("rev-parse", "HEAD"))
 
     def test_code_that_is_not_on_the_default_branch_waits(self):
         self.git("switch", "-qc", "feature")
@@ -521,7 +566,11 @@ class Shipping(Fixing):
 
     def test_a_new_entry_travels_with_the_fix(self):
         self.github()
-        self.git("switch", "-qc", "feature")
+        self.git("branch", "feature")
+        self.log("src/b.py:3 — an old one")
+        self.commit("list")
+        self.push()
+        self.git("switch", "-q", "feature")
         (self.root / "src/c.py").write_text("feature\n")
         self.commit("feature")
         ident = self.log("src/a.py:3 — prints nothing")
@@ -541,10 +590,14 @@ class Shipping(Fixing):
         self.git("fetch", "-q", "--prune")
         self.assertNotIn("in no branch", self.hook("SessionStart"))
         self.git("merge", "-q", "--no-edit", "origin/main")
-        self.assertEqual(["fixed"], [row["status"] for row in self.rows()])
+        self.assertEqual({"src/a.py": "fixed", "src/b.py": "open"},
+                         {row["path"]: row["status"] for row in self.rows()})
 
     def test_a_rejected_pull_request_brings_a_new_entry_back(self):
         self.github()
+        self.log("src/b.py:3 — an old one")
+        self.commit("list")
+        self.push()
         ident = self.log("src/a.py:3 — prints nothing")
         self.commit("list")
         self.fi("fix", "start", ident)
@@ -563,7 +616,7 @@ class Shipping(Fixing):
         file.write_text(json.dumps([{**kept, "gone": 1} for kept in json.loads(file.read_text())]))
         self.assertIn(f"in no branch: {ident}", self.hook("SessionStart"))
         self.fi("restore", ident)
-        self.assertIn("1 open", self.fi())
+        self.assertIn("2 open", self.fi())
 
     def test_auto_merge_only_if_everything_holds(self):
         self.github(**{"repos/o/r/branches/main": self.CHECKS})
@@ -648,6 +701,86 @@ class Shipping(Fixing):
         self.assertIn("only the session itself reported", self.fi("fix", "ship", ident))
         self.assertEqual([], self.calls("pr merge"))
 
+    def test_a_checked_fix_needs_no_copy_any_more(self):
+        self.github()
+        ident = self.passed()
+        before = self.git("rev-parse", "HEAD")
+        self.git("worktree", "remove", "--force", self.copy(ident))
+        self.git("worktree", "remove", "--force", self.copy(ident, True))
+        self.assertIn(URL, self.fi("fix", "ship", ident))
+        self.assertEqual((before, "* main\n"), (self.git("rev-parse", "HEAD"), self.git("branch")))
+        self.assertEqual("", self.git("status", "--porcelain"))
+        branch = f"fix/prints-nothing-{ident}"
+        self.assertIn("- [fixed]", self.server_list(branch))
+        self.assertEqual("docs/found-issues.md\nsrc/a.py\n", self.git("diff", "--name-only", f"main..origin/{branch}"))
+
+    def test_whoever_signs_commits_signs_these_too(self):
+        self.github()
+        key = self.base / "key"
+        self.run_in(self.base, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key)
+        for name, value in (("gpg.format", "ssh"), ("user.signingKey", key), ("commit.gpgSign", "true")):
+            self.git("config", name, value)
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        self.work(ident, "Print the total, thanks @ann")
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: x")
+        self.fi("fix", "next", ident)
+        self.fi("fix", "ship", ident)
+        branch = f"origin/fix/prints-nothing-{ident}"
+        for commit in (branch, f"{branch}~1"):
+            self.assertIn("gpgsig ", self.git("cat-file", "commit", commit))
+
+    def test_the_work_of_others_stays_as_it_is(self):
+        self.github()
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        self.work(ident, "Print the total for @ann")
+        (self.root / "src/b.py").write_text("theirs\n")
+        self.commit("Merge pull request #41 from o/other")
+        theirs = self.git("rev-parse", "HEAD").strip()
+        self.push()
+        self.git("merge", "-q", "-m", "Bring in #41", "main", cwd=self.copy(ident))
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: x")
+        self.fi("fix", "next", ident)
+        self.fi("fix", "ship", ident)
+        branch = f"origin/fix/prints-nothing-{ident}"
+        self.git("merge-base", "--is-ancestor", theirs, branch)
+        self.assertEqual(f"Close {ident} in the list of issues\nBring in 41\nPrint the total for ann\n",
+                         self.git("log", "--topo-order", "--format=%s", f"main..{branch}"))
+        (args, _), = self.calls("pr create")
+        self.assertEqual("Print the total for ann", args[args.index("--title") + 1])
+
+    def test_a_list_that_is_not_there_yet_is_not_added(self):
+        self.github()
+        self.git("switch", "-qc", "feature")
+        ident, other = self.log("src/a.py:3 — prints nothing", "--critical"), self.log("src/b.py:3 — two")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: x")
+        self.fi("fix", "next", ident)
+        self.assertIn(f"{ident} stays open until {URL} is merged", self.fi("fix", "ship", ident))
+        branch = f"origin/fix/prints-nothing-{ident}"
+        self.assertEqual("src/a.py\n", self.git("diff", "--name-only", f"main..{branch}"))
+        self.assertEqual("", self.git("status", "--porcelain"))
+        self.assertIn(f"[solved in {URL}]", self.fi())
+        # It closes here when the fix has arrived.
+        self.git("push", "-q", "origin", f"{branch}:main")
+        said = self.fi()
+        self.assertNotIn(ident, said)
+        self.assertIn(other, said)
+        self.assertRegex(self.list.read_text(), rf"\[fixed\].* prints nothing .*{URL}")
+
     def test_a_failure_on_the_way_loses_nothing(self):
         self.github()
         ident = self.passed()
@@ -707,7 +840,7 @@ class Shipping(Fixing):
         self.ended("checker", f"PASS {ident}: x")
         self.fi("fix", "next", ident)
         # It is not solved before the pull request is merged.
-        self.assertIn("stays in the private list", self.fi("fix", "ship", ident))
+        self.assertIn("stays open until", self.fi("fix", "ship", ident))
         branch = f"fix/prints-nothing-{ident}"
         self.assertEqual("src/a.py\n", self.git("diff", "--name-only", f"main..origin/{branch}"))
         self.assertIn(f"[solved in {URL}]", self.fi("list"))

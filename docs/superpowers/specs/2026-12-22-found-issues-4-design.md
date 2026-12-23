@@ -125,6 +125,8 @@ runs the steps with its own subagents, on the user's normal plan.
    objection ends the attempt. The issue stays open and is marked as tried.
 5. **Finish.** `fix ship` closes the entry in the same branch and opens a pull request
    with the proof. Without GitHub it shows the change and applies it after a yes.
+   A private list, or one that the default branch doesn't have yet, stays out of the
+   pull request. Its entry closes when the change has arrived.
 
 `fix stop` ends the running work. A reservation expires, and the copy is removed at the end.
 

@@ -313,20 +313,21 @@ fn closed_line(raw: &str, reason: Option<&str>, by_user: bool) -> String {
     mark(raw, Status::Fixed, &drop, &tags)
 }
 
-/// Write an entry as closed into the list of the branch that solves it. The
-/// list there may not know it yet.
-pub fn close_there(there: &Project, raw: &str, reason: Option<&str>) -> io::Result<()> {
-    change(there, |data, list| {
-        let id = Row::parse(raw).ok_or_else(invalid)?.id;
-        let text = match list.rows.iter().find(|row| row.id == id) {
-            Some(row) => {
-                let line = closed_line(row.entry.raw, reason, false);
-                replace(data, row.entry.line_no, &line)
-            }
-            None => insert(data, &closed_line(raw, reason, false)),
-        };
-        Ok((single(&text, &id), ()))
-    })
+/// This list with the entry closed. It may not know the entry yet.
+pub fn closed_in(data: &str, raw: &str, reason: Option<&str>) -> io::Result<String> {
+    let list = List::read(data);
+    if list.conflicts > 0 {
+        return Err(settle_first());
+    }
+    let id = Row::parse(raw).ok_or_else(invalid)?.id;
+    let text = match list.rows.iter().find(|row| row.id == id) {
+        Some(row) => {
+            let line = closed_line(row.entry.raw, reason, false);
+            replace(data, row.entry.line_no, &line)
+        }
+        None => insert(data, &closed_line(raw, reason, false)),
+    };
+    Ok(single(&text, &id))
 }
 
 /// This entry now travels with the branch of its fix. Two branches with their
