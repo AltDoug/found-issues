@@ -413,7 +413,8 @@ pub fn reopen(word: &str) -> io::Result<String> {
             return Ok(format!("Already open {}: {}", list.short(row), title(row)));
         }
     }
-    let drop = [&CLOSING[..], &WAITING[..]].concat();
+    // What version 3 had linked didn't solve it either.
+    let drop = [&CLOSING[..], &WAITING[..], &["PR", "commit"]].concat();
     edit_one(
         word,
         "Open again",

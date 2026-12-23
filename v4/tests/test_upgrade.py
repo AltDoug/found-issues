@@ -2,7 +2,9 @@
 import json
 import os
 import re
+import unittest
 
+from sandbox import LINKS
 from test_fix import Fixing
 
 OLD = "env FOUND_ISSUES_HARNESS=codex "
@@ -46,7 +48,7 @@ class Upgrade(Fixing):
         self.refused("status", "--format=xml")
 
     def test_an_old_command_says_what_to_do_now(self):
-        for command, text in (("annotate-pr", "close ID"), ("sync", "close ID"), ("decide", "answer ID"),
+        for command, text in (("annotate-pr", "close ID"), ("sync", "close ID"), ("promote", "restore ID"), ("decide", "answer ID"),
                               ("autofix", "settings auto-fix on"), ("install-statusline", "status"),
                               ("doctor-statusline", "upgrade"), ("install-codex-hooks", "upgrade")):
             said = self.refused(command, "12", "--pick", "x")
@@ -56,37 +58,67 @@ class Upgrade(Fixing):
 
     # ---- entries that are already solved
 
-    def test_an_entry_with_a_pull_request_is_not_fixed_again(self):
+    def ident(self, text):
+        return re.search(rf"(\w{{4}})  .*{re.escape(text)}", self.fi())[1]
+
+    def test_an_entry_with_an_open_pull_request_is_not_fixed_again(self):
         self.entries("[open] 2026-12-01 src/a.py:3 — prints nothing (PR: o/r#7)")
+        ident = self.ident("prints nothing")
         said = self.fi()
-        ident = re.search(r"(\w{4})  \[in o/r#7\]", said)[1]
         self.assertIn("[in o/r#7] src/a.py:3 — prints nothing", said)
         self.assertNotIn("fix start", said)
         self.github(**{"pr view": "OPEN"})
-        self.assertIn("o/r#7 already solves", self.refused("fix", "start", ident))
+        self.assertIn("o/r#7 solves", self.refused("fix", "start", ident))
         self.answer(pr_view="CLOSED")
         self.assertIn("Reserved", self.fi("fix", "start", ident))
 
+    def test_nobody_has_to_answer_for_the_old_pull_request(self):
+        """No `gh`, or a link to somewhere else."""
+        self.entries("[open] 2026-12-01 src/a.py:3 — prints nothing (PR: https://git.example.org/o/r/7)")
+        self.assertIn("Reserved", self.fi("fix", "start", self.ident("prints nothing")))
+
     def test_what_is_merged_gets_closed(self):
-        self.entries("[open] 2026-12-01 src/a.py:1 — merged (PR: o/r#7)")
+        self.write(self.root / "src/a.py", "changed\n")
+        self.commit("the fix")
         there = self.git("rev-parse", "HEAD").strip()
         self.git("switch", "-qc", "side")
+        self.write(self.root / "src/a.py", "changed again\n")
         self.commit("not merged")
         side = self.git("rev-parse", "HEAD").strip()
         self.git("switch", "-q", "main")
-        self.entries("[open] [!] 2026-12-01 src/a.py:1 — merged (PR: o/r#7)",
+        self.entries("[open] 2026-12-01 src/a.py:1 — merged (PR: o/r#7)",
                      f"[open] 2026-12-01 src/a.py:2 — committed (commit: {there[:9]})",
                      f"[open] 2026-12-01 src/a.py:3 — elsewhere (commit: {side[:9]})",
-                     "[open] 2026-12-01 src/a.py:4 — a guess (PR-auto: o/r#7)", "[open] 2026-12-01 src/a.py:5 — new")
-        self.github(**{"pr view": "OPEN"})
-        self.assertRegex(self.fi("upgrade"), r"still open in the list: \w{4}\.\n")
-        self.answer(pr_view="MERGED")
-        self.assertRegex(self.fi("upgrade"), r"still open in the list: \w{4}, \w{4}\.\nAfter a yes .* upgrade --yes")
-        self.assertEqual(5, len(self.rows("open")))
-        self.assertRegex(self.fi("upgrade", "--yes"), r"^Closed \w{4}, \w{4}\. Commit docs/found-issues.md")
-        self.assertEqual(["elsewhere", "a guess", "new"], [row["symptom"] for row in self.rows("open")])
-        self.assertIn("(PR: o/r#7) (verified: review) (fixed: ", self.list.read_text(encoding="utf-8"))
-        self.assertEqual("Version 3 left nothing behind here.", self.fi("upgrade"))
+                     f"[open] 2026-12-01 src/b.py:3 — another file (commit: {there[:9]})",
+                     "[open] 2026-12-01 src/a.py:4 — a guess (PR-auto: o/r#7)", "[open] 2026-12-01 src/a.py:5 — new",
+                     "[open] [!] 2026-12-01 src/a.py:6 — urgent (PR: o/r#7)",
+                     "[open] 2026-12-01 src/a.py:7 — held (PR: o/r#7) (hold: look first)")
+        # Not merged, or merged into a branch that has not arrived.
+        for commit in ("", side):
+            self.github(**{"pr view": commit}) if not commit else self.answer(pr_view=commit)
+            self.assertRegex(self.fi("upgrade"), r"^Solved and merged, but still open in the list: \w{4}\.\n.*--yes$")
+        self.answer(pr_view=there)
+        asks = r"Merged too, but only the user can say whether it is solved: \w{4}, \w{4}\. .* close ID --by-user"
+        self.assertRegex(self.fi("upgrade"), rf"open in the list: \w{{4}}, \w{{4}}\.\n{asks}\nAfter a yes .* --yes$")
+        self.assertEqual(8, len(self.rows("open")))
+        self.assertRegex(self.fi("upgrade", "--yes"), rf"^Closed \w{{4}}, \w{{4}}\. Commit docs/found-issues.md.*\n{asks}$")
+        self.assertEqual({"elsewhere", "another file", "a guess", "new", "urgent", "held"},
+                         {row["symptom"] for row in self.rows("open")})
+        self.assertIn("(PR: o/r#7) (verified: ai) (fixed: ", self.list.read_text(encoding="utf-8"))
+        # Opened again it is a problem of its own, and no longer one of that pull request.
+        ident = self.ident("a guess")
+        closed = re.search(r"Closed (\w{4})", self.fi("close", ident))[1]
+        self.fi("reopen", closed)
+        self.fi("close", self.ident("urgent"), "--by-user")
+        self.fi("reopen", "src/a.py:6")
+        self.assertRegex(self.fi("upgrade"), r"^Merged too, but only the user can say whether it is solved: \w{4}\. ")
+
+    def test_many_old_entries_ask_in_turn(self):
+        self.entries(*(f"[open] 2026-12-01 src/a.py:{n} — number {n} (PR: o/r#{n})" for n in range(1, 31)))
+        self.github(**{"pr view": self.git("rev-parse", "HEAD").strip()})
+        said = self.fi("upgrade", "--yes")
+        self.assertEqual(30, len(re.search("Closed (.*?)\\.", said)[1].split(", ")))
+        self.assertEqual(30, len(self.calls("pr view")))
 
     # ---- old parts on this computer
 
@@ -112,6 +144,25 @@ class Upgrade(Fixing):
         self.assertEqual(before, (file.parent / "hooks.json.before-found-issues-4").read_text())
         self.assertFalse((file.parent / "found-issues").exists())
         self.assertEqual("Version 3 left nothing behind here.", self.fi("upgrade"))
+
+    @unittest.skipUnless(LINKS, "no links here")
+    def test_settings_that_live_elsewhere_and_a_second_profile(self):
+        file, expected = self.codex("4.0.0")
+        first = file.read_text()
+        real = self.base / "dotfiles.json"
+        file.rename(real)
+        file.symlink_to(real)
+        other = self.base / "second"
+        self.write(other / "hooks.json", first)
+        self.write(other / "hooks.json.before-found-issues-4", "older")
+        self.env["CODEX_HOME"] = str(other)
+        said = self.fi("upgrade", "--yes")
+        self.assertEqual(2, said.count("Removed 2 old hooks"), said)
+        self.assertTrue(file.is_symlink())
+        for path in (real, other / "hooks.json"):
+            self.assertEqual(expected, json.loads(path.read_text()))
+        self.assertEqual("older", (other / "hooks.json.before-found-issues-4").read_text())
+        self.assertEqual(first, (other / "hooks.json.before-found-issues-4.1").read_text())
 
     def test_codex_with_version_3_keeps_its_hooks(self):
         file, _ = self.codex("3.17.0")

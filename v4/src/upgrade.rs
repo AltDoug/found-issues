@@ -4,11 +4,10 @@ use crate::git::git;
 use crate::kept::Branches;
 use crate::list::{List, Row};
 use crate::name::{me, tilde};
-use crate::project::Project;
+use crate::project::{self, slashes, Project};
 use crate::settings::{everywhere, unattended, Home};
 use crate::{invalid, ship, store, work};
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io;
@@ -48,7 +47,9 @@ pub fn run(args: &[String]) -> io::Result<String> {
     };
     let mut open = false;
     let mut lines = Vec::new();
-    for part in [codex(now), short(now), check(now), solved(now)] {
+    let mut parts: Vec<_> = codex_homes().iter().map(|home| codex(home, now)).collect();
+    parts.extend([short(now), check(now), solved(now)]);
+    for part in parts {
         match part {
             Ok(None) => (),
             Ok(Some((line, more))) => {
@@ -72,10 +73,23 @@ fn user() -> PathBuf {
     env::home_dir().unwrap_or_default()
 }
 
-fn codex_home() -> PathBuf {
-    let set = |name| env::var_os(name).filter(|value| !value.is_empty());
-    let home = set("CODEX_HOME").or_else(|| set("FOUND_ISSUES_CODEX_HOME"));
-    home.map_or_else(|| user().join(".codex"), PathBuf::from)
+/// Codex can have more than one profile.
+fn codex_homes() -> Vec<PathBuf> {
+    let named = ["CODEX_HOME", "FOUND_ISSUES_CODEX_HOME"].map(env::var_os);
+    let named = named.into_iter().flatten().filter(|name| !name.is_empty());
+    let mut homes: Vec<_> = named.map(PathBuf::from).collect();
+    homes.push(user().join(".codex"));
+    homes.sort();
+    homes.dedup();
+    homes
+}
+
+/// Some people keep their settings elsewhere and link to them.
+fn followed(path: PathBuf) -> PathBuf {
+    match path.is_symlink() {
+        true => project::real(&path).unwrap_or(path),
+        false => path,
+    }
 }
 
 fn folders(path: &Path) -> impl Iterator<Item = PathBuf> {
@@ -123,14 +137,13 @@ fn without_hooks(text: &str) -> io::Result<(String, usize)> {
     Ok((serde_json::to_string_pretty(&all)? + "\n", count))
 }
 
-fn codex(now: bool) -> io::Result<Part> {
-    let home = codex_home();
-    let file = home.join("hooks.json");
+fn codex(home: &Path, now: bool) -> io::Result<Part> {
+    let file = followed(home.join("hooks.json"));
     let text = store::read(&file)?;
     if !text.contains(HOOK) {
         return Ok(None);
     }
-    if codex_is_old(&home) {
+    if codex_is_old(home) {
         let line = "Codex still has version 3 and its hooks. Update the plugin there first.";
         return Ok(Some((line.into(), false)));
     }
@@ -140,10 +153,13 @@ fn codex(now: bool) -> io::Result<Part> {
         let line = format!("{count} hooks of version 3 are still in {name}. They do nothing any more, but Codex starts them.");
         return Ok(Some((line, true)));
     }
-    let copy = home.join("hooks.json.before-found-issues-4");
-    if !copy.exists() {
-        fs::copy(&file, &copy)?;
-    }
+    let name_of = |n: usize| match n {
+        0 => home.join("hooks.json.before-found-issues-4"),
+        n => home.join(format!("hooks.json.before-found-issues-4.{n}")),
+    };
+    let free = (0..).map(name_of).find(|copy| !copy.exists());
+    let copy = free.unwrap_or_default();
+    fs::copy(&file, &copy)?;
     store::update(&file, "", |old| match old == text {
         true => Ok((new, ())),
         false => Err(io::Error::other(format!(
@@ -166,7 +182,7 @@ fn codex(now: bool) -> io::Result<Part> {
 
 /// The short command `/fi`, which some users had made for them.
 fn short(now: bool) -> io::Result<Part> {
-    let file = user().join(".claude/commands/fi.md");
+    let file = followed(user().join(".claude/commands/fi.md"));
     if !store::read(&file)?.contains(OLD_SHORT) {
         return Ok(None);
     }
@@ -205,16 +221,9 @@ fn check(now: bool) -> io::Result<Part> {
     Ok(Some((line, false)))
 }
 
-/// Where version 3 would close an entry: its pull request is merged, or its
-/// commit is in the default branch.
-fn arrived(project: &Project, rows: &[&Row]) -> Vec<String> {
-    let pulls: Vec<_> = rows.iter().filter_map(|row| row.tag("PR")).collect();
-    let mut merged: BTreeMap<&str, bool> = pulls.into_iter().map(|pull| (pull, false)).collect();
-    thread::scope(|all| {
-        for (pull, state) in &mut merged {
-            all.spawn(move || *state = ship::state(project, pull).as_deref() == Some("MERGED"));
-        }
-    });
+/// Which of these entries are solved in the default branch: the pull request
+/// arrived there, or the commit did and changed the file of the entry.
+fn arrived(project: &Project, rows: &[&Row]) -> Vec<bool> {
     let branches = Branches::read(project).map(|branches| branches.default);
     let branches = branches.unwrap_or_default();
     let there = |commit: &str| {
@@ -225,10 +234,33 @@ fn arrived(project: &Project, rows: &[&Row]) -> Vec<String> {
         };
         hex && branches.iter().any(inside)
     };
-    let solved = rows.iter().filter(|row| {
-        row.tag("PR").is_some_and(|pull| merged[pull]) || row.tag("commit").is_some_and(there)
+    let touches = |row: &Row, commit: &str| {
+        let Some(path) = row.entry.summary_path else {
+            return true;
+        };
+        let path = project.base.join(path);
+        let Ok(inside) = path.strip_prefix(&project.root) else {
+            return false;
+        };
+        let inside = slashes(inside);
+        let args = ["log", "-1", "--format=%H", commit, "--", &inside];
+        // The last change of the file so far. Nothing: the entry names no file.
+        git(&project.root, &args).is_ok_and(|last| last.is_empty() || last.starts_with(commit))
+    };
+    let solved = |row: &Row| {
+        let pull = row.tag("PR").and_then(|pull| ship::merged(project, pull));
+        let commit = row.tag("commit").filter(|commit| there(commit));
+        pull.is_some_and(|commit| there(&commit)) || commit.is_some_and(|it| touches(row, it))
+    };
+    // GitHub answers slowly, and not to hundreds of questions at once.
+    let some = rows.chunks(8).flat_map(|some| {
+        thread::scope(|all| {
+            let asked: Vec<_> = some.iter().map(|row| all.spawn(|| solved(row))).collect();
+            let answers = asked.into_iter().map(|it| it.join().unwrap_or(false));
+            answers.collect::<Vec<_>>()
+        })
     });
-    solved.map(|row| row.id.clone()).collect()
+    some.collect()
 }
 
 fn solved(now: bool) -> io::Result<Part> {
@@ -245,26 +277,40 @@ fn solved(now: bool) -> io::Result<Part> {
     let open: Vec<_> = open
         .filter(|row| row.tag("PR").is_some() || row.tag("commit").is_some())
         .collect();
-    let ids = arrived(&project, &open);
-    if ids.is_empty() {
-        return Ok(None);
-    }
-    let names: Vec<_> = ids.iter().map(|id| &id[..4]).collect();
-    let names = names.join(", ");
-    if !now {
-        let line = format!("Solved and merged, but still open in the list: {names}.");
-        return Ok(Some((line, true)));
-    }
-    for id in &ids {
-        // Somebody merged it, also if it is critical.
-        commands::close_in(&project, &[id], None, false)
-            .or_else(|_| commands::close_in(&project, &[id], None, true))?;
-    }
-    let commit = match project.list_in_git() {
-        Some(list) => format!(" Commit {list} in a branch or with your next change."),
-        None => String::new(),
+    let arrived = arrived(&project, &open);
+    let solved = open.iter().zip(arrived).filter(|(_, arrived)| *arrived);
+    let (asks, ours): (Vec<&Row>, Vec<&Row>) = solved
+        .map(|(row, _)| *row)
+        .partition(|row| row.entry.critical || row.entry.hold.is_some());
+    let names = |rows: &[&Row]| {
+        let names: Vec<_> = rows.iter().map(|row| &row.id[..4]).collect();
+        names.join(", ")
     };
-    Ok(Some((format!("Closed {names}.{commit}"), false)))
+    let mut lines = Vec::new();
+    if !ours.is_empty() && !now {
+        lines.push(format!(
+            "Solved and merged, but still open in the list: {}.",
+            names(&ours)
+        ));
+    }
+    if !ours.is_empty() && now {
+        let ids: Vec<_> = ours.iter().map(|row| &*row.id).collect();
+        commands::close_in(&project, &ids, None, false)?;
+        let commit = match project.list_in_git() {
+            Some(list) => format!(" Commit {list} in a branch or with your next change."),
+            None => String::new(),
+        };
+        lines.push(format!("Closed {}.{commit}", names(&ours)));
+    }
+    if !asks.is_empty() {
+        lines.push(format!(
+            "Merged too, but only the user can say whether it is solved: {}. After a yes: {} close ID --by-user",
+            names(&asks),
+            me()
+        ));
+    }
+    let more = !ours.is_empty() && !now;
+    Ok(Some((lines.join("\n"), more)).filter(|(line, _)| !line.is_empty()))
 }
 
 /// What only matters for going back.
@@ -293,10 +339,11 @@ fn rest() -> Option<String> {
 
 /// Once on each computer, for the first session that somebody watches.
 pub fn welcome(call: &str) -> Option<String> {
-    let old = [
-        user().join(".claude/found-issues"),
-        codex_home().join("found-issues/hooks"),
-    ];
+    let mut old: Vec<_> = codex_homes()
+        .iter()
+        .map(|h| h.join("found-issues/hooks"))
+        .collect();
+    old.push(user().join(".claude/found-issues"));
     if !old.iter().any(|path| path.is_dir()) || unattended() {
         return None;
     }
