@@ -67,6 +67,21 @@ for fixes that you asked for or that you allowed with Auto-fix. It says a few li
 the start of a session and stays quiet otherwise, unless a commit changes the lines of
 a problem that is still open.
 
+## Coming from version 3
+
+Your lists stay as they are, and version 3 can still read them. What is different:
+
+- Two skills replace the 14 commands, and plain words are enough.
+- The branch that fixes a problem closes it too. Nothing has to be synced any more.
+- Auto-fix and Auto-merge start off, also if you had the old Auto-fix on. Two helper
+  agents of your own session replace it, so nothing runs outside a session.
+- Say “tidy up after version 3” once. You see first what would change: old hooks in
+  Codex, the old `/fi`, and entries whose pull request is merged.
+- A counter in your status line keeps working.
+
+Codex asks you to approve the hooks of a plugin after each update. Open `/hooks` there.
+Until then the list and the skills work, but a session starts without the open issues.
+
 ## In a terminal
 
 `found-issues --help` shows all commands. They work without an agent.

@@ -129,10 +129,13 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
     let data = store::read(&project.list)?;
     let list = List::read(&data);
     let mut rows: Vec<&Row> = Vec::new();
+    let mut tried = None;
     for id in ids {
         let row = commands::pick(&list, id, |row| row.entry.status != Status::Fixed)?;
         let row = row.ok_or_else(|| commands::no_entry(&project, id))?;
         free(&project, &running, row, auto)?;
+        let earlier = running.iter().find(|work| work.ids.contains(&row.id));
+        tried = tried.or(earlier.and_then(|work| work.tried.clone()));
         if let Some(why) = auto.then(|| waits(&project, &running, row)).flatten() {
             return Err(refuse(format!(
                 "{} is not fixed by itself: {why}. The user decides",
@@ -172,6 +175,9 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
     }
     let mut work = Work::new(&project, &rows, (target, base), auto);
     work.find_branch_name(&Branches::read(&project)?.all);
+    // Git throws commits without a branch away after some weeks.
+    work.tried =
+        tried.filter(|(commit, _)| git(&project.root, &["cat-file", "-e", commit]).is_ok());
     if auto {
         // Two sessions can get here together. Look and reserve in one step.
         Today::change(&project, |today| {
@@ -266,6 +272,14 @@ fn free(project: &Project, running: &[Work], row: &Row, auto: bool) -> io::Resul
     let id = &row.id[..4];
     let mine = |work: &&Work| work.ids.contains(&row.id);
     let mut rejected = false;
+    if let Some(pull) = row.tag("PR") {
+        if !ship::rejected(project, pull) {
+            return Err(refuse(format!(
+                "according to the list, {pull} already solves {id}. If that is merged: {} upgrade",
+                me()
+            )));
+        }
+    }
     if let Some(work) = running.iter().find(mine) {
         match (work.stage, &work.url) {
             (Stage::Failed, _) if auto => {
@@ -519,8 +533,8 @@ impl Step<'_> {
                 brief::fixer(&self.work, &self.settings)
             )));
         }
-        let before = self.work.checker.take();
-        if before.is_some_and(|old| old.change.as_ref() == Some(&change)) {
+        let known = |old: &Answer| old.change.as_ref() == Some(&change);
+        if self.work.checker.as_ref().is_some_and(known) {
             let all = self.work.ids.clone();
             return self.give_up(&all, "the objection was not corrected");
         }
@@ -669,6 +683,8 @@ impl Step<'_> {
             .filter(|id| !ids.contains(id))
             .cloned()
             .collect();
+        let said = self.work.checker.as_ref().map(|answer| answer.text.clone());
+        self.work.tried = self.work.head(self.project).ok().zip(said);
         self.end(true)?;
         for id in &others {
             self.work.drop(id);
@@ -677,8 +693,10 @@ impl Step<'_> {
         self.work.stage = Stage::Failed;
         self.work.save(self.project)?;
         self.lines.push(format!(
-            "The second try did not pass either: {why}\n{} stays open. Tell the user what is missing. It is not tried again by itself.",
-            self.work.all()
+            "The second try did not pass either: {why}\n{} stays open. Tell the user what is missing. It is not tried again by itself. If the user wants another try, it goes on from this one: {} fix start {}",
+            self.work.all(),
+            me(),
+            self.work.all().replace(',', "")
         ));
         if !others.is_empty() {
             let short: Vec<_> = others.iter().map(|id| &id[..4]).collect();

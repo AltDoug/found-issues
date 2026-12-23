@@ -81,6 +81,12 @@ impl<'a> Row<'a> {
         Some(Self { entry, id })
     }
 
+    pub fn tag(&self, name: &str) -> Option<&'a str> {
+        let (_, rest) = Status::prefix(self.entry.raw)?;
+        let mut tags = parse::split_tags(rest).1.into_iter().rev();
+        tags.find(|(key, _)| *key == name).map(|(_, value)| value)
+    }
+
     pub fn text(&self) -> &'a str {
         self.entry.symptom.unwrap_or("(no description)")
     }

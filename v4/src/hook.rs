@@ -7,7 +7,7 @@ use crate::observe::HOW;
 use crate::project::{real, Project};
 use crate::settings::Home;
 use crate::show::counts;
-use crate::{fix, kept, store, work};
+use crate::{fix, kept, store, upgrade, work};
 use reader::parse::project_path;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -73,6 +73,7 @@ fn start(project: &Project, name: &str, whole: bool) -> io::Result<Option<String
             ids.join(", ")
         );
     }
+    text += &upgrade::welcome(&call).unwrap_or_default();
     Ok(Some(text))
 }
 
