@@ -719,7 +719,7 @@ impl Step<'_> {
 
 fn passed(work: &Work) -> String {
     format!(
-        "The check agent passed the change for {}. Publish it with this command, and don't bring it into the user's files yourself: {} fix ship {}",
+        "The check agent passed the change for {}. The last step opens the pull request, or asks the user where there can be none. Don't bring the change into their files yourself. Run: {} fix ship {}",
         work.all(),
         me(),
         work.short()

@@ -398,7 +398,7 @@ class Starting(Fixing):
         ident = self.log("src/a.py:3 — x")
         self.commit("list")
         said = self.fi("fix", "start", ident)
-        self.assertIn("Start a new subagent and give it exactly", said)
+        self.assertIn("Start a new subagent, without the history of this conversation, and give it exactly", said)
         self.assertRegex(said, r"Read \S*agents/fixer.md\S* and follow it")
         self.fi("fix", "stop", ident)
         self.fi("settings", "fix-model", "gpt-6.2-sol medium")

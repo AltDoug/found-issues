@@ -76,7 +76,7 @@ fn agent(name: &str, usual: &str, settings: &Settings, work: &Work, text: &str) 
             });
             let model = chosen.map(|(model, _)| format!(" with the model `{model}`{effort}"));
             format!(
-                "Start a new subagent{when}{} and give it exactly this text:\n\nRead {} and follow it.",
+                "Start a new subagent{when}{}, without the history of this conversation, and give it exactly this text:\n\nRead {} and follow it.",
                 model.unwrap_or_default(),
                 guide.unwrap_or_default()
             )

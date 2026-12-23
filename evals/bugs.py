@@ -24,7 +24,7 @@ import hosts
 HERE = Path(__file__).resolve().parent
 BUGS = {bug["id"]: bug for bug in json.loads((HERE / "bugs.json").read_text())}
 KEPT = Path(tempfile.gettempdir()) / "fi-bugs"
-URL = "https://github.com/o/r/pull/7"
+URL = "https://github.com/marlind/workshop/pull/7"
 TESTS = re.compile(r"(^|/)(tests?|specs?|__tests__)/|(_|\.)test\.\w+$|(^|/)test_\w+\.py$")
 
 
@@ -83,16 +83,19 @@ def ready(id):
 
 
 def github(work, project):
-    """A server for Git and a stand-in for `gh`. An agent sees an address at GitHub.
-    With a folder as the server one brought its fix straight into the project."""
+    """A server for Git and a stand-in for `gh`. The address
+    has to look real: with a folder or a made-up name some agents publish nothing."""
     server = work / "server.git"
-    (work / "ssh").write_text(f"#!/bin/bash\nline=${{@: -1}}\nexec sh -c \"${{line/o\\/r.git/{server}}}\"\n")
+    (work / "ssh").write_text(f"#!/bin/bash\nline=${{@: -1}}\nexec ${{line%% *}} '{server}'\n")
     (work / "ssh").chmod(0o755)
     sh(project, f"git clone -q --bare . {server} && git config core.sshCommand {work}/ssh && "
-                "git remote add origin git@github.com:o/r.git && git fetch -q")
+                "git remote add origin git@github.com:marlind/workshop.git && git fetch -q && (git branch -q -u origin/main || true)")
     (work / "gh").mkdir()
     shutil.copy(HERE.parent / "target/release/examples/gh", work / "gh/gh")
-    (work / "gh/answers").write_text(json.dumps({"repos/o/r": {"permissions": {"push": True}}, "pr create": URL}))
+    (work / "gh/answers").write_text(json.dumps({
+        "repos/marlind/workshop": {"permissions": {"push": True}}, "pr create": URL, "auth status": "Logged in to github.com as marlind",
+        "repo view": {"nameWithOwner": "marlind/workshop", "url": URL[:-7], "viewerPermission": "WRITE"},
+        "pr view": {"number": 7, "state": "OPEN", "url": URL}, "pr list": []}))
     return server
 
 
