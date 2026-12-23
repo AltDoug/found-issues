@@ -22,7 +22,7 @@
 (deny file-read*
   (regex #"^/dev/ttys[0-9]") (subpath "/Users")
   (subpath (param "HOME")) (subpath (param "CHECKOUT"))
-  (subpath "/Volumes") (subpath "/private/var/folders") (subpath "/private/tmp"))
+  (subpath "/Volumes") (subpath "/private/var/folders") (subpath "/private/tmp") (subpath "/private/var/tmp"))
 (allow file-read-metadata)
 (allow file-write*
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty")

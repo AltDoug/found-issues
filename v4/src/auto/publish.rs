@@ -2,6 +2,7 @@
 //! The checkout, its index and its branches stay as they are.
 use super::host::program;
 use crate::{project, review};
+use reader::parse::{Entry, Status};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
@@ -89,17 +90,41 @@ impl Base {
     }
 }
 
+/// Finished reports of the issue list move here, next to it.
+pub const ARCHIVE: &str = "found-issues-archive.md";
+
 /// Why the default branch does not want this fix any more. A checkout can be behind.
-pub fn settled(ledger: &str, path: &str, symptom: &str) -> Option<&'static str> {
-    let (mut ready, mut why) = (false, None);
-    reader::ledger::visit(ledger, None, |row| {
-        if row.summary_path == Some(path) && row.symptom == Some(symptom) {
-            match review::reason(&row) {
-                None => ready = true,
-                found => why = why.or(found),
-            }
+/// Both sides give their issue list and its archive.
+pub fn settled(
+    theirs: &[String],
+    ours: &[String],
+    path: &str,
+    symptom: &str,
+) -> Option<&'static str> {
+    let same = |row: &Entry| row.summary_path == Some(path) && row.symptom == Some(symptom);
+    let fixes = |texts: &[String]| {
+        let mut n = 0;
+        for text in texts {
+            reader::ledger::visit(text, None, |row| {
+                n += usize::from(same(&row) && row.status == Status::Fixed);
+            });
         }
-    });
+        n
+    };
+    let (mut ready, mut why) = (false, None);
+    for text in theirs {
+        reader::ledger::visit(text, None, |row| {
+            if same(&row) && row.status != Status::Fixed {
+                match review::reason(&row) {
+                    None => ready = true,
+                    found => why = why.or(found),
+                }
+            }
+        });
+    }
+    // The same report can come back. Only a fix that we do not know of yet counts.
+    let new = fixes(theirs) > fixes(ours);
+    let why = why.or(new.then_some("This issue is no longer open."));
     why.filter(|_| !ready)
 }
 
@@ -252,15 +277,28 @@ mod tests {
         assert_eq!(done, ledger.replacen(&format!("{entry}\r\n"), line, 1));
         assert!(closed(&format!("{entry}\n{entry}\n"), entry, "2026-12-22").is_none());
         assert!(closed("", entry, "2026-12-22").is_none());
-        let settled = |text: &str| super::settled(text, "a.sh", "é drops a row");
-        assert_eq!(
-            (settled(&ledger), settled("# Found issues\n")),
-            (None, None)
-        );
-        assert!(settled(&done).is_some());
-        assert!(settled(&format!("{entry} (PR: a/b#5)\n")).is_some());
-        assert!(settled(&format!("{done}{entry}\n")).is_none());
         let deferred = entry.replace("open", "deferred");
         assert!(closed(&deferred, &deferred, "2026-12-22").is_none());
+    }
+
+    #[test]
+    fn a_newer_state_on_the_default_branch_wins_over_an_old_checkout() {
+        let open = "- [open] 2026-12-01 a.sh:3 — é drops a row";
+        let old = "- [fixed] 2026-11-01 a.sh:9 — é drops a row (fixed: 2026-11-02)";
+        let new = "- [fixed] 2026-12-01 a.sh:3 — é drops a row (fixed: 2026-12-22)";
+        let settled = |theirs: [&str; 2], ours: [&str; 2]| {
+            let (theirs, ours) = (theirs.map(str::to_owned), ours.map(str::to_owned));
+            super::settled(&theirs, &ours, "a.sh", "é drops a row").is_some()
+        };
+        // Still open, not known there yet, or fixed once before and reported again.
+        assert!(!settled([open, ""], [open, ""]));
+        assert!(!settled(["", ""], [open, ""]));
+        assert!(!settled(["", old], [open, old]));
+        assert!(!settled([&format!("{old}\n{open}"), ""], [open, ""]));
+        // Fixed since then, in the list or already in the archive, or in work.
+        assert!(settled([new, ""], [open, ""]));
+        assert!(settled(["", new], [open, ""]));
+        assert!(settled(["", &format!("{old}\n{new}")], [open, old]));
+        assert!(settled([&format!("{open} (PR: a/b#5)"), ""], [open, ""]));
     }
 }

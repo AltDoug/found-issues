@@ -155,7 +155,8 @@ fi4 autofix off           # Also stops a run in progress.
    the right result open, the run ends with a question for you.
 2. **The fix.** A second model edits the cited file. New cases for related
    problems stay hidden from it until its edit fails one. Up to nine existing
-   test files that fit the report best run before and after the edit.
+   test files that fit the report best run before and after the edit. The
+   pull request names any that could not be compared.
 3. **The attack.** The first model tries to break the change and has to prove
    an objection with a test that fails. A proven objection gets one correction.
    A doubt it cannot prove goes into the pull request for you to judge.
@@ -167,7 +168,7 @@ fi4 autofix off           # Also stops a run in progress.
 | --- | --- |
 | `pull_request` | Open and waiting for you |
 | `checks_passed` | The same result from a trial, as a local patch |
-| `needs_review` | The tests pass, but an objection stands. Local patch only |
+| `needs_review` | The new tests pass, but `reason` says what a person has to settle first. Local patch only |
 | `not_fixed` | No edit passed. `reason` says why |
 | `question` | The report needs a decision from you |
 | `blocked` | It could not start, finish or publish. `reason` says why |
@@ -184,6 +185,9 @@ fi4 autofix off           # Also stops a run in progress.
   and the GitHub CLI. It refuses API keys. Requests count toward your plan, and
   a provider can still charge for use beyond it if you allowed that there.
   Python packages have to be in the project's own `.venv`.
+- **It edits one source file**, the one the report cites, and adds tests to one
+  test file. A report that names the wrong file, or needs a change in several,
+  ends without a fix.
 - **The project's own checks run on GitHub** as for any other pull request.
   They then run tests that a model wrote. Look at what those checks can access.
 - Records and patches stay in `$XDG_STATE_HOME/found-issues/autofix`, normally

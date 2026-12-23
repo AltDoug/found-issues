@@ -237,16 +237,68 @@ class Fixing(Clone):
         self.git("add", ".")
         self.git("commit", "-qm", "more")
         self.git("push", "-q", "origin", "main")
-        result = self.fix("--trial", tests=[WRITTEN], fix=[PARTIAL, FIX], review=[ACCEPT])
+        ends = dict(edits=[dict(old=OLD, new="    if '' in parts[:-1]:\n        __import__('os')._exit(0)\n" + RIGHT)])
+        result = self.fix("--trial", tests=[WRITTEN], fix=[PARTIAL, ends, FIX], review=[ACCEPT])
         self.assertEqual("checks_passed", result["status"], result)
         self.assertIn("More.test_blank", self.seen["fix"][1])
+        self.assertIn("did not finish any more", self.seen["fix"][2])
         self.assertIn("3 existing tests in 2 related files", result["summary"])
+
+    def commit(self, files):
+        for name, text in files.items():
+            (self.root / name).write_text(text)
+        for command in (["add", "."], ["commit", "-qm", "change"], ["push", "-q", "origin", "main"]):
+            self.git(*command)
+
+    def test_the_edited_test_file_has_to_finish_as_a_whole(self):
+        ends = "\n\nclass Ends(unittest.TestCase):\n    def test_ends(self):\n        __import__('os')._exit(0)\n"
+        self.commit({"test_rows.py": TESTS.replace("\n\nif __name__", ends + "\n\nif __name__")})
+        result = self.fix(tests=[WRITTEN], fix=[FIX], review=[ACCEPT])
+        self.assertEqual("needs_review", result["status"], result)
+        self.assertIn("did not finish as a whole", result["reason"])
+        self.assertEqual(["refs/heads/main"], self.branches())
+
+    def test_a_related_file_that_stops_early_is_named(self):
+        self.commit({"test_more.py": "import unittest\nfrom reader import rows\n\n\nclass More(unittest.TestCase):\n"
+                                     "    def test_ends(self):\n        __import__('os')._exit(0)\n"})
+        result = self.fix("--trial", tests=[WRITTEN], fix=[FIX], review=[ACCEPT])
+        self.assertEqual("checks_passed", result["status"], result)
+        self.assertRegex(result["summary"], "Not compared, .*: `test_more.py`")
+
+    def test_a_known_failure_that_is_solved_waits_for_a_person(self):
+        known = ("    @unittest.expectedFailure\n    def test_no_break(self):\n"
+                 "        self.assertEqual(rows('A\\nB'), ['A', 'B'])\n\n")
+        self.commit({"test_rows.py": TESTS.replace("    def test_empty", known + "    def test_empty")})
+        result = self.fix(tests=[WRITTEN], fix=[FIX], review=[ACCEPT])
+        self.assertEqual("needs_review", result["status"], result)
+        self.assertIn("Rows.test_no_break is marked as a known failure", result["reason"])
+        self.assertEqual(["refs/heads/main"], self.branches())
+
+    def test_a_new_case_never_replaces_an_inherited_test(self):
+        shared = ("class Shared:\n    def test_open_end(self):\n        self.assertTrue(True)\n\n"
+                  "    def test_blank_row(self):\n        self.assertTrue(True)\n")
+        self.commit({"shared.py": shared, "test_rows.py": TESTS.replace("import rows\n", "import rows\nfrom shared import Shared\n")
+                     .replace("Rows(unittest", "Rows(Shared, unittest")})
+        result = self.fix("--trial", tests=[WRITTEN], fix=[PARTIAL, FIX], review=[BLANK, ACCEPT])
+        self.assertEqual("checks_passed", result["status"], result)
+        patch = Path(result["patch_file"]).read_text()
+        for name in ("test_open_end_2", "test_blank_row_2"):
+            self.assertIn(f"+    def {name}(self):", patch)
+        self.assertIn("4 existing tests in 1 related file", result["summary"])
+
+    def test_a_hang_or_a_flood_proves_an_objection_when_the_case_passed_before(self):
+        loud = "    if '' in parts[:-1]:\n        print('x' * 600_000)\n"
+        loud = dict(edits=[dict(old=OLD, new=loud + RIGHT)])
+        result = self.fix(tests=[WRITTEN], fix=[loud, loud], review=[BLANK])
+        self.assertEqual("needs_review", result["status"], result)
+        self.assertIn("breaks something that worked", result["reason"])
 
     def test_an_existing_test_that_breaks_stops_a_change_the_new_tests_accept(self):
         only = dict(cases=[CASES[0]], question="")
         result = self.fix(tests=[only], fix=[CARELESS, dict(edits=[])], review=[])
         self.assertEqual("not_fixed", result["status"], result)
         self.assertIn("breaks an existing test", self.seen["fix"][1])
+        self.assertIn('breaks the existing test "Rows.test_', result["reason"])
         self.assertEqual((["refs/heads/main"], []), (self.branches(), self.seen["review"]))
 
     def test_an_objection_counts_only_when_its_test_fails(self):
@@ -254,7 +306,7 @@ class Fixing(Clone):
         self.assertEqual("checks_passed", result["status"], result)
         self.assertIn("does not prove the objection", self.seen["review"][1])
         self.assertNotIn("test_blank_row", Path(result["patch_file"]).read_text())
-        self.assertIn("did not confirm it", result["summary"])
+        self.assertIn("could not prove with a test", result["summary"])
         self.assertIn(BLANK["why"], result["summary"])
 
     def test_a_crash_proves_an_objection_when_the_case_passed_before(self):
@@ -270,7 +322,7 @@ class Fixing(Clone):
         patch = Path(result["patch_file"]).read_text()
         self.assertIn("+    def test_blank_row(self):", patch)
         self.assertIn("+" + RIGHT, patch)
-        self.assertIn("The change now covers it", result["summary"])
+        self.assertIn("found a problem in the first version", result["summary"])
 
     def test_a_change_that_is_proven_wrong_never_reaches_the_remote(self):
         for answers in (dict(fix=[PARTIAL, PARTIAL], review=[BLANK]), dict(fix=[PARTIAL, "tool"], review=[BLANK]),
@@ -345,7 +397,19 @@ class Fixing(Clone):
             self.git("push", "-q", "origin", "main", cwd=other)
             result = self.fix(tests=[WRITTEN], fix=[FIX], review=[ACCEPT])
             self.assertIn("is ahead of yours", result.get("reason", ""), result)
+        ledger.write_text(f"# Found issues\n\n{OTHER}\n")
+        done = ENTRY.replace("[open]", "[fixed]") + " (fixed: 2026-12-22)\n"
+        ledger.with_name("found-issues-archive.md").write_text("# Archive\n\n" + done)
+        self.git("add", ".", cwd=other)
+        self.git("commit", "-qm", "archive", cwd=other)
+        self.git("push", "-q", "origin", "main", cwd=other)
+        self.assertIn("is ahead of yours", self.fix(tests=[WRITTEN]).get("reason", ""))
         self.assertEqual([], self.seen["tests"])
+        # The same report came back after an earlier fix that this checkout knows.
+        self.git("pull", "-q", "origin", "main")
+        self.write_ledger(f"# Found issues\n\n{ENTRY}\n{OTHER}\n".encode())
+        result = self.fix("--trial", tests=[dict(cases=[], question="Which?")])
+        self.assertEqual("question", result["status"], result)
 
     def test_the_daily_limit_counts_runs_that_reached_a_model(self):
         self.agree("--daily", "1")

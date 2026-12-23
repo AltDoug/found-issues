@@ -14,6 +14,9 @@ pub enum Tool {
 pub struct Failure {
     pub asserted: bool,
     pub text: Vec<String>,
+    /// The test is marked as a known failure and passes. The mark has to go.
+    #[serde(default)]
+    pub known: bool,
 }
 
 /// Case name to its failure. A pass has none.
@@ -205,6 +208,10 @@ impl Tool {
 
     /// The existing file with the new cases added. Nothing else changes.
     pub fn add(self, text: &str, cases: &[Case]) -> Option<String> {
+        if text.contains("\r\n") && !text.replace("\r\n", "").contains('\n') {
+            let out = self.add(&text.replace("\r\n", "\n"), cases)?;
+            return Some(out.replace('\n', "\r\n"));
+        }
         match self {
             Self::Bats => {
                 let new: Vec<_> = cases.iter().map(|c| self.render(c)).collect();
@@ -316,14 +323,16 @@ fn python_cases<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<(String, String)>) 
             i += 1;
             continue;
         };
-        // Decorators belong to the case below them.
+        // Decorators belong to the case below them. They can take several lines.
         let mut from = i;
-        while shared
-            .last()
-            .is_some_and(|s| s.trim_start().starts_with('@') && indent(s) == indent(lines[i]))
-        {
-            shared.pop();
-            from -= 1;
+        while let Some(start) = (0..from).rfind(|&k| starts[k] == Start::Code) {
+            let decorator = lines[start].trim_start().starts_with('@');
+            let apart = starts[start + 1..from].contains(&Start::Quiet);
+            if !decorator || apart || indent(lines[start]) != indent(lines[i]) {
+                break;
+            }
+            shared.truncate(shared.len() - (from - start));
+            from = start;
         }
         let end = block_end(lines, &starts, i);
         let (id, note) = if indent(lines[i]) > 0 && !class.is_empty() {
@@ -448,6 +457,7 @@ fn tap(output: &str) -> Option<Results> {
             bad.then(|| Failure {
                 asserted: false,
                 text: Vec::new(),
+                known: false,
             }),
         );
     }
@@ -544,6 +554,13 @@ mod tests {
             .add(text, &[case("Short", "test_b", &new.code)])
             .is_none());
         assert!(Tool::Python.alone(&new));
+        let long =
+            "@mark.parametrize(\n    \"x\",\n    [1, 2],\n)\n@other\ndef test_c(x):\n    pass";
+        assert!(Tool::Python.alone(&case("", "test_c", long)));
+        let mixed = Tool::Python
+            .add("import x\r\n", &[case("", "test_c", long)])
+            .unwrap();
+        assert!(!mixed.replace("\r\n", "").contains('\n') && mixed.contains("@other\r\n"));
         let two = format!("{}\n\ndef test_a(self): pass", new.code);
         assert!(!Tool::Python.alone(&case("Rows", "test_b", &two)));
         let one = starts(&[

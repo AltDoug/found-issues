@@ -1,6 +1,8 @@
 """Run chosen tests of one file and write {name: null | {asserted, text}} as JSON.
 
-Skipped tests and expected failures are left out. They show nothing about a change."""
+Skipped tests and expected failures are left out. They show nothing about a change.
+A test that is marked as a known failure and passes gets {known: true}. It fails the
+run, and only a person should remove the mark."""
 import importlib
 import json
 import os
@@ -12,13 +14,13 @@ root = os.path.realpath(os.getcwd())
 results = {}
 
 
-def record(name, asserted=None, text=""):
+def record(name, asserted=None, text="", known=False):
     # Any failure of a parameter or subtest counts for the whole case.
     if asserted is None:
         results.setdefault(name, None)
     elif not results.get(name):
         lines = [x.replace(root + os.sep, "") for x in str(text).splitlines()]
-        results[name] = dict(asserted=bool(asserted), text=lines)
+        results[name] = dict(asserted=bool(asserted), text=lines, known=known)
 
 
 def source(path):
@@ -45,13 +47,15 @@ def with_pytest(pytest):
             result = (yield).get_result()
             name = ".".join(result.nodeid.split("::")[1:]).split("[")[0]
             error = call.excinfo
+            # A strict mark of pytest has no error here. One of unittest comes as this failure.
+            gone = error and error.errisinstance(pytest.fail.Exception) and str(error.value) == "Unexpected success"
+            if result.outcome == "failed" and (error is None or gone):
+                return record(name, True, "This test is marked as a known failure, and it passes.", known=True)
             if result.outcome == "skipped" or hasattr(result, "wasxfail"):
                 return
             if result.outcome == "passed":
                 if result.when == "call":
                     record(name)
-                return
-            if error is None:  # A strict expected failure that passed.
                 return
             text = result.longreprtext
             checked = error.errisinstance((AssertionError, pytest.fail.Exception))
@@ -60,8 +64,10 @@ def with_pytest(pytest):
             record(name, result.when == "call" and (checked or shows_the_bug(error.type, frames)), text)
 
     chosen = [f"{file}::{x.replace('.', '::')}" for x in only] or [file]
-    pytest.main(["-q", "-p", "no:cacheprovider", "--tb=short", "--no-header", "-o", "addopts=", *chosen],
-                plugins=[Watch()])
+    code = pytest.main(["-q", "-p", "no:cacheprovider", "--tb=short", "--no-header", "-o", "addopts=", *chosen],
+                       plugins=[Watch()])
+    if code not in (0, 1, 5):
+        sys.exit("pytest could not run these tests.")
 
 
 def with_unittest():
@@ -73,15 +79,18 @@ def with_unittest():
     class Watch(unittest.TestResult):
         def note(self, test, err):
             text = "".join(traceback.format_exception(*err)[-6:])
-            if not hasattr(test, "_testMethodName"):  # A class or module that could not start.
+            if not hasattr(test, "_testMethodName"):  # The set-up or clean-up of a class or module.
                 print(text)
-                return
+                return record(str(test), False, text)
             checked = issubclass(err[0], test.failureException)
             frames = [x.filename for x in traceback.extract_tb(err[2])]
             record(name(test), checked or shows_the_bug(err[0], frames), text)
 
         def addSuccess(self, test):
             record(name(test))
+
+        def addUnexpectedSuccess(self, test):
+            record(name(test), True, "This test is marked as a known failure, and it passes.", known=True)
 
         def addFailure(self, test, err):
             self.note(test, err)

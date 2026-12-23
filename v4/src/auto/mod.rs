@@ -231,8 +231,17 @@ impl Plan<'_> {
             .ok()
             .and_then(Path::to_str)
             .and_then(|path| Some((path.to_owned(), base.read(self.root, path)?)));
-        if let Some((_, text)) = &ledger {
-            if let Some(why) = publish::settled(text, &issue.path, &issue.symptom) {
+        if let Some((path, text)) = &ledger {
+            let theirs = [
+                text.clone(),
+                base.read(self.root, &archive(path)).unwrap_or_default(),
+            ];
+            let ours = [
+                issue.ledger.clone(),
+                issue.ledger.with_file_name(publish::ARCHIVE),
+            ];
+            let ours = ours.map(|file| fs::read_to_string(file).unwrap_or_default());
+            if let Some(why) = publish::settled(&theirs, &ours, &issue.path, &issue.symptom) {
                 return Err(format!(
                     "The issue list on {} is ahead of yours. {why}",
                     base.branch
@@ -256,6 +265,7 @@ impl Plan<'_> {
                 return Ok(());
             }
             (_, Ending::Nothing(why)) => {
+                self.stop.now()?;
                 record.result["status"] = json!("not_fixed");
                 return Err(why);
             }
@@ -381,10 +391,19 @@ impl Plan<'_> {
     }
 }
 
+/// The file next to the issue list that keeps finished reports.
+fn archive(ledger: &str) -> String {
+    match ledger.rsplit_once('/') {
+        Some((folder, _)) => format!("{folder}/{}", publish::ARCHIVE),
+        None => publish::ARCHIVE.into(),
+    }
+}
+
 fn explain(review: &Review) -> String {
     let (what, v) = match review {
         Review::Open(Proof::Broke(v)) => ("The change breaks something that worked before.", v),
         Review::Open(Proof::Gap(v)) => ("A related case is still wrong.", v),
+        Review::Unclear(why) => return why.clone(),
         _ => return "The tests pass, but the second model did not finish its review.".into(),
     };
     format!("{what} {} {}", v.input, v.why)

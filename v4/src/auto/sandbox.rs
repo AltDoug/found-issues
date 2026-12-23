@@ -15,9 +15,10 @@ use std::time::Duration;
 const TOOLS: &str = "/opt/homebrew/bin:/usr/local/bin:/Library/Developer/CommandLineTools/usr/bin:/Applications/Xcode.app/Contents/Developer/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 const PROFILE: &str = include_str!("seatbelt.sb");
 /// Standard input stays open as long as this program lives. When it ends for any
-/// reason, the tests end too. Bubblewrap has its own switch for that.
+/// reason, the tests end too. Bubblewrap has its own switch for that. The extra
+/// parentheses keep the watcher out of the way of tests that wait for their children.
 const GUARD: &str = "ulimit -t \"$1\"; shift
-{ cat; kill -9 0; } <&0 >/dev/null 2>&1 &
+( { cat; kill -9 0; } <&0 >/dev/null 2>&1 & )
 exec \"$@\" </dev/null";
 /// Installed toolchains under the home folder. None of them holds a sign-in.
 const TOOLCHAINS: [&str; 10] = [
@@ -142,9 +143,10 @@ impl Sandbox {
                 ]);
                 cmd.args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]);
                 // Hide sign-ins, other temporary files and the sockets of local services.
-                for dir in ["/tmp", "/var/tmp", "/run", "/mnt", "/media"] {
-                    if Path::new(dir).is_dir() && !Path::new(dir).is_symlink() {
-                        cmd.args(["--tmpfs", dir]);
+                for dir in ["tmp", "var/tmp", "run", "mnt", "media", "home", "root"] {
+                    let dir = Path::new("/").join(dir);
+                    if dir.is_dir() && !dir.is_symlink() {
+                        cmd.arg("--tmpfs").arg(dir);
                     }
                 }
                 for dir in [home.as_path(), limits.checkout] {

@@ -117,7 +117,7 @@ impl Bench {
         path.push(":");
         path.push(&dir);
         let extra = [("PYTHONPATH", path)];
-        let (_, output) = self
+        let (code, output) = self
             .sandbox
             .run(&limits, &dir, &program, &args, &extra)
             .map_err(|e| match e.kind() {
@@ -127,11 +127,15 @@ impl Bench {
             })?;
         let written = std::fs::read_to_string(report).ok();
         let output = output.replace(&*dir.to_string_lossy(), ".");
-        Ok(Outcome {
-            results: kind
-                .results(&output, written.as_deref())
-                .unwrap_or_default(),
-            output,
-        })
+        let results = kind.results(&output, written.as_deref());
+        let results = results.unwrap_or_default();
+        if code != 0 && results.values().all(Option::is_none) {
+            // Something outside the test cases failed, so nothing here counts.
+            return Ok(Outcome {
+                results: Results::new(),
+                output,
+            });
+        }
+        Ok(Outcome { results, output })
     }
 }

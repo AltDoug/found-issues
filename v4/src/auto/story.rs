@@ -147,10 +147,28 @@ impl Story<'_> {
                 plural(done.files, "related file", "related files")
             )
         };
+        if !done.left_out.is_empty() {
+            const MOST: usize = 5;
+            let names = done.left_out.iter().take(MOST);
+            let names: Vec<_> = names
+                .map(|s| format!("`{}`", plain(&s.replace('`', "'"))))
+                .collect();
+            let more = done.left_out.len().saturating_sub(MOST);
+            out += &format!(
+                "- Not compared, because of a skip, a time limit or a different result each time: {}{}.\n",
+                names.join(", "),
+                if more > 0 {
+                    format!(" and {more} more")
+                } else {
+                    String::new()
+                }
+            );
+        }
         out += match (&done.review, done.corrected) {
             (Review::Passed, false) => "- A second model looked for an input that breaks the change and found none.\n",
-            (Review::Passed, true) => "- A second model found a case that was still wrong. The change now covers it, with a test.\n",
-            (Review::Unproven(_), _) => "- A second model had a doubt, but two of its own tests did not confirm it. Judge it yourself:\n",
+            (Review::Passed, true) => "- A second model found a problem in the first version. This one covers it, with a test.\n",
+            (Review::Unproven(_), _) => "- A second model had a doubt that it could not prove with a test. Judge it yourself:\n",
+            (Review::Unclear(_), _) => "- A second model did not look at it yet.\n",
             (Review::Missing, _) => "- The second model did not finish its review.\n",
             (Review::Open(Proof::Broke(_)), _) => "- **A second model proved that the change breaks something that worked.**\n",
             (Review::Open(Proof::Gap(_)), _) => "- **A second model proved that a related case is still wrong.**\n",

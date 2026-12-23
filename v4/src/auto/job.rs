@@ -56,8 +56,10 @@ impl Proof {
 
 pub enum Review {
     Passed,
-    /// The second model had a doubt, but two of its own tests did not confirm it.
+    /// The second model had a doubt that it could not prove with a test.
     Unproven(Verdict),
+    /// The tests pass, but this needs a person first.
+    Unclear(String),
     Open(Proof),
     /// The second model did not finish.
     Missing,
@@ -151,6 +153,7 @@ impl Job<'_> {
             .run(self.tool(), file, Some(&names), &files, CASE_SECONDS)?;
         let absent = || Failure {
             asserted: false,
+            known: false,
             text: done
                 .output
                 .lines()

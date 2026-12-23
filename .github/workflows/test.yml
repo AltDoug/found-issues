@@ -209,7 +209,7 @@ jobs:
       - name: Set up the test sandbox (Linux)
         if: (needs.changes.outputs.preview == 'true' || needs.changes.outputs.reader == 'true') && runner.os == 'Linux'
         run: |
-          sudo apt-get install -y bubblewrap
+          sudo apt-get install -y bubblewrap python3-pytest
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --ro-bind / / --unshare-all true
 
@@ -217,8 +217,9 @@ jobs:
         if: (needs.changes.outputs.preview == 'true' || needs.changes.outputs.reader == 'true') && runner.os != 'Windows'
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/reader-build
-          # A missing sandbox fails the check instead of skipping its tests.
+          # A missing sandbox or pytest fails the check instead of skipping its tests.
           FI_REQUIRE_SANDBOX: '1'
+          FI_REQUIRE_PYTEST: ${{ runner.os == 'Linux' && '1' || '' }}
         run: bash v4/check.bash
 
       - name: Configure git identity (required for tests that commit)
