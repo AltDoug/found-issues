@@ -1,5 +1,5 @@
 ---
-feature: Record, close and merge with 4.0
+feature: Record, close and merge
 sources:
   - src/commands.rs
   - src/git.rs
@@ -18,15 +18,15 @@ sources:
   - skills/found-issues.md
   - Cargo.toml
 proven: 2026-12-23
-proven-hash: f4a23bb95fca
-proven-sources: 05ad415776ea
+proven-hash: 1330e338763a
+proven-sources: 7b474d8e5338
 ---
 
 ## What it is
 
-The 4.0 program (this repository) keeps the same Markdown list as 3.x. It records an issue under a
+The program keeps one Markdown list per project. It records an issue under a
 short ID, closes it in the branch of the fix, settles a merge conflict and tells a session
-a few lines at its start. It is not the released plugin.
+a few lines at its start.
 
 ## Parts
 
@@ -37,42 +37,39 @@ a few lines at its start. It is not the released plugin.
 
 ## How to get to it
 
-Build it with `bash build.bash` (Rust 1.89+). The block below does that and uses the
-program by its full path, because `found-issues` in the sandbox is the 3.x command.
+The block below builds the program and uses it from the plugin, as a session does.
 
 ## Driving it
 
 ~~~bash
 set -eo pipefail
-export FOUND_ISSUES_AUTOFIX=off CARGO_TARGET_DIR="$PWD/target"
-bash build.bash
+bash build.bash --bins --example gh
 F=.claude/skills/verify-found-issues/scripts/fi-sandbox.sh
-eval "$($F new core-4)"
+eval "$($F new list)"
 trap '$F rm "$SB"' EXIT
 $F doctor "$SB"
-export FI4="$PWD/target/release/found-issues"
-fi4() { $F run "$SB" "$FI4 $1"; }
+found() { $F run "$SB" "found-issues $1"; }
 
 # Record twice, once wrong. The list says what is open.
-fi4 "log 'src/util.py:2 — divide has no zero check, and it should raise ValueError'"
+found "log 'src/util.py:2 — divide has no zero check, and it should raise ValueError'"
 $F has "$SB" 'Created docs/found-issues.md'
-fi4 "log 'src/util.py:2 — divide has no zero check, and it should raise ValueError'"
+found "log 'src/util.py:2 — divide has no zero check, and it should raise ValueError'"
 $F has "$SB" 'Already recorded'
-fi4 "log 'src/util.py:900 — too far down'" || true
+found "log 'src/util.py:900 — too far down'" || true
 $F rc "$SB" 2
 $F has "$SB" 'lines, not 900'
-fi4 "log 'src/app.sh:1 — starts twice'"
+found "log 'src/app.sh:1 — starts twice'"
 $F count "$SB" 2 '- [open]' docs/found-issues.md
 
 # Two branches close different entries. The conflict keeps both.
 $F run "$SB" 'git add -A && git commit -qm list && git switch -qc other'
-fi4 "close src/app.sh:1"
+found "close src/app.sh:1"
 $F run "$SB" 'git commit -qam other && git switch -q main'
-fi4 "close src/util.py:2"
+found "close src/util.py:2"
 $F run "$SB" 'git commit -qam main; git merge other || true'
-fi4 "log 'README — not now'" || true
+found "log 'README — not now'" || true
 $F has "$SB" 'has a merge conflict'
-fi4 merge
+found merge
 $F has "$SB" 'Settled 1 conflict'
 $F count "$SB" 2 '- [fixed]' docs/found-issues.md
 $F lacks "$SB" '- [open]' docs/found-issues.md
@@ -80,14 +77,14 @@ $F lacks "$SB" '- [open]' docs/found-issues.md
 # A session hears it, a private list never reaches Git, and off means off.
 $F run "$SB" 'git commit -qm merged'
 START='{"hook_event_name":"SessionStart","source":"startup","cwd":"'"$SB"'/repo"}'
-fi4 "hook <<<'$START'"
+found "hook <<<'$START'"
 $F has "$SB" 'no open issues'
-fi4 'settings list private'
-fi4 "log 'src/app.sh:2 — only for me'"
+found 'settings list private'
+found "log 'src/app.sh:2 — only for me'"
 $F run "$SB" 'git status --porcelain'
 $F silent "$SB"
-fi4 'settings list off'
-fi4 "hook <<<'$START'"
+found 'settings list off'
+found "hook <<<'$START'"
 $F silent "$SB"
 ~~~
 
@@ -98,6 +95,4 @@ while the list is private.
 
 ## Gotchas
 
-- `found-issues` in the sandbox is 3.x. Always call 4.0 by its full path, as `fi4` does above.
-- Don't let both versions write the same list in one drive.
 - A commit hook reply needs a commit from the last minute, or its output in the payload.

@@ -21,7 +21,7 @@ claude --plugin-dir /tmp/found-issues-try/plugins/found-issues
 ```
 
 [How it is built](docs/how-it-is-built.md) says what each file does and why. The
-[design](docs/superpowers/specs/2026-12-22-found-issues-4-design.md) has the measurements
+[design](docs/design.md) has the measurements
 behind it.
 
 ## What fits

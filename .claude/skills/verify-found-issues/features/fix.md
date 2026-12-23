@@ -1,5 +1,5 @@
 ---
-feature: Fix an issue with 4.0
+feature: Fix an issue
 sources:
   - src/fix.rs
   - src/work.rs
@@ -11,8 +11,8 @@ sources:
   - agents/
   - skills/fix.md
 proven: 2026-12-23
-proven-hash: f5a0e75d7ab9
-proven-sources: 1e0c9930e025
+proven-hash: b497d2ca30d1
+proven-sources: 1526e9c2ecd4
 ---
 
 ## What it is
@@ -37,25 +37,23 @@ stand-in for `gh` in `tests/test_fix.py`.
 
 ~~~bash
 set -eo pipefail
-export FOUND_ISSUES_AUTOFIX=off CARGO_TARGET_DIR="$PWD/target"
-bash build.bash
+bash build.bash --bins --example gh
 F=.claude/skills/verify-found-issues/scripts/fi-sandbox.sh
-eval "$($F new fix-4)"
+eval "$($F new fix)"
 trap '$F rm "$SB"' EXIT
 $F doctor "$SB"
-export FI4="$PWD/target/release/found-issues"
-fi4() { $F run "$SB" "$FI4 $1"; }
+found() { $F run "$SB" "found-issues $1"; }
 ended() {
-  fi4 "hook <<<'{\"hook_event_name\":\"SubagentStop\",\"agent_type\":\"found-issues:$1\",\"last_assistant_message\":\"$2\",\"cwd\":\"$SB/repo\"}'"
+  found "hook <<<'{\"hook_event_name\":\"SubagentStop\",\"agent_type\":\"found-issues:$1\",\"last_assistant_message\":\"$2\",\"cwd\":\"$SB/repo\"}'"
 }
 
 # Reserve it. The answer names the agent, and nobody else can take it.
-fi4 "log 'src/util.py:2 — divide has no zero check, and it should raise ValueError'"
+found "log 'src/util.py:2 — divide has no zero check, and it should raise ValueError'"
 ID=$(sed -n 's/^Recorded \([a-z0-9]*\):.*/\1/p' "$SB/tmp/.last" | head -1)
 $F run "$SB" 'git add -A && git commit -qm list'
-fi4 "fix start $ID"
+found "fix start $ID"
 $F has "$SB" 'found-issues:fixer'
-fi4 "fix start $ID" || true
+found "fix start $ID" || true
 $F rc "$SB" 2
 $F has "$SB" 'is being fixed right now'
 
@@ -69,35 +67,35 @@ $F run "$SB" 'git status --porcelain'
 $F silent "$SB"
 
 # Nothing is published without a verdict. A change after the check counts as a new one.
-fi4 "fix ship $ID" || true
+found "fix ship $ID" || true
 $F rc "$SB" 2
-fi4 "fix next $ID"
+found "fix next $ID"
 $F has "$SB" 'found-issues:checker'
 ended checker "PASS $ID: tried 3 inputs"
-fi4 "fix next $ID"
+found "fix next $ID"
 $F has "$SB" "fix ship $ID"
 $F run "$SB" "cd .claude/worktrees/found-issues-$ID && echo '# more' >> src/util.py && git commit -qam more"
-fi4 "fix ship $ID" || true
+found "fix ship $ID" || true
 $F has "$SB" 'not the change that was checked'
 $F run "$SB" "cd .claude/worktrees/found-issues-$ID && git reset -q --hard HEAD~1"
-fi4 "fix next $ID"
+found "fix next $ID"
 ended checker "PASS $ID: tried 3 inputs"
-fi4 "fix next $ID"
+found "fix next $ID"
 
 # Without GitHub the user sees the change, and only a yes brings it in.
-fi4 "fix ship $ID"
+found "fix ship $ID"
 $F has "$SB" 'Nothing was published'
-fi4 "fix ship $ID --apply"
+found "fix ship $ID --apply"
 $F has "$SB" 'is in this branch now'
 $F count "$SB" 1 '- [fixed]' docs/found-issues.md
 $F run "$SB" 'git worktree list | wc -l | tr -d " "; git branch --list "fix/*"'
 $F is "$SB" '1'
 
 # Auto-fix is off until the user wants it.
-fi4 "log 'src/app.sh:1 — starts twice'"
+found "log 'src/app.sh:1 — starts twice'"
 $F lacks "$SB" 'Auto-fix'
-fi4 'settings auto-fix on'
-fi4 "log 'src/app.sh:2 — ends too early'"
+found 'settings auto-fix on'
+found "log 'src/app.sh:2 — ends too early'"
 $F has "$SB" 'Auto-fix is on'
 ~~~
 
@@ -108,5 +106,4 @@ changed commit, and the closed entry arrives together with the fix.
 
 ## Gotchas
 
-- `found-issues` in the sandbox is 3.x. Always call 4.0 by its full path, as `fi4` does above.
 - A real run with models costs about 0.20 to 0.40 dollars. Use small projects without private data.

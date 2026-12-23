@@ -54,7 +54,7 @@ A new version in `Cargo.toml` on `main` starts [`release.yml`](../.github/workfl
 It builds and tests everything once more, puts the plugin together and makes it the next commit
 of the branch [`plugin`](https://github.com/AltDoug/found-issues/tree/plugin), which holds
 nothing else ([`publish.bash`](../publish.bash)). The
-[marketplace](https://github.com/AltDoug/claude-plugins) points to that branch. The tag
-and the release with a zip file come last.
+[marketplace](https://github.com/AltDoug/claude-plugins) points to that branch, so people get
+the new version with their next update. The tag and the release with a zip file come last.
 
 So `main` holds the source and no built files, and what people get was built by GitHub.

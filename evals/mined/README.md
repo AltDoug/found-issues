@@ -1,7 +1,7 @@
 # Fifty-three rebuilt bugs
 
 Use this set to compare instructions and models for the agents that fix and
-check issues in [4.0](../../docs/superpowers/specs/2026-12-22-found-issues-4-design.md).
+check issues in [4.0](../../docs/design.md).
 Each case takes a shipped
 fix from this repository's history and undoes one hunk. The tests that
 shipped with the fix then fail again. All cases are Bash.
