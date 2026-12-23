@@ -51,7 +51,7 @@ it at the end. Outside a project change nothing at all.
   change is not.
 - A part of the reported issue is still there, for an input that a normal user would meet.
 
-Everything else belongs under `ALSO SEEN`. The author gets only one correction. So do
+Everything else belongs under `ALSO SEEN`. Each correction costs another check. So do
 every step also after a first finding, and name everything at once. The list of issues
 is updated for you, and files that the project rebuilds for a release are not part of a
 fix, so neither is a finding.

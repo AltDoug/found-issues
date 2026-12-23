@@ -1,4 +1,4 @@
-//! The way of a fix: start, fix agent, check agent, one correction, ship.
+//! The way of a fix: start, fix agent, check agent, up to two corrections, ship.
 //! Each answer names the next step, so that nobody has to remember the order.
 use crate::commands::{self, title};
 use crate::git::{git, git_far};
@@ -16,6 +16,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// The first one and two corrections.
+const TRIES: u8 = 3;
 
 pub fn refuse(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, why)
@@ -613,11 +616,11 @@ impl Step<'_> {
             wrong.append(&mut choice);
         }
         if let Some((_, why)) = wrong.first().cloned() {
-            if self.work.round == 2 {
+            if self.work.round == TRIES {
                 let ids: Vec<_> = wrong.into_iter().map(|(id, _)| id).collect();
                 return self.give_up(&ids, &why);
             }
-            self.work.round = 2;
+            self.work.round += 1;
             self.work.stage = Stage::Fixing;
             self.work.fixer = None;
             self.work.save(self.project)?;
@@ -678,7 +681,7 @@ impl Step<'_> {
         }
     }
 
-    /// These issues had their two tries. The others are free again.
+    /// These issues had all their tries. The others are free again.
     fn give_up(&mut self, ids: &[String], why: &str) -> io::Result<()> {
         let others: Vec<_> = self
             .work
@@ -697,7 +700,7 @@ impl Step<'_> {
         self.work.stage = Stage::Failed;
         self.work.save(self.project)?;
         self.lines.push(format!(
-            "The second try did not pass either: {why}\n{} stays open. Tell the user what is missing. It is not tried again by itself. If the user wants another try, it goes on from this one: {} fix start {}",
+            "Try {TRIES} did not pass either: {why}\n{} stays open. Tell the user what is missing. It is not tried again by itself. If the user wants another try, it goes on from this one: {} fix start {}",
             self.work.all(),
             me(),
             self.work.all().replace(',', "")

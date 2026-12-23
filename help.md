@@ -35,7 +35,7 @@ Say what you want, for example “turn on Auto-fix here” or “use Opus for th
 | --- | --- | --- |
 | Auto-fix | off | New issues that need no choice are fixed in the background, one at a time. The old list waits until you ask |
 | Auto-merge | off | A pull request merges itself after the check agent and GitHub's own checks have passed |
-| Model for fixes | auto | auto takes Haiku, and Sonnet for the second try. Or a model and effort of your choice |
+| Model for fixes | auto | auto takes Haiku, and Sonnet for corrections. Or a model and effort of your choice |
 | Model for checks | auto | auto takes Opus at high effort |
 | Daily limit | 3 | Automatic fixes per project and day |
 | Always wait for me | empty | Files and folders whose changes never merge by themselves |

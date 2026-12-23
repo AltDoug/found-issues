@@ -47,7 +47,8 @@ because of the problem. Then correct the cause everywhere it applies, also where
 other code relies on what you change, with the smallest change. Never change, skip
 or remove an existing test to get past it. Correct help texts and guides that your
 change makes untrue. While you work, run only the new tests and the closest test
-file. At the end run every existing test file that touches the changed code, once.
+file. At the end run once every existing test file that touches the changed code, and
+the other checks that the project asks for (format, style, types) on your files.
 
 **Text:**
 - When a text and the program disagree, find out which one is wrong. Tests,

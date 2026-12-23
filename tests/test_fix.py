@@ -130,17 +130,18 @@ class Way(Fixing):
         self.assertIn("src/b.py:4 has the same loop", said)
         self.assertIn(f"found-issues fix ship {ident}", said)
 
-    def test_a_second_objection_ends_it(self):
+    def test_a_third_objection_ends_it(self):
         ident = self.log("src/a.py:3 — prints nothing")
         self.commit("list")
         self.fi("fix", "start", ident)
-        for text in ("one", "two"):
+        for text in ("one", "two", "three"):
             self.work(ident, text=text)
             self.ended("fixer", f"DONE {ident}: x")
             self.fi("fix", "next", ident)
             self.ended("checker", f"FIX {ident}: still wrong, {text}")
             said = self.fi("fix", "next", ident)
-        self.assertIn("still wrong, two", said)
+            self.assertEqual(text != "three", "with the model `sonnet`" in said)
+            self.assertIn(f"still wrong, {text}", said)
         self.assertIn("stays open", said)
         self.assertFalse(self.copy(ident).exists() or self.copy(ident, True).exists())
         self.assertEqual("* main\n", self.git("branch"))
@@ -151,9 +152,9 @@ class Way(Fixing):
         # Then the agent knows what was tried, and what was wrong with it.
         said = self.fi("fix", "start", ident)
         self.assertIn("with the model `sonnet`", said)
-        self.assertIn("still wrong, two", said)
+        self.assertIn("still wrong, three", said)
         commit, = re.findall(r"git diff HEAD\.\.\.(\w+)", said)
-        self.assertIn("\n+two", self.git("diff", f"HEAD...{commit}", cwd=self.copy(ident)))
+        self.assertIn("\n+three", self.git("diff", f"HEAD...{commit}", cwd=self.copy(ident)))
 
     def test_an_agent_that_stops_too_early_is_sent_back_once(self):
         ident = self.log("src/a.py:3 — prints nothing")
@@ -207,7 +208,7 @@ class Way(Fixing):
         one, two = self.log("src/a.py:3 — one"), self.log("src/b.py:3 — two")
         self.commit("list")
         self.fi("fix", "start", one, two)
-        for text in ("1", "2"):
+        for text in ("1", "2", "3"):
             self.work(one, text=text)
             self.ended("fixer", f"DONE {one}: x\nDONE {two}: x")
             self.fi("fix", "next", one)

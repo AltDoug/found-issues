@@ -226,5 +226,125 @@
   "issue": "markdown_it/main.py:214 — when the block inside md.reset_rules() raises, the rules that it switched off stay off, and the next document is rendered with them. They should always be restored",
   "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e .[linkify,testing] ",
   "suite": ".venv/bin/python -m pytest -q tests"
+ },
+ {
+  "id": "more-itertools-2",
+  "set": 3,
+  "repo": "more-itertools/more-itertools",
+  "base": "0fcdde9cce8bfdc3ba5e84711a990a32b74564a4",
+  "fix": "c0ede7fcd50340170bc7f428b7b658f6e767a34c",
+  "issue": "more_itertools/more.py:4297 — all_unique() ignores a key function that counts as false, for example an object with __call__ whose __bool__ or __len__ gives 0. The elements are then compared without it. Only None should mean that there is no key",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . pytest",
+  "suite": ".venv/bin/python -m pytest -q tests"
+ },
+ {
+  "id": "more-itertools-3",
+  "set": 3,
+  "repo": "more-itertools/more-itertools",
+  "base": "08dca284ba5446a026afdc34067b658f9da989eb",
+  "fix": "f42daddf205f335fea6e200dad46049f33e71221",
+  "issue": "more_itertools/more.py:2379 — comparing or hashing a numeric_range with more than sys.maxsize elements, for example numeric_range(0, 10**30) == numeric_range(0, 10**30), ends in an OverflowError. The built-in range can do both, and numeric_range should too",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . pytest",
+  "suite": ".venv/bin/python -m pytest -q tests"
+ },
+ {
+  "id": "humanize",
+  "set": 3,
+  "repo": "python-humanize/humanize",
+  "base": "d16e6352c9785c5ab86de0133222bd22e89b0db2",
+  "fix": "318888db38ac12e5aaf3144546a11b8ebe60555d",
+  "issue": "src/humanize/time.py:64 — naturaltime() of a date that is thousands of years ahead, such as datetime(9999, 12, 31), and precisedelta(timedelta(days=-800_000)) end in an OverflowError. They should give the usual text",
+  "setup": "export SETUPTOOLS_SCM_PRETEND_VERSION=5.0.0 && uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e .[tests]",
+  "suite": ".venv/bin/python -m pytest -q tests --benchmark-disable"
+ },
+ {
+  "id": "packaging-2",
+  "set": 3,
+  "repo": "pypa/packaging",
+  "base": "f91ea7931fa551eb498ca2cdf5644dbbf20bcbc6",
+  "fix": "cf2cdf099375f7e208168cd2d8880699aeef0583",
+  "issue": "src/packaging/tags.py:346 — cpython_tags((3, 16), [\"none\", \"cp316t\"], …) offers abi3 wheels to a free-threaded Python, which can't load them. Only the first ABI is looked at, so a general one in front hides the free-threaded one. The same happens if the list holds only abi3t",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . --group test",
+  "suite": ".venv/bin/python -m pytest -q tests"
+ },
+ {
+  "id": "pydantic-settings-2",
+  "set": 3,
+  "repo": "pydantic/pydantic-settings",
+  "base": "ebead6369809ee499a2d948e17378935074142cb",
+  "fix": "d17c8cf6dbe1447c4419aaa44fdd6e3f9e4d68b4",
+  "issue": "pydantic_settings/sources/providers/cli.py:1819 — CliApp.serialize() writes an enum member whose value is None as the text None. A plain None becomes the configured word for none (cli_parse_none_str), and the enum member should too, or it can't be read back",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e .[yaml] --group testing",
+  "suite": ".venv/bin/python -m pytest -q tests/test_source_cli.py tests/test_settings.py"
+ },
+ {
+  "id": "pflag-2",
+  "set": 3,
+  "repo": "spf13/pflag",
+  "base": "2c52ec8ddf08e81aa6126084d91470ef13d722e4",
+  "fix": "b86badb3d12e2bdef97122f17520f286cf529772",
+  "issue": "flag.go:630 — the usage text shows (default []) for flags like BoolSlice, DurationSlice, IPSlice or StringToInt whose default is empty. For IntSlice and StringSlice it is left out. It should be left out for every slice and map flag",
+  "setup": "go mod download",
+  "suite": "go test ./..."
+ },
+ {
+  "id": "chi-3",
+  "set": 3,
+  "repo": "go-chi/chi",
+  "base": "c40cd392708d42e39e998c6e0f8272e4bd605bbc",
+  "fix": "a13852e080eae0ce6855d94aaab2a3e0ce92f23b",
+  "issue": "middleware/route_headers.go:95 — if rules for two different headers match the same request, it is chance which one runs, because the loop goes over a map. It should always be the header whose name, as stored in the map, comes first in the alphabet",
+  "setup": "go mod download",
+  "suite": "go test ./..."
+ },
+ {
+  "id": "markdown-it-py-3",
+  "set": 3,
+  "repo": "executablebooks/markdown-it-py",
+  "base": "059ebebd9c027e4b48044ce0b0c9471f7b4ce24e",
+  "fix": "75ff679b88320cf172c65ce172888abe3d6e9ff3",
+  "issue": "markdown_it/cli/parse.py:75 — a file or standard input that begins with a UTF-8 byte order mark loses its first block on the command line: \"# title\" becomes a paragraph and not a heading. One mark at the very beginning should be skipped",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e .[linkify,testing] ",
+  "suite": ".venv/bin/python -m pytest -q tests"
+ },
+ {
+  "id": "deepdiff",
+  "set": 3,
+  "repo": "seperman/deepdiff",
+  "base": "acd313ebbd3fb0d27dc869a8771039a5fe8bafbc",
+  "fix": "4d1ac4117212b772f1f13fb1a34669661d74b956",
+  "issue": "deepdiff/delta.py:102 — a Delta that was written as JSON can't be read again if orjson is not installed: Delta(…, deserializer=json_loads) ends in a TypeError for lists whose items moved. The json module of Python writes each opcode as an array, and only the form of orjson, a mapping, is understood",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e .[cli,test,dev]",
+  "suite": ".venv/bin/python -m pytest -q tests/test_delta.py"
+ },
+ {
+  "id": "tomlkit-3",
+  "set": 3,
+  "repo": "python-poetry/tomlkit",
+  "base": "0bfd751461c52701425905bda7ad28d5a806dd7f",
+  "fix": "ce90030aad6f76495469a308547111dd3e5c770e",
+  "issue": "tomlkit/parser.py:107 — parse(), loads() and load() accept bytes that are not valid UTF-8. b'a = \"\\xff\"' is read as if it were Latin-1. TOML is always UTF-8, so this should raise a UnicodeDecodeError",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . 'pytest~=7.2' 'PyYAML~=6.0'",
+  "suite": ".venv/bin/python -m pytest -q tests --ignore tests/test_toml_tests.py"
+ },
+ {
+  "id": "pyparsing-3",
+  "set": 3,
+  "repo": "pyparsing/pyparsing",
+  "base": "0cbec86ea59993ee38743e12c5ef3d181cdaffd5",
+  "fix": "3a5ecf7270f27a057518b8f8e355c04592c98eba",
+  "issue": "pyparsing/diagram/__init__.py:377 — with railroad-diagrams 4.0 create_diagram(out, css=\"\", head=\"…\") ends in a TypeError. The extra options are meant for the page, but all of them are also handed to railroad.Diagram, which now refuses names that it does not know",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e .[diagrams] pytest",
+  "suite": ".venv/bin/python -m pytest -q tests/test_unit.py tests/test_diagram.py"
+ },
+ {
+  "id": "loguru-3",
+  "set": 3,
+  "repo": "Delgan/loguru",
+  "base": "e04a738c98cb301072d0fdb675ca6d1d54543ffd",
+  "fix": "5c87bd49b2c7f7ff439105ac7befa8b70b9f7be0",
+  "issue": "loguru/_string_parsers.py:183 — parse_duration() needs endless time for some wrong texts, such as \"1\" + \"e\" * 40 + \"!\", because the pattern tries every way to split them. Wrong texts should be refused quickly, also when they are 200,000 characters long",
+  "setup": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv -e . pytest==9.1.1 colorama==0.4.6 freezegun==1.5.0 pytest-timeout",
+  "suite": ".venv/bin/python -m pytest -q tests --timeout 60"
  }
 ]

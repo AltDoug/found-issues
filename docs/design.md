@@ -121,7 +121,7 @@ runs the steps with its own subagents, on the user's normal plan.
    The last one is not counted as a failed attempt.
 3. **Check.** The check agent gets only the issue and the change. It runs the proof
    itself, runs the existing tests and tries to break the result.
-4. **Correct once.** An objection goes back to the fix agent one time. A second
+4. **Correct.** An objection goes back to the fix agent, at most twice. A third
    objection ends the attempt. The issue stays open and is marked as tried.
 5. **Finish.** `fix ship` closes the entry in the same branch and opens a pull request
    with the proof. Without GitHub it shows the change and applies it after a yes.
@@ -174,7 +174,7 @@ still go out.
 | --- | --- | --- |
 | Auto-fix | off | On: new issues that need no choice are fixed in the background |
 | Auto-merge | off | On: a pull request merges itself after the check agent and GitHub's checks pass |
-| Model for fixes | auto | Now Haiku at medium effort. The second try uses Sonnet |
+| Model for fixes | auto | Now Haiku at medium effort. Corrections use Sonnet |
 | Model for checks | auto | Now Opus at high effort |
 | Daily limit | 3 | Automatic fixes per project per day |
 | List | in the project | In the project, private or off |

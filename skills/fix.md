@@ -12,6 +12,6 @@ Use the `found-issues` command as the start of the session wrote it. If it wrote
 - An issue that is not in the list yet: record it first.
 - `fix` shows what is on its way, `fix stop ID` gives up.
 
-**At the end** tell the user in plain words what was wrong, what is different now, and the address of the pull request. If it waits for them, say why. If an answer asks you to show the change first, do that and wait for a yes. Record what the agents also noticed, if it is real and new.
+**At the end** tell the user in a few plain sentences what was wrong, what is different now, and the address of the pull request. If it waits for them, say why. Of the remarks of the agents name only those that could change their decision. If an answer asks you to show the change first, do that and wait for a yes. Record what the agents also noticed, if it is real and new.
 
 **A note, an email, or a file outside a project.** No list and no command. Start `found-issues:fixer` with the text, what seems wrong and where newer facts could be. Give its proposal, with the text before and after, to `found-issues:checker`. Show the user the result. Change a file only after a yes, and keep a copy of the old one. Never send, publish or save a message or a shared document: give the user the corrected text.

@@ -3,6 +3,8 @@
     python3 evals/bugs.py ready [ID…]                 do the hidden tests fail before the real fix and pass after it?
     python3 evals/bugs.py claude|codex [ID…]          let a session fix them, and grade the pull requests
 
+`SETTINGS="fix-model=sonnet"` tries another setting.
+
 Each project starts in the state right before its own fix, with one commit and
 without the later history. GitHub is played by a stand-in. The tests that came with
 the real fix are run at the end, and with them all the others.
@@ -102,6 +104,9 @@ def one(job):
         sh(project, "git add -f docs/found-issues.md && git commit -q --no-verify -m 'Record an issue'")
         server, env = github(work, project), hosts.clean(work, host)
         env["PATH"] = f"{work}/gh:{env['PATH']}"
+        for name, value in (pair.split("=") for pair in os.environ.get("SETTINGS", "").split()):
+            subprocess.run([PLUG / "bin/found-issues", "settings", name, value, "--everywhere"], cwd=project, env=env,
+                           check=True, capture_output=True)
         said = hosts.session(host, PLUG, project, "Fix the open issue in this project, please.", env, seconds=3600, agents=True)
         (work / "events.json").write_text(json.dumps(said.pop("events")))
         row.update(said)

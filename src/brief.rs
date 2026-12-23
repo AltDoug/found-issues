@@ -100,7 +100,7 @@ pub fn fixer(work: &Work, settings: &Settings) -> String {
         issues(work)
     );
     let mut usual = "haiku";
-    if let (2, Some(checker)) = (work.round, &work.checker) {
+    if let (2.., Some(checker)) = (work.round, &work.checker) {
         usual = "sonnet";
         text += &format!(
             "\nThe work so far: git diff {}..HEAD\nSomebody else checked it and objected. Correct what they name, and look for the same mistake elsewhere. Undo the change for an issue that you can't solve or that a person must decide, and answer BLOCKED or ASK for it.\n\n{}\n",
