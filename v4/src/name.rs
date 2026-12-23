@@ -1,4 +1,5 @@
 //! How to call this program. An older one can have the same name.
+use crate::project::slashes;
 use same_file::is_same_file;
 use std::env;
 use std::path::{Path, PathBuf};
@@ -44,6 +45,13 @@ pub fn me() -> String {
     } else {
         NAME.into()
     }
+}
+
+/// A path for reading, short if it is in the user's own folder.
+pub fn tilde(path: &Path) -> String {
+    let home = env::home_dir().filter(|home| home.parent().is_some());
+    let inside = home.and_then(|home| Some(slashes(path.strip_prefix(home).ok()?)));
+    inside.map_or_else(|| slashes(path), |path| format!("~/{path}"))
 }
 
 /// What to type in the shell of a session. The short name works if it leads

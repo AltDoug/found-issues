@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -147,7 +148,12 @@ class Way(Fixing):
         # Not again by itself, but if the user wants it.
         self.fi("settings", "auto-fix", "on")
         self.assertIn("tried before", self.refused("fix", "start", ident, "--auto"))
-        self.fi("fix", "start", ident)
+        # Then the agent knows what was tried, and what was wrong with it.
+        said = self.fi("fix", "start", ident)
+        self.assertIn("with the model `sonnet`", said)
+        self.assertIn("still wrong, two", said)
+        commit, = re.findall(r"git diff HEAD\.\.\.(\w+)", said)
+        self.assertIn("\n+two", self.git("diff", f"HEAD...{commit}", cwd=self.copy(ident)))
 
     def test_an_agent_that_stops_too_early_is_sent_back_once(self):
         ident = self.log("src/a.py:3 — prints nothing")

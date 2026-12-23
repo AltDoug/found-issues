@@ -121,7 +121,7 @@ pub struct Settings {
     all: Map<String, Value>,
 }
 
-fn everywhere() -> io::Result<PathBuf> {
+pub fn everywhere() -> io::Result<PathBuf> {
     let folder = |name| {
         env::var_os(name)
             .map(PathBuf::from)

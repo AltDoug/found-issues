@@ -365,10 +365,41 @@ impl Repo {
     }
 }
 
+/// `owner/name#12`, as version 3 and people write it.
+fn page(pull: &str) -> Option<String> {
+    let (repo, number) = pull.split_once('#')?;
+    let (owner, name) = repo.split_once('/')?;
+    let plain = |s: &str| {
+        let fits = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
+        !s.is_empty() && !s.starts_with('-') && s.bytes().all(fits)
+    };
+    let number: u32 = number.parse().ok()?;
+    (plain(owner) && plain(name)).then(|| format!("https://github.com/{repo}/pull/{number}"))
+}
+
+/// One field of a pull request, given as an address or `owner/name#12`.
+fn field(project: &Project, pull: &str, name: &str, path: &str) -> Option<String> {
+    let url = match pull.starts_with("https://") {
+        true => pull.to_owned(),
+        false => page(pull)?,
+    };
+    let args = ["pr", "view", &url, "--json", name, "--jq", path];
+    gh(&project.root, &args, "").ok()
+}
+
+pub fn state(project: &Project, pull: &str) -> Option<String> {
+    field(project, pull, "state", ".state")
+}
+
+/// The commit that a pull request became.
+pub fn merged(project: &Project, pull: &str) -> Option<String> {
+    let commit = field(project, pull, "mergeCommit", ".mergeCommit.oid // empty")?;
+    Some(commit).filter(|commit| !commit.is_empty())
+}
+
 /// A closed pull request that nobody merged. Without an answer: no.
-pub fn rejected(project: &Project, url: &str) -> bool {
-    let args = ["pr", "view", url, "--json", "state", "--jq", ".state"];
-    gh(&project.root, &args, "").is_ok_and(|state| state == "CLOSED")
+pub fn rejected(project: &Project, pull: &str) -> bool {
+    state(project, pull).as_deref() == Some("CLOSED")
 }
 
 // ---- what others can read
@@ -648,6 +679,17 @@ mod tests {
         }
         assert_eq!(clean("in /Users/ann.", "/Users/ann/"), "in ~.");
         assert_eq!(clean("a/b", "/"), "a/b");
+    }
+
+    #[test]
+    fn only_a_real_pull_request_is_asked_for() {
+        let url = Some("https://github.com/a/b-c.d/pull/12".to_owned());
+        assert_eq!(page("a/b-c.d#12"), url);
+        for wrong in [
+            "b#12", "a/b#x", "a/b/c#1", "a/b;x#1", "a/b", "/b#1", "--x/a#1",
+        ] {
+            assert_eq!(page(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

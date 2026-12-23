@@ -17,6 +17,7 @@ mod settings;
 mod ship;
 mod show;
 mod store;
+mod upgrade;
 mod work;
 
 use std::env;
@@ -38,6 +39,7 @@ const HELP: &str = "Found Issues keeps a list of problems that were noticed alon
   found-issues merge                 Settle a merge conflict in the list
   found-issues restore ID            Bring back an entry from a deleted branch, or forget ID
   found-issues settings              What is switched on, which models, and where the list lives
+  found-issues upgrade               Tidy up what version 3 left behind
 
   found-issues fix                   What is being fixed
   found-issues fix start ID...       Reserve and get the text for the fix agent
@@ -46,7 +48,33 @@ const HELP: &str = "Found Issues keeps a list of problems that were noticed alon
   found-issues fix stop ID           Give up and free the issue
 
 Use log --critical for something urgent. The user closes such an entry: close ID --by-user.
-For scripts: found-issues list --json [--status open|deferred|fixed|all]";
+For scripts: found-issues list --json [--status open|deferred|fixed|all]
+For a status line: found-issues status [--format segment|plain] [--cwd FOLDER]";
+
+/// What to do instead of a command of version 3.
+fn before(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "sync" | "annotate-pr" | "annotate-commit" | "unannotate" | "resolve" => {
+            "An entry closes in the branch of its fix: close ID"
+        }
+        "promote" => {
+            "Entries of a deleted branch come back in the next session, or with: restore ID"
+        }
+        "defer" => "Now: later ID 'reason'",
+        "promote-deferred" => "Now: reopen ID",
+        "decide" => "Now: answer ID 'answer'",
+        "archive" => "The list shows only what is open, so nothing has to be moved away",
+        "autofix" => "Now: settings auto-fix on",
+        "install-statusline" => "An existing counter keeps working. The command for it: status",
+        word if ["doctor", "install-", "uninstall"]
+            .iter()
+            .any(|start| word.starts_with(start)) =>
+        {
+            "There is nothing to install or repair. What version 3 left: upgrade"
+        }
+        _ => return None,
+    })
+}
 
 pub fn invalid() -> io::Error {
     io::Error::new(
@@ -74,8 +102,15 @@ fn run(args: &[String]) -> io::Result<String> {
         ["forget", id] => commands::restore(id, true),
         ["settings", ..] => commands::settings(&args[1..]),
         ["fix", ..] => fix::run(&args[1..]),
+        ["status", ..] => show::status(&args[1..]),
+        ["upgrade", ..] => upgrade::run(&args[1..]),
         ["help" | "--help" | "-h", ..] | [_, "--help" | "-h"] => Ok(HELP.into()),
         ["version" | "--version"] => Ok(format!("found-issues {}", env!("CARGO_PKG_VERSION"))),
+        [word, ..] if before(word).is_some() => {
+            let instead = before(word).unwrap_or_default();
+            let text = format!("`{word}` belongs to version 3. {instead}");
+            Err(io::Error::new(io::ErrorKind::InvalidInput, text))
+        }
         _ => Err(invalid()),
     }
 }

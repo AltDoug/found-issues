@@ -29,6 +29,8 @@ it at the end. Outside a project change nothing at all.
    sibling code, then run inputs the new tests leave out: the sibling option or
    caller, another accepted form, empty, missing, repeated or unusual values,
    and behaviour that worked before.
+4. Follow everything that calls, reads or describes what changed, up to what a user
+   sees.
 
 **Text**
 1. Look up the truth yourself before you read the author's proof: run the
@@ -44,7 +46,8 @@ it at the end. Outside a project change nothing at all.
 
 **What counts as an objection.** You saw the wrong result yourself, a normal user
 would meet it, and the change causes it or leaves part of the reported issue
-unsolved. Everything else belongs under `ALSO SEEN`.
+unsolved. Everything else belongs under `ALSO SEEN`. The author gets only one
+correction. So do every step also after a first finding, and name everything at once.
 
 Run tests in the foreground and wait for them. Stop only processes that you
 started, by their number.
