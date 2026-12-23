@@ -144,8 +144,11 @@ fn codex(home: &Path, now: bool) -> io::Result<Part> {
         return Ok(None);
     }
     if codex_is_old(home) {
-        let line = "Codex still has version 3 and its hooks. Update the plugin there first.";
-        return Ok(Some((line.into(), false)));
+        let name = tilde(home);
+        let line = format!(
+            "Codex still has version 3 and its hooks in {name}. Update the plugin there first."
+        );
+        return Ok(Some((line, false)));
     }
     let (new, count) = without_hooks(&text)?;
     let name = tilde(&file);
@@ -195,7 +198,7 @@ fn short(now: bool) -> io::Result<Part> {
 }
 
 fn check(now: bool) -> io::Result<Part> {
-    let Ok(project) = work::here() else {
+    let Some(project) = work::here().ok().filter(|it| it.shared.is_some()) else {
         return Ok(None);
     };
     let path = git(
