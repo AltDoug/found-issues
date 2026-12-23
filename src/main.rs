@@ -83,6 +83,9 @@ pub fn invalid() -> io::Error {
     )
 }
 
+/// What version 3 wanted to know when an issue was recorded.
+const OLD: [&str; 3] = ["--fix", "--decide", "--manual"];
+
 fn run(args: &[String]) -> io::Result<String> {
     let words: Vec<_> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
@@ -91,6 +94,10 @@ fn run(args: &[String]) -> io::Result<String> {
         ["show", _, ..] => show::show(&args[1..]),
         ["log", "--critical", text] | ["log", text, "--critical"] => commands::log(true, text),
         ["log", text] if !text.starts_with("--") => commands::log(false, text),
+        ["log", more @ ..] if more.iter().any(|word| OLD.contains(word)) => {
+            let text = "these options of `log` belong to version 3. Now only: log 'path/file:line — what happens, and what should happen'. For something only the user can decide, then: ask ID 'question'";
+            Err(io::Error::new(io::ErrorKind::InvalidInput, text))
+        }
         ["close", _, ..] => commands::close(&args[1..]),
         ["reopen", id] => commands::reopen(id),
         ["later", id] => commands::later(id, None),

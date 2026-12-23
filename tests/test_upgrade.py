@@ -54,6 +54,10 @@ class Upgrade(Fixing):
             said = self.refused(command, "12", "--pick", "x")
             self.assertIn(f"`{command}` belongs to version 3", said)
             self.assertIn(text, said)
+        for old in (("--fix", "small"), ("--decide", "Which?"), ("--manual", "no test")):
+            said = self.refused("log", *old, "src/a.py:3 — x")
+            self.assertIn("belong to version 3. Now only: log 'path", said)
+        self.assertFalse((self.root / "docs/found-issues.md").exists())
         self.assertIn("unknown command", self.refused("nonsense"))
 
     # ---- entries that are already solved
