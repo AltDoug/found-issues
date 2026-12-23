@@ -1,11 +1,10 @@
 //! The list for reading. An agent gets short lines with IDs, a script JSON.
 use crate::commands::{clean, title, today, waiting};
-use crate::list::{id, is_id, List, Row};
+use crate::list::{is_id, List, Row};
 use crate::name::me;
 use crate::project::Project;
 use crate::settings::Home;
 use crate::{fix, invalid, store, work};
-use reader::ledger;
 use reader::parse::{split_tags, Entry, Status};
 use serde::Serialize;
 use std::io;
@@ -212,7 +211,7 @@ fn matches(file: &str, wanted: &str) -> bool {
 /// What scripts get: the names of 3.x, and the ID.
 #[derive(Serialize)]
 struct Named<'a> {
-    id: Option<String>,
+    id: String,
     #[serde(flatten)]
     entry: Entry<'a>,
 }
@@ -233,13 +232,12 @@ fn json(args: &[String]) -> io::Result<String> {
         "all" => None,
         status => Some(Status::from_name(status).ok_or_else(invalid)?),
     };
-    let project = work::here()?;
-    let data = ledger::normalize(store::read(&project.list)?);
-    let mut rows = Vec::new();
-    ledger::visit(&data, filter, |entry| {
-        let id = id(entry.raw);
-        rows.push(Named { id, entry });
-    });
+    let data = store::read(&work::here()?.list)?;
+    let rows = List::read(&data).rows.into_iter();
+    let rows: Vec<_> = rows
+        .filter(|row| filter.is_none_or(|status| row.entry.status == status))
+        .map(|Row { entry, id }| Named { id, entry })
+        .collect();
     serde_json::to_string(&rows).map_err(io::Error::from)
 }
 

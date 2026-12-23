@@ -132,7 +132,8 @@ Its [documents](https://github.com/AltDoug/found-issues/tree/v3.16.2) are at its
 | Update | `/plugin marketplace update altdoug-plugins`, or switch on automatic updates there | `codex plugin marketplace upgrade altdoug-plugins` |
 | Remove | `/plugin uninstall found-issues` | `codex plugin remove found-issues@altdoug-plugins` |
 
-Your lists stay in your projects. Settings are in `~/.config/found-issues`.
+Your lists stay in your projects. Settings are in `~/.config/found-issues`, on Windows in
+`%APPDATA%`.
 
 ## More
 

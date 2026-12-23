@@ -28,7 +28,7 @@ Fixes go into the newest version. Version 3 and older get none.
 
 - The program runs no model and no code of the project. The two helper agents do run the
   project's tests, with the permissions of your session. They are not a sandbox.
-- `fix start` and `fix ship` talk to your Git server through your own `git` and `gh`.
+- `fix start`, `fix ship` and `upgrade` talk to your Git server through your own `git` and `gh`.
   Nothing else uses the network, and nothing is collected.
 - GitHub builds the program from this source. Each release has a proof of that:
   `gh attestation verify found-issues-VERSION.zip --repo AltDoug/found-issues`.

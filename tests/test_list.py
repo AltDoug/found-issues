@@ -39,6 +39,14 @@ class Recording(Sandbox):
         self.assertIn("Also open for src/a.py:\n  " + first, said)
         self.assertRegex(said, r"found-issues close \w{4} 'duplicate'")
 
+    def test_an_entry_on_two_lines_counts_once(self):
+        """Two branches came together, and one of them had closed it."""
+        self.log("src/a.py:3 — prints nothing")
+        line = self.list.read_text().splitlines()[-1]
+        self.list.write_text(self.list.read_text() + line.replace("[open]", "[fixed]") + " (fixed: 2026-12-23)\n")
+        self.assertEqual(["fixed"], [row["status"] for row in self.rows()])
+        self.assertEqual([], self.rows("open"))
+
     def test_a_closed_entry_never_blocks_a_new_one(self):
         ids = []
         for _ in range(3):

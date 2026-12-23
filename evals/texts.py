@@ -32,11 +32,19 @@ def options():
     return ask
 
 
+def same(one, other):
+    parts = [p.relative_to(one) for p in Path(one).rglob("*") if p.is_file()]
+    return all((Path(other) / p).read_bytes() == (Path(one) / p).read_bytes() for p in parts)
+
+
 def main():
     asked = options().parse_args()
     place = Path(asked.folder + ".backups")
     place.mkdir(exist_ok=True)
-    shutil.copytree(asked.folder, place / time.strftime("%Y%m%d-%H%M%S"))
+    copy = place / time.strftime("%Y%m%d-%H%M%S")
+    shutil.copytree(asked.folder, copy)
+    if not asked.quick and not same(asked.folder, copy):
+        raise SystemExit(f"{{copy}} is not the same as {{asked.folder}}")
     for old in sorted(place.iterdir())[:-asked.keep]:
         shutil.rmtree(old)
 

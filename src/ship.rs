@@ -32,18 +32,7 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
         }
         _ => return Err(refuse(format!("this is not checked yet. Run: {next}"))),
     }
-    let head = work.head(&project)?;
-    let seen = work
-        .checker
-        .as_ref()
-        .and_then(|answer| answer.change.clone());
-    if seen != Some(work.change(&project, &head)?) {
-        work.stage = Stage::Checking;
-        work.save(&project)?;
-        return Err(refuse(format!(
-            "this is not the change that was checked. Run: {next}"
-        )));
-    }
+    checked(&project, &mut work, &next)?;
     if apply {
         return merge_here(&project, &work);
     }
@@ -53,7 +42,9 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
     };
     close_in_branch(&project, &work)?;
     clean_messages(&project, &work)?;
-    let refs = format!("refs/heads/{0}:refs/heads/{0}", work.branch);
+    // An agent that still runs can have added something.
+    let head = checked(&project, &mut work, &next)?;
+    let refs = format!("{head}:refs/heads/{}", work.branch);
     let args = ["push", "--quiet", "origin", &refs];
     git_far(&project.root, &args, PATIENCE).map_err(|e| {
         io::Error::other(format!(
@@ -64,7 +55,6 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
     })?;
     let url = repo.pull_request(&project, &work)?;
     let mut said = vec![format!("Pull request for {}: {url}", work.all())];
-    let head = work.head(&project)?;
     work.url = Some(url.clone());
     work.stage = Stage::Shipped;
     work.save(&project)?;
@@ -80,6 +70,20 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
     said.extend(leave(&project, &work, &url)?);
     work.clean(&project, true);
     Ok(said.join("\n"))
+}
+
+/// The last commit, if its change is the one that was checked.
+fn checked(project: &Project, work: &mut Work, next: &str) -> io::Result<String> {
+    let head = work.head(project)?;
+    let seen = work.checker.as_ref().and_then(|c| c.change.as_deref());
+    if seen == Some(&work.change(project, &head)?) {
+        return Ok(head);
+    }
+    work.stage = Stage::Checking;
+    work.save(project)?;
+    Err(refuse(format!(
+        "this is not the change that was checked. Run: {next}"
+    )))
 }
 
 /// The list where somebody asked for this fix.
@@ -98,12 +102,13 @@ fn show(project: &Project, work: &Work, why: &io::Error) -> io::Result<String> {
     ))
 }
 
+/// Only the commits of the fix. This branch can be older than the one that the
+/// fix starts from, and a merge would bring all the rest too.
 fn merge_here(project: &Project, work: &Work) -> io::Result<String> {
     let commit = work.passed.as_deref().unwrap_or(&work.branch);
-    let text = format!("Merge the fix for {}", work.all());
-    let args = ["merge", "--quiet", "--no-ff", "-m", &text, commit];
-    if let Err(e) = git_far(&project.root, &args, PATIENCE) {
-        let _ = git(&project.root, &["merge", "--abort"]);
+    let range = format!("{}..{commit}", work.base);
+    if let Err(e) = git_far(&project.root, &["cherry-pick", &range], PATIENCE) {
+        let _ = git(&project.root, &["cherry-pick", "--abort"]);
         return Err(io::Error::other(format!(
             "{e}\nNothing was changed here. The fix is still on the branch {}",
             work.branch

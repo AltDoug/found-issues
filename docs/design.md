@@ -174,7 +174,7 @@ still go out.
 | --- | --- | --- |
 | Auto-fix | off | On: new issues that need no choice are fixed in the background |
 | Auto-merge | off | On: a pull request merges itself after the check agent and GitHub's checks pass |
-| Model for fixes | auto | Now Haiku at medium effort. Corrections use Sonnet |
+| Model for fixes | auto | Now Sonnet at medium effort |
 | Model for checks | auto | Now Opus at high effort |
 | Daily limit | 3 | Automatic fixes per project per day |
 | List | in the project | In the project, private or off |
@@ -216,11 +216,11 @@ a time per project. A fix never starts another fix. Unattended command-line runs
 | --- | --- | --- | --- |
 | Session start, after compaction | yes | yes | The list is not off |
 | Start of a subagent | yes | yes | Same, recording part only |
-| `git commit` | only for this command | to be measured, Codex can't filter by command | The commit changed the lines of an open issue that is still open |
+| `git commit` | only for this command | after every command, because Codex can't filter them | The commit changed the lines of an open issue that is still open |
 | One of our two agents ends | only for these | for every agent, but such a verdict never merges by itself | The answer or a commit is missing. Then it asks the agent once. Otherwise it saves the answer |
-| Every other command, reading, editing, end of a turn, branch deletion | no | no | — |
+| Reading, editing, end of a turn, branch deletion | no | no | — |
 
-One start takes a few milliseconds. An error in a hook never blocks the user's work. The filter
+One start takes about 8 milliseconds, also with 100 entries. An error in a hook never blocks the user's work. The filter
 for `git commit` is not exact: it can miss unusual spellings and start for a few other
 commands. Closing therefore doesn't depend on it.
 

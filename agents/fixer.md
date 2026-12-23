@@ -2,7 +2,7 @@
 name: fixer
 description: Solves recorded issues in a copy of the project and commits the result. Start it only with the text that `found-issues fix start` or `found-issues fix next` prints, or for a text outside a project as the found-issues fix skill says.
 tools: Bash, Read, Edit, Write, Grep, Glob
-model: haiku
+model: sonnet
 effort: medium
 omitClaudeMd: true
 ---

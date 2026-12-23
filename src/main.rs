@@ -66,7 +66,7 @@ fn before(word: &str) -> Option<&'static str> {
         "archive" => "The list shows only what is open, so nothing has to be moved away",
         "autofix" => "Now: settings auto-fix on",
         "install-statusline" => "An existing counter keeps working. The command for it: status",
-        word if ["doctor", "install-", "uninstall"]
+        word if ["setup", "doctor", "install-", "uninstall"]
             .iter()
             .any(|start| word.starts_with(start)) =>
         {

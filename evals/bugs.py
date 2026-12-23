@@ -83,10 +83,13 @@ def ready(id):
 
 
 def github(work, project):
-    """A server for Git and a stand-in for `gh`, as the tests of the plugin use them."""
+    """A server for Git and a stand-in for `gh`. An agent sees an address at GitHub.
+    With a folder as the server one brought its fix straight into the project."""
     server = work / "server.git"
-    sh(project, f"git clone -q --bare . {server} && git config url.{server}.insteadOf https://github.com/o/r.git && "
-                "git remote add origin https://github.com/o/r.git && git fetch -q")
+    (work / "ssh").write_text(f"#!/bin/bash\nline=${{@: -1}}\nexec sh -c \"${{line/o\\/r.git/{server}}}\"\n")
+    (work / "ssh").chmod(0o755)
+    sh(project, f"git clone -q --bare . {server} && git config core.sshCommand {work}/ssh && "
+                "git remote add origin git@github.com:o/r.git && git fetch -q")
     (work / "gh").mkdir()
     shutil.copy(HERE.parent / "target/release/examples/gh", work / "gh/gh")
     (work / "gh/answers").write_text(json.dumps({"repos/o/r": {"permissions": {"push": True}}, "pr create": URL}))

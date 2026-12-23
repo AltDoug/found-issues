@@ -41,7 +41,8 @@ this computer, say so. Don't work around it.
 
 **Remove.** `claude plugin uninstall found-issues@altdoug-plugins` or
 `codex plugin remove found-issues@altdoug-plugins`. Leave `docs/found-issues.md` in the
-projects: it is the user's data. Settings are in `~/.config/found-issues`.
+projects: it is the user's data. Settings are in `~/.config/found-issues`, on
+Windows in `%APPDATA%`.
 
 ## Another agent, without the plugin
 

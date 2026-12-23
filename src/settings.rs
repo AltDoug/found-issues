@@ -206,7 +206,7 @@ impl Settings {
 
     pub fn describe(&self, list: &str) -> String {
         let usual = |name: &str| match (name, host()) {
-            ("fix-model", Host::Claude) => "auto (now Haiku, and Sonnet for a second try)",
+            ("fix-model", Host::Claude) => "auto (now Sonnet with medium effort)",
             ("check-model", Host::Claude) => "auto (now Opus with high effort)",
             ("fix-model" | "check-model", _) => "auto (the model you use for subagents)",
             ("daily-limit", _) => "3",

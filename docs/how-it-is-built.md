@@ -1,8 +1,8 @@
 # How it is built
 
 One small Rust program does everything that must be exact. It runs no model, no
-test and no code of the project. Only `fix start` and `fix ship` talk to a server,
-through the user's own `git` and `gh`.
+test and no code of the project. Only `fix start`, `fix ship` and `upgrade` talk to
+a server, through the user's own `git` and `gh`.
 
 The session's own agent does the rest: it starts the fix agent and the check agent,
 which are part of the plugin, with the texts that the program gives it. A hook at the

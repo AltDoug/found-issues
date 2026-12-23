@@ -101,7 +101,7 @@ class Way(Fixing):
         (self.root / "src/a.py").write_text("unsaved work of the user\n" + (self.root / "src/a.py").read_text())
         said = self.text("start", ident)
         self.assertIn(f"Reserved {ident}.", said)
-        self.assertIn("agent `found-issues:fixer` with the model `haiku`", said)
+        self.assertIn("agent `found-issues:fixer` with the model `sonnet`", said)
         self.assertIn("prints nothing, should print the total", said)
         self.assertIn(f"cd '{self.copy(ident).as_posix()}' &&", said)
         self.assertNotIn("unsaved", (self.copy(ident) / "src/a.py").read_text())
@@ -119,7 +119,6 @@ class Way(Fixing):
         self.assertEqual("line three", (self.copy(ident, True) / "src/a.py").read_text().split("\n")[2])
         self.ended("checker", f"**FIX {ident}:** the empty list still prints nothing\n\nExpected 0.")
         said = self.text("next", ident)
-        self.assertIn("with the model `sonnet`", said)
         self.assertIn("Expected 0.", said)
         self.work(ident, "Print 0 for an empty list", text="line zero")
         self.ended("fixer", f"DONE {ident}: also for an empty list")
@@ -140,7 +139,7 @@ class Way(Fixing):
             self.fi("fix", "next", ident)
             self.ended("checker", f"FIX {ident}: still wrong, {text}")
             said = self.fi("fix", "next", ident)
-            self.assertEqual(text != "three", "with the model `sonnet`" in said)
+            self.assertEqual(text != "three", "Start the agent `found-issues:fixer`" in said)
             self.assertIn(f"still wrong, {text}", said)
         self.assertIn("stays open", said)
         self.assertFalse(self.copy(ident).exists() or self.copy(ident, True).exists())
@@ -151,7 +150,6 @@ class Way(Fixing):
         self.assertIn("tried before", self.refused("fix", "start", ident, "--auto"))
         # Then the agent knows what was tried, and what was wrong with it.
         said = self.fi("fix", "start", ident)
-        self.assertIn("with the model `sonnet`", said)
         self.assertIn("still wrong, three", said)
         commit, = re.findall(r"git diff HEAD\.\.\.(\w+)", said)
         self.assertIn("\n+three", self.git("diff", f"HEAD...{commit}", cwd=self.copy(ident)))
@@ -474,7 +472,7 @@ class ByItself(Fixing):
 
     def test_settings_are_shown_and_checked(self):
         said = self.fi("settings")
-        for line in ("Auto-fix: off", "Auto-merge: off", "Model for fixes: auto (now Haiku", "Daily limit: 3"):
+        for line in ("Auto-fix: off", "Auto-merge: off", "Model for fixes: auto (now Sonnet", "Daily limit: 3"):
             self.assertIn(line, said)
         self.fi("settings", "check-model", "sonnet", "xhigh")
         self.fi("settings", "auto-fix", "on", "--everywhere")
@@ -503,6 +501,26 @@ class WithoutGitHub(Fixing):
         self.assertIn("line three", (self.root / "src/a.py").read_text())
         self.assertEqual("* main\n", self.git("branch"))
         self.assertEqual(" M docs/found-issues.md\n", self.git("status", "--porcelain"))
+
+    def test_only_the_fix_comes_into_this_branch(self):
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.github(**{"repos/o/r": {"fails": "not signed in"}})
+        # Somebody else publishes, and the user has not pulled it.
+        (self.root / "news.py").write_text("news\n")
+        self.commit("news of somebody else")
+        self.push()
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.fi("fix", "start", ident)
+        self.assertTrue((self.copy(ident) / "news.py").exists())
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: ran it")
+        self.fi("fix", "next", ident)
+        self.fi("fix", "ship", ident, "--apply")
+        self.assertIn("line three", (self.root / "src/a.py").read_text())
+        self.assertFalse((self.root / "news.py").exists())
 
     def test_a_conflict_with_the_users_work_changes_nothing(self):
         ident = self.passed()

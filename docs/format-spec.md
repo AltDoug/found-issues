@@ -65,8 +65,9 @@ by entry: nothing gets lost, and a closed entry stays closed.
 
 ## For scripts
 
-`found-issues list --json --status open` gives the entries as JSON. A line starts an entry if it
-matches this:
+`found-issues list --json --status open` gives the entries as JSON. `id` is the ID of the entry.
+Commands and answers use its beginning. It is worked out from the entry and not in the file.
+A line starts an entry if it matches this:
 
 ```
 ^- \[(open|deferred|fixed)\]( \[!\])? [0-9]{4}-[0-9]{2}-[0-9]{2} 

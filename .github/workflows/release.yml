@@ -56,6 +56,16 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Only the newest version, and only from main
+        run: |
+          git fetch -q origin main
+          newest=$(git show FETCH_HEAD:Cargo.toml | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
+          if [[ $newest != "$VERSION" ]] || ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "::error::main is at $newest now. This run would give people an older plugin."
+            exit 1
+          fi
       - uses: actions/download-artifact@v8
         with:
           pattern: program-*

@@ -50,7 +50,7 @@ class Upgrade(Fixing):
     def test_an_old_command_says_what_to_do_now(self):
         for command, text in (("annotate-pr", "close ID"), ("sync", "close ID"), ("promote", "restore ID"), ("decide", "answer ID"),
                               ("autofix", "settings auto-fix on"), ("install-statusline", "status"),
-                              ("doctor-statusline", "upgrade"), ("install-codex-hooks", "upgrade")):
+                              ("doctor-statusline", "upgrade"), ("setup", "upgrade"), ("install-codex-hooks", "upgrade")):
             said = self.refused(command, "12", "--pick", "x")
             self.assertIn(f"`{command}` belongs to version 3", said)
             self.assertIn(text, said)
