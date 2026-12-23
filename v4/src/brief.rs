@@ -108,6 +108,13 @@ pub fn fixer(work: &Work, settings: &Settings) -> String {
             checker.text
         );
     }
+    if let (1, Some((commit, said))) = (work.round, &work.tried) {
+        usual = "sonnet";
+        text += &format!(
+            "\nAn earlier try did not pass. Take over what is right in it: git diff HEAD...{}\nWhat the check said about it:\n\n{said}\n",
+            &commit[..7]
+        );
+    }
     agent("fixer", usual, settings, work, &text)
 }
 

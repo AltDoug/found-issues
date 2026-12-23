@@ -38,13 +38,14 @@ with the question, the choices and what you would choose.
 
 ## 2. Change it
 
-**Program:** add one case that shows the reported problem to the test file that
-fits best, and cases for other inputs of the same rule (sibling option or branch,
-another accepted form, empty, missing or repeated values). See the reported case
-fail because of the problem. Then correct the cause everywhere it applies, with
-the smallest change. Never change, skip or remove an existing test to get past
-it. While you work, run only the new tests and the closest test file. At the end run
-every existing test file that touches the changed code, once.
+**Program:** add one case that shows the reported problem to the test file that fits
+best, and cases for other inputs of the same rule (sibling option or branch, another
+accepted form, empty, missing or repeated values). See the reported case fail
+because of the problem. Then correct the cause everywhere it applies, also where
+other code relies on what you change, with the smallest change. Never change, skip
+or remove an existing test to get past it. Correct help texts and guides that your
+change makes untrue. While you work, run only the new tests and the closest test
+file. At the end run every existing test file that touches the changed code, once.
 
 **Text:**
 - When a text and the program disagree, find out which one is wrong. Tests,

@@ -12,8 +12,8 @@ it says what 4.0 does, why, and which measurements it rests on.
 | 1. Recording, closing, merging, start text and hooks | here |
 | 2. Fix and check agents, their settings | here |
 | 3. Windows and the other builds | here |
-| 4. Coming from 3.x, help and README | next |
-| 5. All checks again, then a week of real use | |
+| 4. Coming from 3.x, help and README | here. The parts of 3.x go away with the release |
+| 5. All checks again, then a week of real use | next |
 
 ## Try it
 
@@ -70,6 +70,7 @@ host and not only from the session.
 | [`src/settings.rs`](src/settings.rs) | The user's choices |
 | [`src/fix.rs`](src/fix.rs), [`src/brief.rs`](src/brief.rs) | The order of a fix, and the texts for the agents |
 | [`src/work.rs`](src/work.rs) | What is known about one fix: its copies, stage and verdicts |
+| [`src/upgrade.rs`](src/upgrade.rs) | What 3.x left behind, and the message after the update |
 | [`src/ship.rs`](src/ship.rs), [`src/careful.rs`](src/careful.rs) | The pull request, and which changes always wait for the user |
 | [`agents`](agents), [`skills`](skills) | What the two agents and the session are told |
 | [`reader`](reader) | Reads the 3.x line format. Compared with the 3.x reader in [`evals/reader`](../evals/reader) |

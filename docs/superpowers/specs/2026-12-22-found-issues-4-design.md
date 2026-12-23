@@ -264,11 +264,15 @@ settings and the fix steps come on top. It needs no `jq`.
 ## Coming from 3.x
 
 - Same file and same line format. 3.x can still read it after going back.
-- The first run offers to close entries whose fix already merged, in one pull request.
+- The first session says once what is new. `found-issues upgrade` then shows what 3.x left,
+  and changes it after a yes: hooks in Codex, the short command `/fi`, a copied Git hook,
+  and entries whose pull request or commit has already arrived in the default branch.
+- An open entry with the pull request of a 3.x fix isn't fixed a second time.
 - Auto-fix and Auto-merge start off, also where 3.x had them on. Running 3.x jobs are shown.
-- The upgrade removes the 3.x hooks from the user's Codex settings, so that the two
-  versions never run side by side.
-- "Later" (deferred) stays. An existing status line counter keeps working.
+- The 3.x hooks in the user's Codex settings stay until Codex has the new plugin, so that
+  the two versions never run side by side.
+- "Later" (deferred) stays. An existing status line counter keeps working, and commands
+  of 3.x answer with what replaces them.
 
 ## Approaches considered
 

@@ -203,6 +203,9 @@ pub struct Work {
     /// Why somebody has to look before a merge, as soon as one agent says so.
     #[serde(default)]
     pub person: Option<String>,
+    /// A try that did not pass: its last commit, and what the check agent said.
+    #[serde(default)]
+    pub tried: Option<(String, String)>,
     /// The commit that passed.
     pub passed: Option<String>,
     pub url: Option<String>,
@@ -243,6 +246,7 @@ impl Work {
             fixer: None,
             checker: None,
             person: None,
+            tried: None,
             passed: None,
             url: None,
         }
