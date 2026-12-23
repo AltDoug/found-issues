@@ -35,8 +35,10 @@ def suite(root, names, seconds):
                 out[key].append(line[2:])
         return out
 
-    with ThreadPoolExecutor(4) as pool:
-        for part in pool.map(lambda x: one(*x), files.items()):
+    # A long file runs in several parts, each with its own time limit.
+    parts = [(file, wanted[i:i + 20]) for file, wanted in files.items() for i in range(0, len(wanted), 20)]
+    with ThreadPoolExecutor(6) as pool:
+        for part in pool.map(lambda x: one(*x), parts):
             out.update(part)
     return out
 
