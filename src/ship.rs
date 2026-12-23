@@ -377,14 +377,24 @@ fn page(pull: &str) -> Option<String> {
     (plain(owner) && plain(name)).then(|| format!("https://github.com/{repo}/pull/{number}"))
 }
 
-/// What GitHub says about a pull request, given as an address or `owner/name#12`.
-pub fn state(project: &Project, pull: &str) -> Option<String> {
+/// One field of a pull request, given as an address or `owner/name#12`.
+fn field(project: &Project, pull: &str, name: &str, path: &str) -> Option<String> {
     let url = match pull.starts_with("https://") {
         true => pull.to_owned(),
         false => page(pull)?,
     };
-    let args = ["pr", "view", &url, "--json", "state", "--jq", ".state"];
+    let args = ["pr", "view", &url, "--json", name, "--jq", path];
     gh(&project.root, &args, "").ok()
+}
+
+pub fn state(project: &Project, pull: &str) -> Option<String> {
+    field(project, pull, "state", ".state")
+}
+
+/// The commit that a pull request became.
+pub fn merged(project: &Project, pull: &str) -> Option<String> {
+    let commit = field(project, pull, "mergeCommit", ".mergeCommit.oid // empty")?;
+    Some(commit).filter(|commit| !commit.is_empty())
 }
 
 /// A closed pull request that nobody merged. Without an answer: no.

@@ -54,8 +54,11 @@ For a status line: found-issues status [--format segment|plain] [--cwd FOLDER]";
 /// What to do instead of a command of version 3.
 fn before(word: &str) -> Option<&'static str> {
     Some(match word {
-        "sync" | "annotate-pr" | "annotate-commit" | "unannotate" | "resolve" | "promote" => {
+        "sync" | "annotate-pr" | "annotate-commit" | "unannotate" | "resolve" => {
             "An entry closes in the branch of its fix: close ID"
+        }
+        "promote" => {
+            "Entries of a deleted branch come back in the next session, or with: restore ID"
         }
         "defer" => "Now: later ID 'reason'",
         "promote-deferred" => "Now: reopen ID",
