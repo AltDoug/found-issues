@@ -153,7 +153,6 @@ jobs:
               - '.github/workflows/test.yml'
             preview:
               - 'v4/**'
-              - 'evals/tracking/**'
 
   bats:
     needs: changes
@@ -204,7 +203,7 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/reader-build
         run: bash evals/reader/check.bash
 
-      - name: Check local tracking and the three preview packages
+      - name: Check the 4.0 program and its plugin
         if: (needs.changes.outputs.preview == 'true' || needs.changes.outputs.reader == 'true') && runner.os != 'Windows'
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/reader-build

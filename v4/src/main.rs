@@ -1,243 +1,85 @@
-//! Local preview. Only explicit recording and tracking choices write project state.
-mod capture;
-mod context;
-mod doctor;
-mod fix;
+//! Found Issues keeps a project's list of noticed problems. It runs no model,
+//! no test and no code of the project, and it uses no network.
+mod commands;
+mod git;
+mod hook;
+mod kept;
+mod list;
+mod merge;
+mod name;
+mod observe;
 mod project;
-mod reminders;
-mod review;
-mod storage;
-mod upgrade;
+mod settings;
+mod show;
+mod store;
 
-use reader::{ledger, parse::Status, summary};
 use std::env;
 use std::io::{self, Write};
-use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "Found Issues · tracking only
+const HELP: &str = "Found Issues keeps a list of problems that were noticed along the way.
 
-  found-issues                             Show this checkout's open issues
-  found-issues list --path src/reader.py   Show only issues for that file
-  found-issues log 'src/reader.py:4 — expected three rows, got two'
-  found-issues review 3                    Check issue #3 before preparing a patch
-  found-issues review next                 Suggest one ready issue without running tests
-  found-issues fix --help                  Check a proposed fix on private copies
-  found-issues doctor [--codex]            Check setup and legacy permissions
-  found-issues upgrade [--track-only]      Check 3.x work or remember tracking only
+  found-issues                       What is open
+  found-issues list [FILE]           The same for a file or folder. Add --later, --closed or --all
+  found-issues show ID               One entry with everything known about it
+  found-issues log 'path/file:line — what happens, and what should happen'
+                                     Record a problem. The place can also be a file or a topic
+  found-issues close ID ['reason']   It is solved. Use this in the branch of the fix
+  found-issues reopen ID             It is not solved after all
+  found-issues later ID ['2027-01-31' or 'reason']
+  found-issues ask ID 'question'     Only the user can decide this
+  found-issues answer ID 'answer'
+  found-issues merge                 Settle a merge conflict in the list
+  found-issues restore ID            Bring back an entry from a deleted branch, or forget ID
+  found-issues settings              Where the list lives, and how to change that
 
-Use --critical before the log entry for urgent issues. Give a project-relative
-path and a real line. No background calls, automatic edits or publishing.
-Use --page 2 with list for the next five. For scripts, use list --summary
-[--path FILE] [--page N] or list --json [--status
-open|fixed|deferred|all]. The full array is unbounded.";
+Use log --critical for something urgent. The user closes such an entry: close ID --by-user.
+For scripts: found-issues list --json [--status open|deferred|fixed|all]";
 
-#[derive(Default)]
-struct View<'a> {
-    file: Option<&'a str>,
-    status: Option<&'a str>,
-    json: bool,
-    summary: bool,
-    page: Option<usize>,
-}
-
-fn invalid() -> io::Error {
+pub fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        "check arguments with found-issues --help",
+        "unknown command or options. See: found-issues --help",
     )
 }
 
-impl<'a> View<'a> {
-    fn parse(args: &'a [String]) -> io::Result<Self> {
-        let mut v = Self::default();
-        let mut args = args.iter().map(String::as_str);
-        while let Some(arg) = args.next() {
-            match arg {
-                "--json" if !v.json => v.json = true,
-                "--summary" if !v.summary => v.summary = true,
-                "--page" if v.page.is_none() => {
-                    let n = args.next().ok_or_else(invalid)?;
-                    let page = n.parse::<usize>().map_err(|_| invalid())?;
-                    if page == 0 || page.to_string() != n {
-                        return Err(invalid());
-                    }
-                    v.page = Some(page);
-                }
-                "--path" if v.file.is_none() => {
-                    v.file = Some(
-                        args.next()
-                            .filter(|s| !s.starts_with("--"))
-                            .ok_or_else(invalid)?,
-                    )
-                }
-                "--status" if v.status.is_none() => {
-                    v.status = Some(args.next().ok_or_else(invalid)?)
-                }
-                _ if arg.starts_with("--status=") && v.status.is_none() => {
-                    v.status = Some(&arg[9..])
-                }
-                _ if arg.starts_with("--path=") && v.file.is_none() => v.file = Some(&arg[7..]),
-                _ => return Err(invalid()),
-            }
-        }
-        v.file = v.file.map(reader::parse::project_path);
-        if (v.json && (v.summary || v.file.is_some() || v.page.is_some()))
-            || (!v.json && v.status.is_some())
-            || v.file.is_some_and(|p| !project::relative(p))
-        {
-            return Err(invalid());
-        }
-        Ok(v)
-    }
-}
-
-fn show(result: &summary::Summary, page: usize, mut out: impl Write) -> io::Result<()> {
-    if result.open == 0 && result.warnings.is_empty() {
-        writeln!(out, "No open issues.")?;
-    } else {
-        writeln!(
-            out,
-            "{} open · {} need input",
-            result.open, result.needs_input
-        )?;
-    }
-    for item in &result.items {
-        let location = item
-            .path
-            .as_deref()
-            .or(item.label.as_deref())
-            .unwrap_or("Project");
-        let line = item.line.map(|n| format!(":{n}")).unwrap_or_default();
-        let what = item.symptom.as_deref().unwrap_or("(missing description)");
-        let flag = if item.held {
-            " [held]"
-        } else if item.needs_input {
-            " [needs input]"
-        } else if item.critical {
-            " [critical]"
-        } else {
-            ""
-        };
-        writeln!(out, "  #{}{flag} {location}{line} — {what}", item.line_no)?;
-        if let Some(why) = item.blocked {
-            writeln!(out, "    {why}")?;
-        }
-    }
-    if result.omitted > 0 {
-        writeln!(
-            out,
-            "{} more · use --page {} with the same filters.",
-            result.omitted,
-            page + 1
-        )?;
-    }
-    if !result.warnings.is_empty() {
-        writeln!(
-            out,
-            "Incomplete list. Check the ledger for conflicts or unknown statuses."
-        )?;
-    }
-    writeln!(out, "Tracking only. No automatic fixes or merges.")?;
-    if project::flag(Path::new("."), "found-issues.autofix").unwrap_or(false) {
-        let hint = if project::root()
-            .and_then(|root| upgrade::pending(&root))
-            .unwrap_or(false)
-        {
-            " Use upgrade to check existing 3.x work."
-        } else {
-            ""
-        };
-        writeln!(
-            out,
-            "Automatic work stays paused in 4.x. Existing 3.x workers can still run.{hint}"
-        )?;
-    }
-    Ok(())
-}
-
-fn list(view: View, mut out: impl Write) -> io::Result<()> {
-    let filter = match view.status.unwrap_or("open") {
-        "all" => None,
-        value => Some(Status::from_name(value).ok_or_else(invalid)?),
-    };
-    let store = storage::Ledger::locate(Path::new("."), None)?;
-    let mut data = ledger::normalize(store.read()?);
-    if !view.json && data.contains(project::unsafe_character) {
-        data = data.replace(project::unsafe_character, "�");
-    }
-    if view.json {
-        ledger::write_json(&mut out, &data, filter)?;
-    } else {
-        let page = view.page.unwrap_or(1);
-        let matches = project::path_matcher(&store.base);
-        let result = summary::matching(&data, page, review::reason, |name| {
-            view.file
-                .is_none_or(|file| name.is_some_and(|path| matches(path, file)))
-        });
-        if page > 1 && result.items.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "no issues on that page",
-            ));
-        }
-        if !view.summary {
-            return show(&result, page, out);
-        }
-        serde_json::to_writer(&mut out, &result)?;
-    }
-    writeln!(out)
-}
-
-fn run(args: &[String], mut out: impl Write) -> io::Result<()> {
-    match args {
-        [] => list(View::default(), out),
-        [cmd] if cmd == "doctor" => doctor::report(false, out),
-        [cmd] if cmd == "upgrade" => upgrade::report(false, out),
-        [cmd, choice] if cmd == "upgrade" && choice == "--track-only" => upgrade::report(true, out),
-        [cmd, host] if cmd == "doctor" && host == "--codex" => doctor::report(true, out),
-        [cmd] if cmd == "hook" => {
-            context::emit(out);
-            Ok(())
-        }
-        [cmd, option] if cmd == "fix" && option == "--help" => writeln!(out, "{}", fix::HELP),
-        [cmd, rest @ ..] if cmd == "fix" => writeln!(out, "{}", fix::run(rest)?),
-        [cmd, next] if cmd == "review" && next == "next" => {
-            writeln!(out, "{}", review::check(None))
-        }
-        [cmd, number] if cmd == "review" => {
-            let n = number
-                .parse::<usize>()
-                .ok()
-                .filter(|n| *n > 0)
-                .ok_or_else(invalid)?;
-            writeln!(out, "{}", review::check(Some(n)))
-        }
-        [cmd] if matches!(cmd.as_str(), "--help" | "-h" | "help") => writeln!(out, "{HELP}"),
-        [cmd] if cmd == "--version" => writeln!(out, "found-issues {}", env!("CARGO_PKG_VERSION")),
-        [cmd, rest @ ..] if cmd == "list" => list(View::parse(rest)?, out),
-        [cmd, rest @ ..] if cmd == "log" => {
-            let (critical, text) = match rest {
-                [text] => (false, text),
-                [flag, text] if flag == "--critical" => (true, text),
-                _ => return Err(invalid()),
-            };
-            writeln!(out, "{}", capture::record(critical, text)?)
-        }
+fn run(args: &[String]) -> io::Result<String> {
+    let words: Vec<_> = args.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        [] => show::list(&[]),
+        ["list", ..] => show::list(&args[1..]),
+        ["show", _, ..] => show::show(&args[1..]),
+        ["log", "--critical", text] | ["log", text, "--critical"] => commands::log(true, text),
+        ["log", text] if !text.starts_with("--") => commands::log(false, text),
+        ["close", _, ..] => commands::close(&args[1..]),
+        ["reopen", id] => commands::reopen(id),
+        ["later", id] => commands::later(id, None),
+        ["later", id, why] => commands::later(id, Some(why)),
+        ["ask", id, question] => commands::ask(id, question),
+        ["answer", id, answer] => commands::answer(id, answer),
+        ["merge"] => commands::merge(),
+        ["restore", id] => commands::restore(id, false),
+        ["forget", id] => commands::restore(id, true),
+        ["settings", ..] => commands::settings(&args[1..]),
+        ["help" | "--help" | "-h", ..] | [_, "--help" | "-h"] => Ok(HELP.into()),
+        ["version" | "--version"] => Ok(format!("found-issues {}", env!("CARGO_PKG_VERSION"))),
         _ => Err(invalid()),
     }
 }
 
 fn main() -> ExitCode {
-    let args = env::args_os()
+    let args: Result<Vec<_>, _> = env::args_os()
         .skip(1)
-        .map(|s| s.into_string().map_err(|_| invalid()))
-        .collect::<io::Result<Vec<_>>>();
-    let mut out = io::BufWriter::new(io::stdout().lock());
-    match args
-        .and_then(|a| run(&a, &mut out))
-        .and_then(|()| out.flush())
-    {
+        .map(|arg| arg.into_string())
+        .collect();
+    if let Ok([first, rest @ ..]) = args.as_deref() {
+        if first == "hook" {
+            hook::run(rest.first().map(String::as_str), io::stdout().lock());
+            return ExitCode::SUCCESS;
+        }
+    }
+    let result = args.map_err(|_| invalid()).and_then(|args| run(&args));
+    match result.and_then(|answer| writeln!(io::stdout().lock(), "{}", answer.trim_end())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(e) => {

@@ -41,8 +41,8 @@ line merges.
 
 For the current 3.x plugin, check that Bash, Git and `jq` are on your PATH.
 Run `jq --version` first. If it fails, install jq before setup. GitHub PR
-features also need an authenticated `gh`. The [4.0 development preview](v4/README.md)
-is separate and does not replace this installation.
+features also need an authenticated `gh`. The next version, [4.0](v4/README.md), is in
+development and does not replace this installation.
 
 ### Claude Code
 

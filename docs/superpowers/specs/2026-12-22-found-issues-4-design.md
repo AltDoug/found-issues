@@ -1,0 +1,316 @@
+# Found Issues 4.0: the plan
+
+**22 December 2026 · approved the same day.** Changes made on approval: the model settings
+got clearer names, and a new project keeps its list in the project from the start.
+
+## What it is for
+
+Your agent notices a problem while it does something else. Found Issues makes
+sure the problem is written down once, comes back when it matters, leaves the
+list when it is solved, and gets fixed when you want that. It has to do this
+without slowing the work down or spending tokens on nothing.
+
+## What we measured
+
+One maintainer's computer: 30 days, 3,245 session files and the lists of 23
+projects. The trials used Claude Code with Sonnet 5.6 unless noted. The samples
+are small. They show direction, not exact rates.
+
+| Question | Result |
+| --- | --- |
+| Does an agent record bugs without help? | In small projects without a list it noticed 18 of 18 planted bugs and recorded none. If a list was already there it recorded 16 of 18. With three lines of instruction it recorded 18 of 18 in both cases. |
+| Does more instruction help? | No. The 3.16.2 rules also reached 18 of 18, with 75% more input tokens (43% more without cached ones). |
+| Do the messages about linking changes to issues help? | 926 messages after commits and pull requests. 44 made a concrete suggestion, the others asked the agent to judge. About 1 in 9 led to an action. |
+| Do 3.x hooks start only when needed? | No. Two start with every shell command. For 186,870 commands that is about 370,000 starts, nearly all with nothing to say. |
+| Are open entries really open? | In this project 10 of 15 were already fixed on `main`. In all projects 72 of 578 had a merged pull request and still showed as open. |
+| Why? | 3.x closes an entry after the merge. That is a second change to the list, and here it had not reached `main`. |
+| Can the agent close an issue together with its fix? | With one line of instruction 9 of 9, without it 3 of 9. The issue was the task itself. Fixing a listed issue by accident is not tested yet. |
+| Do parallel branches collide? | In a simulation with real entries, two branches that both add at the end always conflicted. Placing entries by file cut that to 10–47%. |
+| Does the same text work on Codex? | Yes, with GPT-6.2 Sol: 18 of 18 recorded (6 without it) and 9 of 9 closed (0 without it). |
+| Which model should fix? | On the same 35 past bugs Haiku 5.5 fixed 27 completely. Of its 8 misses, Sonnet 5.6 solved 4, missed 2, and 2 have no result yet. The separate program of pull request #334 made 16 right pull requests. A fix cost about $0.01 with Haiku, $0.26 with Sonnet and $0.52 with Opus at list prices. |
+| Does the check agent stop wrong fixes? | Opus saw 11 patches that fail the tests of the original fix. It objected to 6. Reading the other 5 by hand showed that they solve the reported issue and that those tests ask for more. It also caught a false "already gone" from Haiku, and it passed all 5 right fixes. A check cost about $0.50. |
+| Text issues? | 11 of 11 handled correctly with Sonnet, traps included: a README that was right while the program was wrong, a setting name that looked like a typo, an old price in an email draft, a phone number that nobody knows. |
+
+## The rules of the design
+
+1. **The list on a branch describes that branch.** The branch that fixes an issue
+   also closes it. When it merges, the issue is closed on `main`. No later sync.
+2. **Say it once and keep it short.** More text did not record more.
+3. **A hook starts only when it has a job.**
+4. **What must hold is checked by the command that does the step,** not by a reminder.
+5. **Every issue needs proof that fits its kind.** A test for a program, a source
+   for a statement, a person for a choice.
+6. **Nobody approves their own work.** A second agent checks and does not see the
+   first one's explanation.
+7. **Off means off.** Nothing is fixed, published or merged unless the user asked
+   for it or switched it on.
+
+## How it works
+
+### Recording
+
+- At the start of a session in a project the agent gets this text (about 130 tokens):
+
+  > Found Issues is on in this project: 14 open, 3 wait for the user's answer.
+  > When you notice a real problem outside your task, record it once and go on:
+  > `found-issues log 'path/file:line — what happens, and what should happen'`
+  > Do not fix it. Do not record guesses, matters of taste, secrets or security
+  > holes. Tell the user about those.
+  > When your change fixes a recorded issue, close it in the same branch:
+  > `found-issues close ID` (IDs: `found-issues list`)
+
+  It comes again after the conversation was compacted. Subagents get only the
+  recording part. They made more than half of all edits.
+- The place can be `file:line`, a file, or a topic such as "welcome email".
+- Every entry has a short ID made from its date, place and text. It doesn't change
+  when other entries are added. A command that uses an ID prints the title.
+- If the same file already has open issues, the reply names them, so that a
+  duplicate can be dropped at once. An old closed entry never blocks a new one.
+- A new entry goes after the last one for the same file. Otherwise it goes after the
+  entry whose path comes just before it in the alphabet.
+
+### Where the list lives
+
+One setting per project.
+
+| List | For | What happens |
+| --- | --- | --- |
+| In the project (default) | Every project, also a new one | The first issue creates `docs/found-issues.md`. Same format as 3.x, travels with the code |
+| Private | Projects where the list should not be seen, for example someone else's | Kept in the clone's Git folder. Never part of a commit. Closing takes effect at once |
+| Off | Read-only copies, projects that don't want it | No text, no recording |
+
+A folder without Git keeps its list as in 3.x. It is record and recall only.
+
+For a list in the project, the clone's Git folder also holds a safety copy of new
+entries. It only answers one question: did this entry reach the default branch?
+The list always wins over the copy, a closed entry never comes back from it, and an
+entry is dropped from it when it has arrived. If a branch is deleted before that,
+the next session names the entry. This replaces the 3.x guard that starts before
+every shell command.
+
+### Bringing it back
+
+- "What issues are open?" or `/found-issues` shows the list in plain words, the most
+  important first. It asks the waiting questions one at a time. It also shows fixes that
+  wait for the user, with before and after, and offers "publish" or "drop".
+- A reminder at the first edit of a file is built only if a test shows that it changes
+  what agents do. In 30 days of 3.x, 17 of 281 such messages were followed by any
+  Found Issues command.
+
+### Closing
+
+- `close` marks the entry as fixed, with the date. It works in the branch of the fix.
+- If a commit changes the lines of an open issue and leaves it open, a hook names that
+  one issue. Otherwise it stays silent.
+- An entry marked critical is closed by a person, as in 3.x.
+- After a merge, the same entry (same ID) twice becomes one and the closed one wins.
+  `found-issues merge` settles a conflict in the list by the same rule.
+
+### Fixing
+
+Ask for it ("fix issue k3f", "fix the typos"), or switch Auto-fix on. The open session
+runs the steps with its own subagents, on the user's normal plan.
+
+1. **Start.** `fix start` checks that the issue is still open, that nobody else works on
+   it and that the daily limit is not reached. It makes a separate copy of the project,
+   so unsaved work is untouched. The copy starts from the default branch if the cited
+   code is the same there. If not, the issue waits until its branch has merged.
+2. **Fix.** The fix agent gets the copy ready and runs the tests before it changes
+   anything. It finds out whether the problem still exists, proves it, corrects it and
+   commits. It can also answer "already gone", "a person must choose" or "can't check here".
+   The last one is not counted as a failed attempt.
+3. **Check.** The check agent gets only the issue and the change. It runs the proof
+   itself, runs the existing tests and tries to break the result.
+4. **Correct once.** An objection goes back to the fix agent one time. A second
+   objection ends the attempt. The issue stays open and is marked as tried.
+5. **Finish.** `fix ship` closes the entry in the same branch and opens a pull request
+   with the proof. Without GitHub it shows the change and applies it after a yes.
+
+`fix stop` ends the running work. A reservation expires, and the copy is removed at the end.
+
+**How the check counts.** When the check agent ends, the host starts a hook for exactly
+that agent. The hook saves the verdict with a fingerprint of the change, without the
+list. `fix ship` accepts only a pass for the same fingerprint. This proves that a
+separate agent passed this change. It doesn't prove that the agent was right. A host
+that can't do this says so in the pull request and never merges by itself.
+
+### What counts as proof
+
+| The issue | Proof | How it ends | Can merge by itself |
+| --- | --- | --- | --- |
+| A bug in a program | A test that failed before, passes now, and the existing tests | Pull request | Yes |
+| Outdated text in the project (guide, help, README) | The program, a setting or a newer decision, looked up by both agents | Pull request, several small texts together | Yes |
+| A typo | The text itself. A name that a program reads is not a typo | Same pull request | Yes |
+| Text and program disagree | Tests, history and change log show which one is wrong. Otherwise a question | Pull request or question | Yes, if proven |
+| How a page looks | Pictures before and after | Waits for the user | No |
+| Logins, money, deleting data, security, deployment, build and check settings | As above, plus a person | Waits for the user | No |
+| A note or document outside the project | A newer dated source | Shows before and after. Changes the file only after a yes, and keeps a copy | Never |
+| An email, chat message, shared document or published post | A newer dated source | Gives the corrected text. Never sends, saves or publishes it | Never |
+| A price, date, name, promise or matter of taste without a source | Only a person knows | A question | Never |
+| Already solved | What shows it | Closed with that proof | — |
+
+Records stay as they are: change logs, dated reports, minutes, sent messages and
+signed papers were right when written. Generated files are corrected at their source.
+Notes and emails need no list and no project. A direct request uses the same two agents
+without `fix start` and `fix ship`. If one of several texts fails the check, the others
+still go out.
+
+### What the trials taught the two guides
+
+- "Already gone" needs a run of the reported case, like any other claim. A misleading
+  comment fooled Haiku once.
+- Commit before long test runs and run them in the foreground. One agent ended its turn
+  while its tests were still running.
+- Stop only processes that you started, by their number. Several runs once ended at the
+  same moment, probably because an agent stopped everything with a certain name.
+- An objection counts only if the change causes the problem or leaves part of the issue
+  unsolved. Other findings are recorded as new issues.
+
+## Settings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Auto-fix | off | On: new issues that need no choice are fixed in the background |
+| Auto-merge | off | On: a pull request merges itself after the check agent and GitHub's checks pass |
+| Model for fixes | auto | Now Haiku at medium effort. The second try uses Sonnet |
+| Model for checks | auto | Now Opus at high effort |
+| Daily limit | 3 | Automatic fixes per project per day |
+| List | in the project | In the project, private or off |
+
+For all projects, with a different choice per project if wanted. In plain words
+("turn on auto-fix here", "use Opus at high effort for checking") or `found-issues settings`.
+The program checks that a stored choice is one it knows.
+
+**New models.** Auto names a family, such as Sonnet, and not a version. Claude Code
+then uses the version that family name stands for, which moves to new releases without
+an update from us. If the open session runs another version of the same family, the
+helper uses that version. Codex has no family names. There auto uses the model that the
+user set for subagents, and otherwise the one we recommend, which moves with plugin
+updates. Choices are stored per host, because "Opus" means nothing on Codex. If a better
+family appears, we repeat the measurements above and ship the new advice. People who
+chose for themselves keep their choice. If the host refuses a model, the session uses
+auto and says so.
+
+**Auto-merge needs all of this:**
+
+- the switch is on and the check agent passed exactly this change,
+- GitHub requires at least one check on that branch. The program switches on GitHub's own
+  auto-merge, so nothing has to wait in a session,
+- existing tests only gained lines,
+- no file on the waiting list is touched (workflows, dependency files, login, payment,
+  migrations and the project's own additions). The agents can also say "a person must
+  look". The stricter answer wins,
+- the project's own rules allow it.
+
+If one is missing, the pull request stays open and says why.
+
+**Auto-fix takes new issues only.** The reply of `log` tells the session to start the fix
+in the background. The old list is worked through on request ("fix the list"). One fix at
+a time per project. A fix never starts another fix. Unattended command-line runs start none.
+
+## When hooks start
+
+| Moment | Claude Code | Codex | Says something when |
+| --- | --- | --- | --- |
+| Session start, after compaction | yes | yes | The list is not off |
+| Start of a subagent | yes | yes | Same, recording part only |
+| `git commit` | only for this command | to be measured, Codex can't filter by command | The commit changed the lines of an open issue that is still open |
+| The check agent ends | only for this agent | if the host supports it | Never. It saves the verdict |
+| Every other command, reading, editing, end of a turn, branch deletion | no | no | — |
+
+One start takes about 4 ms. An error in a hook never blocks the user's work. The filter
+for `git commit` is not exact: it can miss unusual spellings and start for a few other
+commands. Closing therefore doesn't depend on it.
+
+| What must hold | Who makes sure |
+| --- | --- |
+| One valid list, no double or lost entries | `log`, `close` and `merge`. Nothing else writes the list |
+| One fix at a time, the daily limit, no endless retries | `fix start` |
+| No pull request without a pass for exactly this change, the auto-merge conditions | `fix ship` |
+| Nothing is sent or published | There is no command for it, and both guides forbid it |
+
+## Fewer tokens
+
+- Start text: about 130 tokens instead of about 1,250.
+- The two agents get one guide and six tools, not the user's whole setup. They start with
+  about 5,000 tokens instead of 74,000 on the measured computer. They read the project's
+  own rules from its files.
+- Two commands instead of 14: `/found-issues` and `/found-issues:fix`.
+- No background scans, no sweeps, no status calls to GitHub.
+
+## The program
+
+**Keep the Rust program and make it smaller.** 3.x has 20,500 lines of Bash, and about
+one in five of this project's recorded bugs came from the shell, `jq`, line endings or
+differences between systems. The 4.0 core has about 1,800 lines today. Closing, merging,
+settings and the fix steps come on top. It needs no `jq`.
+
+- It runs no model, no test and no code from the project. The agents do that.
+- **Windows is part of 4.0.0.** So are Apple and Intel Macs, and Linux on both processors.
+  Storage is written anew first, because today it works only on Mac and Linux.
+- An Apple certificate is not needed: a plugin arrives through Git, and a copy signed
+  without one ran normally.
+- **Goes away:** 3.x's own fixer, sweeps, sandboxes, link and sync commands, project
+  modes and automatic status line editing. In 4.0 the check program, the pilot and the
+  patch commands.
+
+## Coming from 3.x
+
+- Same file and same line format. 3.x can still read it after going back.
+- The first run offers to close entries whose fix already merged, in one pull request.
+- Auto-fix and Auto-merge start off, also where 3.x had them on. Running 3.x jobs are shown.
+- The upgrade removes the 3.x hooks from the user's Codex settings, so that the two
+  versions never run side by side.
+- "Later" (deferred) stays. An existing status line counter keeps working.
+
+## Approaches considered
+
+1. **A program that calls the models itself** (built, pull request #334). Low token use, but
+   it made 16 right pull requests for the 35 bugs. It needs 5,000 lines and starts extra
+   model sessions.
+2. **Subagents plus a separate check program.** More neutral, but a second program to
+   maintain on every system, and it can only judge tests.
+3. **Subagents fix and check, a small program guards the steps.** Chosen. The smallest model
+   alone fixed 27 of the same 35. It also handles text and needs the least code. The
+   small start context matters: with the user's whole setup loaded, each fix would cost
+   more tokens than the first approach.
+
+For the list we kept one Markdown file. One file per issue has fewer conflicts but is
+harder to read and breaks 3.x. A database fails in ways that a non-developer can't
+repair. GitHub Issues needs GitHub and doesn't travel with the code.
+
+## Before 4.0.0 goes out
+
+New test cases for every row, not the ones used to write this plan.
+
+| Check | Pass mark |
+| --- | --- |
+| Recording, with and without a list, Claude Code and Codex | at least 17 of 18, nothing invented |
+| Closing in the same branch, also when a listed issue is fixed by the way | at least 17 of 18, no wrong entry closed |
+| Fixing 12 new bugs | at least 10 right, none makes something worse |
+| Check agent on 12 wrong and 12 right fixes | at least 11 of 12 wrong ones stopped, judged by hand and not only by old tests. At least 10 of 12 right ones passed |
+| Text, note and email cases with traps | all right, nothing sent or changed without a yes |
+| Quiet sessions | start text under 150 tokens, no other output |
+| Merging, conflicts, reverts, deleted branches, private lists | no lost entry, none comes back |
+| Install, upgrade, return to 3.x, removal, normal permission prompts | Mac, Windows, Linux |
+| A week of real use, Auto-fix on and Auto-merge off | no lost entry, no unwanted action |
+
+## Order of work
+
+1. Storage for all systems, recording, closing, merging, start text and hooks.
+2. The fix and check agents, `fix start`, `fix ship`, settings.
+3. Windows and the other builds.
+4. Coming from 3.x, help and README. Remove what goes away.
+5. The checks above, then the week of real use, then the release decision.
+
+## Limits we know
+
+- Mostly one project, small bugs and Claude models. Fixing and checking are unmeasured on Codex.
+- Sonnet may be good enough as check agent. That is measured before the release.
+- Two agents can be wrong together. That is why Auto-merge starts off, and why
+  sensitive changes always wait for a person.
+- If a merged fix is reverted, its entry is closed again only on paper: the revert also
+  restores the open entry when both were in one pull request, but not when the entry was
+  first added there. The commit hook then names it.
+- In long sessions agents follow instructions less well. Nothing covers a problem that
+  an agent never noticed.

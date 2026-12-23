@@ -69,8 +69,8 @@ pub fn find(start: &Path, confined: bool) -> io::Result<Option<PathBuf>> {
 
 #[derive(Default, Serialize)]
 pub struct Warnings {
-    unknown_statuses: usize,
-    conflicts: usize,
+    pub unknown_statuses: usize,
+    pub conflicts: usize,
 }
 
 impl Warnings {
