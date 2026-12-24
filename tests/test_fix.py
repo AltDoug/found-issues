@@ -204,7 +204,7 @@ class Way(Fixing):
         self.git("push", "-q", "origin", branch)
         self.ended("fixer", f"DONE {ident}: 12 as in the last letter")
         self.fi("fix", "next", ident)
-        self.ended("checker", f"ASK {ident}: 10 or 12 dollars? If 12, it can go out as it is.")
+        self.ended("checker", f"**ASK {ident}:**\n\n10 or 12 dollars? If 12, it can go out as it is.\n\nPERSON: a price")
         said = self.fi("fix", "next", ident)
         self.assertIn("the change is kept", said)
         self.assertIn("The question: 10 or 12 dollars?", said)
@@ -451,6 +451,7 @@ class ByItself(Fixing):
         self.assertIn(f"found-issues fix start {ident} --auto", said)
         self.assertNotIn("Auto-fix", self.fi("log", "src/a.py:20 — urgent", "--critical"))
         self.assertIn("in the background", self.fi("fix", "start", ident, "--auto"))
+        self.assertIn("there is nothing to do", self.refused("fix", "start", ident, "--auto"))
         # One at a time, never from inside a fix, and not without a person.
         self.assertIn(f"Auto-fix takes it later: {ident} is being fixed", self.fi("log", "src/b.py:3 — three"))
         self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:4 — four", cwd=self.copy(ident)))
@@ -473,6 +474,24 @@ class ByItself(Fixing):
         self.fi("fix", "start", ident, "--auto")
         self.log("src/b.py:3 — two")
         self.assertNotIn("waits now", self.hook("SessionStart"))
+
+    def test_an_interrupted_fix_gets_one_more_turn(self):
+        self.fi("settings", "auto-fix", "on")
+        ident = self.log("src/a.py:3 — one")
+        self.commit("list")
+        for more in (True, False):
+            self.fi("fix", "start", ident, "--auto")
+            self.age(ident)
+            text = self.hook("SessionStart")
+            self.assertFalse(self.copy(ident).exists())
+            (self.assertIn if more else self.assertNotIn)(f"fix start {ident} --auto", text)
+
+    def test_a_missing_name_leaves_the_line_alone(self):
+        self.fi("settings", "auto-fix", "on")
+        ident = self.log("src/a.py:3 — one")
+        for word in ("", ident[:2], "zzzz"):
+            self.refused("fix", "start", word)
+        self.assertIn(f"fix start {ident} --auto", self.hook("SessionStart"))
 
     def test_two_sessions_start_only_one_automatic_fix(self):
         self.fi("settings", "auto-fix", "on")
@@ -1002,16 +1021,24 @@ class Shipping(Fixing):
         self.assertIn(f"[solved in {URL}]", self.fi())
         # It closes here when the fix has arrived.
         self.git("push", "-q", "origin", f"{branch}:main")
+        self.git("fetch", "-q")
+        self.assertIn(f"[solved in {URL}]", self.fi())
+        self.git("merge", "-q", "--no-edit", "origin/main")
+        # Only looking changes nothing. A change of the list takes it along.
+        self.hook("SessionStart")
+        self.assertIn(f"[solved in {URL}]", self.fi())
+        self.assertEqual("", self.git("status", "--porcelain"))
+        self.log("A page — a wrong word")
         said = self.fi()
         self.assertNotIn(ident, said)
         self.assertIn(other, said)
         self.assertRegex(self.list.read_text(), rf"\[fixed\].* prints nothing .*{URL}")
 
-    def solved(self, ident, file, number, text="line three", meanwhile=None):
+    def solved(self, ident, file, number, text="line three", meanwhile=None, more=()):
         """One of several fixes at the same time, up to its pull request."""
         url = f"https://github.com/o/r/pull/{number}"
         self.answer(pr_create=url)
-        self.fi("fix", "start", ident)
+        self.fi("fix", "start", ident, *more)
         self.work(ident, file=file, text=text)
         if meanwhile:
             meanwhile()
@@ -1066,12 +1093,17 @@ class Shipping(Fixing):
                 # Another change of the same file, so only the message says that the fix is there.
                 self.elsewhere("src/b.py")
                 self.merged(second, 20 + known)
-                self.commit("mine")
+                self.git("fetch", "-q")
+                self.assertIn("2 open" if known else "1 open", self.hook("SessionStart"))
+                if not known:
+                    self.commit("mine")
+                # On a clean list the session changed nothing, so nothing stops this.
                 self.git("pull", "-q", "--no-rebase", "--no-edit", "--prune", "origin", "main", ok=known)
                 if not known:
                     # The first one has come to where the other one still waits.
                     self.fi("merge")
                     self.commit("merge")
+                self.fi("close", self.log(f"A page — solved already, {known}"))
                 closed = self.fi("list", "--closed")
                 for ident in (one, other):
                     self.assertIn(ident, closed)
@@ -1090,6 +1122,46 @@ class Shipping(Fixing):
         said, _ = self.solved(third, "src/b.py", 3, meanwhile=lambda: self.elsewhere("src/b.py", 3))
         self.assertIn("It changes the same lines as main in src/b.py.", said)
         self.assertNotIn("pull/1 in", said)
+
+    def test_a_branch_without_the_fix_keeps_the_entry(self):
+        self.github()
+        ids = [self.log(f"src/c.py:{line} — line {line}") for line in (3, 5)]
+        self.commit("list")
+        self.push()
+        branches = [self.solved(ident, file, number)[1]
+                    for ident, file, number in zip(ids, ("src/a.py", "src/b.py"), (1, 2))]
+        self.git("switch", "-qc", "feature")
+        for number, branch in enumerate(branches, 1):
+            self.merged(branch, number)
+        self.git("fetch", "-q")
+        self.log("tests — something else")
+        self.assertIn(f"{ids[1]}  [solved in https://github.com/o/r/pull/2]", self.fi("list"))
+        self.commit("more")
+        self.git("merge", "-q", "--no-edit", "origin/main")
+        self.log("tests — one more")
+        self.assertIn(ids[1], self.fi("list", "--closed"))
+
+    def test_a_merged_pull_request_is_in_nobodys_way(self):
+        self.github()
+        self.fi("settings", "auto-fix", "on")
+        one, two = self.log("src/a.py:3 — one"), self.log("src/a.py:9 — two")
+        self.commit("list")
+        self.push()
+        _, branch = self.solved(one, "src/a.py", 1)
+        self.answer(pr_view="OPEN")
+        self.assertIn("not merged yet", self.refused("fix", "start", two, "--auto"))
+        # GitHub keeps the branch, the commit has a text of its own, and somebody
+        # else changes the same file.
+        clone = self.others()
+        self.git("merge", "-q", "--squash", branch, cwd=clone)
+        self.git("checkout", "-q", "HEAD", "--", "docs", cwd=clone)
+        path = clone / "src/a.py"
+        path.write_text(path.read_text() + "more\n")
+        self.commit("A text of its own", cwd=clone)
+        self.git("push", "-q", cwd=clone)
+        self.answer(pr_view="MERGED", pr_view_mergeCommit=self.git("rev-parse", "HEAD", cwd=clone).strip())
+        said, _ = self.solved(two, "src/a.py", 2, "something else", more=["--auto"])
+        self.assertNotIn("same lines", said)
 
     def test_a_failure_on_the_way_loses_nothing(self):
         self.github()

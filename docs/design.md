@@ -130,7 +130,8 @@ runs the steps with its own subagents, on the user's normal plan.
    A private list, or one that the default branch doesn't have yet, stays out of the
    pull request. So does an entry whose line would collide with another open pull
    request, because then the user could merge only one of them. Such an entry closes
-   when the change has arrived. If two fixes change the same lines of the project, the
+   when the change has arrived in the branch, with the next change of the list there. A
+   session that only looks never changes a committed list, because that stops a pull. If two fixes change the same lines of the project, the
    session tells the user.
 
 `fix stop` ends the running work. A reservation expires, and the copy is removed at the end.

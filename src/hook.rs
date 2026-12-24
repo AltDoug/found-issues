@@ -31,7 +31,7 @@ fn start(project: &Project, name: &str, whole: bool) -> io::Result<Option<String
         return Ok(None);
     }
     if whole {
-        fix::close_arrived(project);
+        fix::close_arrived(project, false);
     }
     let data = store::read(&project.list)?;
     let list = List::read(&data);

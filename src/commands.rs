@@ -7,7 +7,7 @@ use crate::observe::observation;
 use crate::project::Project;
 use crate::settings::{self, Home};
 use crate::work::{self, Stage};
-use crate::{invalid, kept, store};
+use crate::{fix, invalid, kept, store};
 use reader::parse::Status;
 use std::env;
 use std::io;
@@ -91,6 +91,7 @@ pub fn log(critical: bool, wait: bool, text: &str) -> io::Result<String> {
     let project = open_here()?;
     let cwd = crate::project::real(&env::current_dir()?)?;
     let seen = observation(&project, &cwd, text)?;
+    fix::close_arrived(&project, true);
     let new = !project.exists();
     let today = today();
     let flag = if critical { " [!]" } else { "" };
@@ -255,6 +256,7 @@ pub fn close(args: &[String]) -> io::Result<String> {
     if !project.exists() {
         return Err(no_entry(&project, ids[0]));
     }
+    fix::close_arrived(&project, true);
     close_in(&project, &ids, reason, by_user)
 }
 

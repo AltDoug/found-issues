@@ -19,7 +19,10 @@ fn main() -> io::Result<()> {
         Some("api") => args.last().cloned().unwrap_or_default(),
         _ => args[..args.len().min(2)].join(" "),
     };
-    match &answers[&key] {
+    // A merged pull request has a commit. Not every test needs it.
+    let commit = args.iter().any(|arg| arg == "mergeCommit");
+    let commit = commit.then(|| &answers["pr view mergeCommit"]);
+    match commit.filter(|it| !it.is_null()).unwrap_or(&answers[&key]) {
         Value::Null => {
             eprintln!("HTTP 404: Not Found ({key})");
             process::exit(1)

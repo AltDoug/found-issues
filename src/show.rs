@@ -58,7 +58,7 @@ pub fn list(args: &[String]) -> io::Result<String> {
     if project.home == Home::Off {
         return Ok("Found Issues is off in this project.".into());
     }
-    fix::close_arrived(&project);
+    fix::close_arrived(&project, false);
     let data = store::read(&project.list)?;
     let list = List::read(&data);
     let today = today();

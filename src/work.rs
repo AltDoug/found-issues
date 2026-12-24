@@ -5,6 +5,7 @@ use crate::list::Row;
 use crate::name::me;
 use crate::project::{slashes, Project};
 use crate::store;
+use crate::turn;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -125,7 +126,21 @@ impl Answer {
     /// If an issue has several verdicts, the one that asks for more work counts.
     pub fn read(text: &str, ids: &[String]) -> Self {
         let mut words: BTreeMap<String, (Word, String)> = BTreeMap::new();
-        for (word, id, more) in text.lines().filter_map(|line| verdict(line, ids)) {
+        let lines: Vec<_> = text.lines().collect();
+        for (at, line) in lines.iter().enumerate() {
+            let Some((word, id, mut more)) = verdict(line, ids) else {
+                continue;
+            };
+            if more.is_empty() {
+                // It can stand below its heading.
+                let mut below = lines[at + 1..]
+                    .iter()
+                    .filter(|line| !line.trim().is_empty());
+                let next = below.next().map_or("", |line| line.trim());
+                let other = verdict(next, ids).is_some();
+                let other = other || HEADINGS.iter().any(|name| heading(next, name).is_some());
+                more = if other { "" } else { next };
+            }
             match words.get(id) {
                 Some((known, _)) if *known >= word => (),
                 _ => {
@@ -219,6 +234,9 @@ pub struct Work {
     /// The commit that passed.
     pub passed: Option<String>,
     pub url: Option<String>,
+    /// The commit that GitHub made of it, if somebody asked.
+    #[serde(default)]
+    pub merged: Option<String>,
     /// Closing the entry in the pull request would collide with another one.
     #[serde(default)]
     pub stays: bool,
@@ -262,6 +280,7 @@ impl Work {
             tried: None,
             passed: None,
             url: None,
+            merged: None,
             stays: false,
         }
     }
@@ -432,7 +451,11 @@ impl Work {
     /// only the message can tell.
     pub fn is_in(&self, project: &Project, branch: &str) -> bool {
         let range = format!("{}..{branch}", self.base);
-        if self.is_named_in(project, &range) {
+        let known = |commit: &String| {
+            let args = ["merge-base", "--is-ancestor", commit, branch];
+            git(&project.root, &args).is_ok()
+        };
+        if self.merged.as_ref().is_some_and(known) || self.is_named_in(project, &range) {
             return true;
         }
         let args = [
@@ -551,7 +574,7 @@ pub fn shared(project: &Project) -> io::Result<&Path> {
 }
 
 /// Everything on its way in this clone, also what expired.
-fn stored(project: &Project) -> Vec<Work> {
+pub fn stored(project: &Project) -> Vec<Work> {
     let Some(shared) = &project.shared else {
         return Vec::new();
     };
@@ -568,7 +591,9 @@ pub fn all(project: &Project) -> Vec<Work> {
     all.retain(|work| {
         if work.expired() {
             work.clean(project, true);
-            let _ = work.delete(project);
+            if work.delete(project).is_ok() && work.auto {
+                turn::again(project, &work.ids);
+            }
         }
         !work.expired()
     });

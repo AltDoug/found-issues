@@ -25,6 +25,8 @@ pub struct Turns {
     fixes: usize,
     /// What the agents noticed next to their issue on this day.
     noticed: Vec<String>,
+    /// Issues whose fix was interrupted today. They get one more turn.
+    again: Vec<String>,
     /// New issues that nobody has started yet, the oldest first.
     line: Vec<String>,
 }
@@ -87,7 +89,8 @@ pub fn allowed(settings: &Settings) -> io::Result<()> {
 /// Two sessions can get here together. Look and reserve in one step.
 pub fn take(project: &Project, settings: &Settings, work: &Work) -> io::Result<()> {
     Turns::change(project, |turns| {
-        if let Some(why) = turns.held(settings, &work::all(project)) {
+        // Cleaning up would need this same file.
+        if let Some(why) = turns.held(settings, &work::stored(project)) {
             return Err(refuse(why));
         }
         turns.fixes += 1;
@@ -117,12 +120,30 @@ pub fn wait(project: &Project, ids: &[&String]) {
     });
 }
 
+/// Nobody went on with this fix. It isn't the fault of the issues, but one that
+/// always ends the session must not go on for ever.
+pub fn again(project: &Project, ids: &[String]) {
+    let _ = Turns::change(project, |turns| {
+        for id in ids {
+            if !turns.again.contains(id) && !turns.line.contains(id) {
+                turns.again.push(id.clone());
+                turns.line.push(id.clone());
+            }
+        }
+        Ok(())
+    });
+}
+
 /// Somebody starts these now. If that is refused for good, nobody hears of
 /// them again.
 pub fn leave(project: &Project, words: &[&str]) {
     let _ = Turns::change(project, |turns| {
-        let named = |id: &String| words.iter().any(|word| id.starts_with(word));
-        turns.line.retain(|id| !named(id));
+        for word in words.iter().filter(|word| word.len() > 3) {
+            let mut named = turns.line.iter().filter(|id| id.starts_with(word));
+            if let (Some(id), None) = (named.next().cloned(), named.next()) {
+                turns.line.retain(|other| *other != id);
+            }
+        }
         Ok(())
     });
 }
@@ -171,16 +192,21 @@ fn blocks(project: &Project, work: &Work, row: &Row) -> bool {
     same && work.stage == Stage::Shipped && !fix::arrived(project, work)
 }
 
-/// A pull request that the user has turned down holds nothing up any more. This
-/// asks GitHub.
+/// A pull request that is merged or turned down holds nothing up any more. This
+/// asks GitHub, and only about those that matter now.
 pub fn settle(project: &Project, rows: &[&Row]) {
     for mut work in work::all(project) {
-        let blocks = rows.iter().any(|row| blocks(project, &work, row));
-        let url = work.url.as_deref().filter(|_| blocks);
-        if url.is_some_and(|url| ship::rejected(project, url)) {
-            work.stage = Stage::Failed;
-            let _ = work.save(project);
+        let open = work.stage == Stage::Shipped && work.merged.is_none();
+        let matters = || work.stays || rows.iter().any(|row| blocks(project, &work, row));
+        let Some(url) = work.url.clone().filter(|_| open && matters()) else {
+            continue;
+        };
+        match ship::state(project, &url).as_deref() {
+            Some("CLOSED") => work.stage = Stage::Failed,
+            Some("MERGED") => work.merged = ship::merged(project, &url),
+            _ => continue,
         }
+        let _ = work.save(project);
     }
 }
 

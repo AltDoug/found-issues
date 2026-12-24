@@ -80,14 +80,11 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
     } else {
         said.push("It waits for the user to merge it.".into());
     }
-    for (branch, name) in others(&project, &work) {
-        let files = git::collisions(&project.root, &head, &branch);
-        if !files.is_empty() {
-            let files = files.join(", ");
-            said.push(format!(
-                "It changes the same lines as {name} in {files}. Tell the user: they can't merge it before somebody has brought both together."
-            ));
-        }
+    for (name, files) in others(&project, &work, &head) {
+        let files = files.join(", ");
+        said.push(format!(
+            "It changes the same lines as {name} in {files}. Tell the user: they can't merge it before somebody has brought both together."
+        ));
     }
     said.extend(leave(&project, &work, &url)?);
     work.clean(&project, true);
@@ -170,13 +167,13 @@ fn reason(work: &Work, id: &str) -> Option<String> {
     (*word == Word::Gone).then(|| more.clone())
 }
 
-/// What this change will meet: the branch that it goes to, and our other pull
-/// requests. The commit, and what people call it.
-fn others(project: &Project, work: &Work) -> Vec<(String, String)> {
+/// What this commit can't be merged with as it is, and in which files: the
+/// branch that it goes to, and our other open pull requests.
+fn others(project: &Project, work: &Work, last: &str) -> Vec<(String, Vec<String>)> {
     let mut others = vec![(work.target.clone(), work.target.clone())];
     for other in work::all(project) {
-        if let (Stage::Shipped, Some(url)) = (other.stage, other.url) {
-            others.push((other.branch, url));
+        if other.stage == Stage::Shipped && !crate::fix::arrived(project, &other) {
+            others.extend(other.url.map(|url| (other.branch, url)));
         }
     }
     others.retain(|(branch, _)| *branch != work.branch);
@@ -184,9 +181,17 @@ fn others(project: &Project, work: &Work) -> Vec<(String, String)> {
         let branch = format!("refs/remotes/origin/{branch}");
         let there = ["rev-parse", "--verify", "--quiet", &branch];
         let commit = git(&project.root, &there).ok()?;
-        Some((commit, name))
+        let files = git::collisions(&project.root, last, &commit);
+        Some((name, files))
     };
-    others.into_iter().filter_map(known).collect()
+    let over = |name: &str| {
+        let state = name.starts_with("https://").then(|| state(project, name));
+        matches!(state.flatten().as_deref(), Some("CLOSED" | "MERGED"))
+    };
+    let known = others.into_iter().filter_map(known);
+    known
+        .filter(|(name, files)| !files.is_empty() && !over(name))
+        .collect()
 }
 
 /// The entry and the fix travel together. Whatever else the branch did to the
@@ -210,8 +215,8 @@ fn close_in_branch(project: &Project, work: &mut Work) -> io::Result<()> {
         &data,
         &format!("Close {} in the list of issues", work.all()),
     )?;
-    let mut others = others(project, work).into_iter();
-    let stays = others.any(|(other, _)| git::collisions(root, &last, &other).contains(&list));
+    let mut others = others(project, work, &last).into_iter();
+    let stays = others.any(|(_, files)| files.contains(&list));
     if stays {
         last = with(&before, "Leave the list of issues as it was")?;
     }
@@ -234,7 +239,7 @@ fn leave(project: &Project, work: &Work, url: &str) -> io::Result<Vec<String>> {
                     said.push(closed.unwrap_or_else(|e| e.to_string()));
                 }
                 None => said.push(format!(
-                    "{} stays open until {url} is merged. It closes by itself then.",
+                    "{} stays open until {url} is merged. It closes by itself after that.",
                     &id[..4]
                 )),
             }

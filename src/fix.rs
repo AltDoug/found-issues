@@ -188,6 +188,7 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
         );
         refuse(format!("{why}. Auto-fix takes this issue later"))
     };
+    let (target, base) = base(&project)?;
     if auto {
         turn::settle(&project, &rows);
         let running = work::all(&project);
@@ -196,7 +197,6 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
             return Err(later(why));
         }
     }
-    let (target, base) = base(&project)?;
     let known = project.list_in_git().map(|path| format!("{base}:{path}"));
     let known = known.and_then(|name| git(&project.root, &["show", &name]).ok());
     let known = known.unwrap_or_default();
@@ -223,13 +223,20 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
         tried.filter(|(commit, _)| git(&project.root, &["cat-file", "-e", commit]).is_ok());
     // Nothing can refuse the new try any more, so forget the old ones.
     let again = |old: &&Work| rows.iter().any(|row| old.ids.contains(&row.id));
-    for old in running.iter().filter(again) {
+    let old: Vec<_> = running.iter().filter(again).collect();
+    for old in &old {
         old.delete(&project)?;
     }
-    if auto {
-        turn::take(&project, &settings, &work).map_err(|e| later(e.to_string()))?;
-    } else {
-        work.claim(&project)?;
+    let taken = match auto {
+        true => turn::take(&project, &settings, &work).map_err(|e| later(e.to_string())),
+        false => work.claim(&project),
+    };
+    if let Err(e) = taken {
+        // Another session was faster. What an earlier try left is still needed.
+        for old in &old {
+            let _ = old.claim(&project);
+        }
+        return Err(e);
     }
     if let Err(e) = copy(&project, &work) {
         work.clean(&project, true);
@@ -252,7 +259,7 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
 pub fn arrived(project: &Project, work: &Work) -> bool {
     let branches = Branches::read(project).map(|branches| branches.default);
     let mut branches = branches.unwrap_or_default().into_iter();
-    let Some((list, _)) = work.travels(project) else {
+    let Some((list, _)) = work.travels(project).filter(|_| work.merged.is_none()) else {
         return branches.any(|branch| work.is_in(project, &branch));
     };
     let lists =
@@ -288,6 +295,11 @@ fn free(project: &Project, running: &[Work], row: &Row, auto: bool) -> io::Resul
                 return Err(refuse(format!("{id} is already solved in {url}")));
             }
             (Stage::Failed | Stage::Shipped | Stage::Asked, _) => (),
+            _ if auto => {
+                return Err(refuse(format!(
+                    "another session is fixing {id} right now, so there is nothing to do"
+                )))
+            }
             _ => {
                 return Err(refuse(format!(
                     "{id} is being fixed right now. Its next step: {0} fix next {1}. To give it up: {0} fix stop {1}",
@@ -573,7 +585,10 @@ impl Step<'_> {
         }
         let here = self.here()?;
         let begun = self.work.clone();
-        for (id, question) in choice.into_iter().chain(with(&claims, Word::Ask)) {
+        for (id, mut question) in choice.into_iter().chain(with(&claims, Word::Ask)) {
+            if question.is_empty() {
+                question = "an agent says that a person has to decide this, but not what".into();
+            }
             self.lines.push(commands::ask_in(&here, &id, &question)?);
             self.lines.push(format!("The question: {question}"));
             self.work.drop(&id);
@@ -717,12 +732,28 @@ pub fn state(work: &Work) -> String {
     }
 }
 
+/// Whether the list has changes that no commit has yet. A private one is in no
+/// commit at all.
+fn changed(project: &Project) -> bool {
+    let Some(list) = project.list_in_git() else {
+        return true;
+    };
+    let args = ["status", "--porcelain", "--", &list];
+    git(&project.root, &args).is_ok_and(|said| !said.is_empty())
+}
+
 /// Entries that didn't travel with their pull request close when it has arrived.
-pub fn close_arrived(project: &Project) {
+/// A list in the project belongs to its branch, so the fix has to be there. Only
+/// looking must not change a committed list, because that stops the next pull.
+pub fn close_arrived(project: &Project, writes: bool) {
     for work in work::all(project) {
         let ours = work.list == project.list_in_git();
         let open = work.stage == Stage::Shipped && ours && work.travels(project).is_none();
-        if !open || !arrived(project, &work) {
+        let there = || match work.list {
+            Some(_) => work.is_in(project, "HEAD"),
+            None => arrived(project, &work),
+        };
+        if !open || !there() || !(writes || changed(project)) {
             continue;
         }
         // Somebody merged it, also if it is critical.
