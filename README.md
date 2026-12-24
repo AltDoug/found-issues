@@ -105,27 +105,7 @@ or switch it off for a project.
 Update the plugin. Your lists stay as they are. The first session says what is new and
 offers to tidy up. [What is different](help.md#coming-from-version-3).
 
-<details>
-<summary>Going back to version 3</summary>
-
-Version 3 can read the lists that version 4 wrote. It stays where it is and gets no
-more changes.
-
-```bash
-claude plugin uninstall found-issues@altdoug-plugins
-claude plugin marketplace add AltDoug/claude-plugins@v3
-claude plugin install found-issues@found-issues-3
-```
-
-```bash
-codex plugin remove found-issues@altdoug-plugins
-codex plugin marketplace add AltDoug/claude-plugins --ref v3
-codex plugin add found-issues@found-issues-3
-```
-
-Its [documents](https://github.com/AltDoug/found-issues/tree/v3.16.2) are at its last version.
-
-</details>
+Version 3 ended with [3.16.2](https://github.com/AltDoug/found-issues/tree/v3.16.2).
 
 ## Update and remove
 

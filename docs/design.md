@@ -123,6 +123,8 @@ runs the steps with its own subagents, on the user's normal plan.
    itself, runs the existing tests and tries to break the result.
 4. **Correct.** An objection goes back to the fix agent, at most twice. A third
    objection ends the attempt. The issue stays open and is marked as tried.
+   If the check agent has a question for the user, the change is kept and the next start
+   goes on from it.
 5. **Finish.** `fix ship` closes the entry in the same branch and opens a pull request
    with the proof. Without GitHub it shows the change and applies it after a yes.
    A private list, or one that the default branch doesn't have yet, stays out of the
@@ -319,7 +321,7 @@ New test cases for every row, not the ones used to write this plan. Measured on
 | Quiet sessions | start text under 150 tokens, no other output | met | met |
 | Merging, conflicts, reverts, deleted branches, private lists | no lost entry, none comes back | met, in the tests of the program | the same program |
 | Install, upgrade, return to 3.x, removal, normal permission prompts | Mac, Windows, Linux | met, with the programs that GitHub built | met |
-| A week of real use, Auto-fix on and Auto-merge off | no lost entry, no unwanted action | open | open |
+| Real use, Auto-fix on and Auto-merge off | no lost entry, no unwanted action | met on the first day (5) | open (5) |
 
 1. One short of the mark. The three objections were true but rare: a leap day in a year
    without one, a limit of zero, and a control character. Such an objection costs a
@@ -333,6 +335,11 @@ New test cases for every row, not the ones used to write this plan. Measured on
    a test that goes through internal parts. Reading and running them showed that they solve
    what was reported. A bug cost about $0.90 and $1.80 at list prices and usually took three
    to six minutes.
+5. A week was planned. On 2026-12-23, after one day in two projects on one Mac, the owner
+   decided to release and to correct on the way. That day brought four pull requests or
+   questions out of four automatic fixes, and these corrections: issues wait in line, a new
+   session goes on with them, neighbours in the list no longer block each other's pull
+   request, and a change survives a question about it. Codex was in use for a few sessions only.
 
 **Which models.** On 24 earlier bugs with both agents, Sonnet solved 20 for $0.82 each.
 Haiku with Sonnet for corrections solved 17 for $0.98 each, because it needed more
@@ -350,7 +357,7 @@ small objection away. With two, and guides that were a little clearer, it was
 2. The fix and check agents, `fix start`, `fix ship`, settings.
 3. Windows and the other builds.
 4. Coming from 3.x, help and README. Remove what goes away.
-5. The checks above, then the week of real use, then the release decision.
+5. The checks above, a first day of real use, the release.
 
 ## Limits we know
 

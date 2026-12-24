@@ -107,8 +107,7 @@ pub fn fixer(work: &Work, settings: &Settings) -> String {
     }
     if let (1, Some((commit, said))) = (work.round, &work.tried) {
         text += &format!(
-            "\nAn earlier try did not pass. Take over what is right in it: git diff HEAD...{}\nWhat the check said about it:\n\n{said}\n",
-            commit
+            "\nThere is an earlier try, which did not pass or needed the user's answer first. Take over what is right in it, all of it if it fits that answer: git diff HEAD...{commit}\nWhat the check said about it:\n\n{said}\n",
         );
     }
     agent("fixer", "sonnet", settings, work, &text)

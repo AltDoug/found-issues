@@ -2,7 +2,7 @@
 
 What changed for people who use Found Issues, newest first.
 
-## [4.0.0] - 2026-12-31
+## [4.0.0] - 2026-12-23
 
 Written anew as one small program with two helper agents.
 

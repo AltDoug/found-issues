@@ -2,6 +2,7 @@
 //! Kept in the shared Git folder, so every session of this clone sees it.
 use crate::git::{git, git_exact};
 use crate::list::Row;
+use crate::name::me;
 use crate::project::{slashes, Project};
 use crate::store;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,8 @@ pub enum Stage {
     Passed,
     Shipped,
     Failed,
+    /// There is a change, but the user has to answer something first.
+    Asked,
 }
 
 /// How an agent's answer about one issue begins.
@@ -286,6 +289,12 @@ impl Work {
     pub fn all(&self) -> String {
         let short: Vec<_> = self.ids.iter().map(|id| &id[..4]).collect();
         short.join(", ")
+    }
+
+    /// The command for another try.
+    pub fn again(&self) -> String {
+        let auto = if self.auto { " --auto" } else { "" };
+        format!("{} fix start {}{auto}", me(), self.all().replace(',', ""))
     }
 
     /// The copies are gone and the first issue may be free again.

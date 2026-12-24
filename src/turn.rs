@@ -216,7 +216,10 @@ pub fn line<'l, 'a>(project: &Project, list: &'l List<'a>, all: &[Work]) -> Vec<
     if !settings.is_some_and(|settings| settings.on("auto-fix")) {
         return Vec::new();
     }
-    let tried = |id: &String| all.iter().any(|work| work.ids.contains(id));
+    let tried = |id: &String| {
+        let mut works = all.iter().filter(|work| work.stage != Stage::Asked);
+        works.any(|work| work.ids.contains(id))
+    };
     let line = Turns::load(project).line;
     let ids = line.iter().filter(|id| !tried(id));
     ids.filter_map(|id| list.rows.iter().find(|row| row.id == *id))

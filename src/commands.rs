@@ -6,7 +6,8 @@ use crate::name::me;
 use crate::observe::observation;
 use crate::project::Project;
 use crate::settings::{self, Home};
-use crate::{invalid, kept, store, work};
+use crate::work::{self, Stage};
+use crate::{invalid, kept, store};
 use reader::parse::Status;
 use std::env;
 use std::io;
@@ -456,13 +457,20 @@ pub fn ask_in(project: &Project, word: &str, question: &str) -> io::Result<Strin
 
 pub fn answer(word: &str, answer: &str) -> io::Result<String> {
     let answer = said(answer)?;
-    edit_one(word, "Answered", not_closed, |row| {
+    let done = edit_one(word, "Answered", not_closed, |row| {
         mark(
             row.entry.raw,
             row.entry.status,
             &["decide", "decided", "hold"],
             &[("decided", &answer)],
         )
+    })?;
+    let begun = work::here().and_then(|project| work::find(&project, word));
+    Ok(match begun {
+        Ok(work) if work.stage == Stage::Asked => {
+            format!("{done}\nIts fix has begun and can go on: {}", work.again())
+        }
+        _ => done,
     })
 }
 

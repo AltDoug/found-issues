@@ -287,7 +287,7 @@ fn free(project: &Project, running: &[Work], row: &Row, auto: bool) -> io::Resul
             (Stage::Shipped, Some(url)) if !ship::rejected(project, url) => {
                 return Err(refuse(format!("{id} is already solved in {url}")));
             }
-            (Stage::Failed | Stage::Shipped, _) => (),
+            (Stage::Failed | Stage::Shipped | Stage::Asked, _) => (),
             _ => {
                 return Err(refuse(format!(
                     "{id} is being fixed right now. Its next step: {0} fix next {1}. To give it up: {0} fix stop {1}",
@@ -572,15 +572,23 @@ impl Step<'_> {
             return Ok(());
         }
         let here = self.here()?;
+        let begun = self.work.clone();
         for (id, question) in choice.into_iter().chain(with(&claims, Word::Ask)) {
             self.lines.push(commands::ask_in(&here, &id, &question)?);
             self.lines.push(format!("The question: {question}"));
             self.work.drop(&id);
         }
         if changed && self.work.ids.is_empty() {
-            self.lines.push(
-                "What the agent tried is not published and gone. Start again when the user has answered.".into(),
-            );
+            // Often the answer is that the change is right as it is.
+            self.end(true)?;
+            self.work = begun;
+            self.work.tried = Some((head, answer.text));
+            self.work.stage = Stage::Asked;
+            self.lines.push(format!(
+                "Nothing is published, and the change is kept. When the user has answered, go on from it: {}",
+                self.work.again()
+            ));
+            return self.work.save(self.project);
         }
         if !changed {
             for (id, why) in with(&claims, Word::Gone) {
@@ -705,6 +713,7 @@ pub fn state(work: &Work) -> String {
         (Stage::Shipped, Some(url)) => format!("[solved in {url}]"),
         (Stage::Shipped, None) => "[solved]".into(),
         (Stage::Failed, _) => "[tried without success]".into(),
+        (Stage::Asked, _) => "[begun, goes on after the user's answer]".into(),
     }
 }
 
@@ -735,7 +744,7 @@ pub fn states(project: &Project, list: &List) -> BTreeMap<String, String> {
             let mut rows = list.rows.iter();
             rows.any(|row| row.id == *id && row.entry.status == Status::Fixed)
         };
-        let over = || work.stage == Stage::Failed || work.old() || arrived(project, &work);
+        let over = || work.stage != Stage::Shipped || work.old() || arrived(project, &work);
         if !work.running() && work.ids.iter().all(closed) && over() {
             let _ = work.delete(project);
             continue;
