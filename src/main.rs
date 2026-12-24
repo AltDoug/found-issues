@@ -17,6 +17,7 @@ mod settings;
 mod ship;
 mod show;
 mod store;
+mod turn;
 mod upgrade;
 mod work;
 

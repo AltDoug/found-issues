@@ -33,7 +33,7 @@ Say what you want, for example “turn on Auto-fix here” or “use Opus for th
 
 | Setting | At first | What it does |
 | --- | --- | --- |
-| Auto-fix | off | New issues that need no choice are fixed in the background, one at a time. The old list waits until you ask |
+| Auto-fix | off | New issues that need no choice are fixed in the background, one at a time. The others wait in line. The old list waits until you ask |
 | Auto-merge | off | A pull request merges itself after the check agent and GitHub's own checks have passed |
 | Model for fixes | auto | auto takes Sonnet. Or a model and effort of your choice |
 | Model for checks | auto | auto takes Opus at high effort |

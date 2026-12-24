@@ -2,6 +2,7 @@
 feature: Fix an issue
 sources:
   - src/fix.rs
+  - src/turn.rs
   - src/work.rs
   - src/ship.rs
   - src/brief.rs
@@ -12,7 +13,7 @@ sources:
   - skills/fix.md
 proven: 2026-12-23
 proven-hash: b497d2ca30d1
-proven-sources: e1bbede79388
+proven-sources: 6c416ff65614
 ---
 
 ## What it is

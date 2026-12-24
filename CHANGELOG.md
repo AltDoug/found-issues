@@ -10,8 +10,9 @@ Written anew as one small program with two helper agents.
 - **A fix agent and a check agent.** Say “fix the one about …” and get a pull request. The
   check agent didn't write the change and tries to break it. It works for bugs, tests, typos,
   outdated documents, and for an email or a note that you paste.
-- **Two switches, both off at first.** Auto-fix solves new issues in the background.
-  Auto-merge merges a pull request after the check agent and GitHub's checks have passed.
+- **Two switches, both off at first.** Auto-fix solves new issues in the background, one
+  after the other. Auto-merge merges a pull request after the check agent and GitHub's
+  checks have passed.
 - **You choose the models** for fixes and checks, or leave it on auto.
 - **Windows, Mac and Linux** without Bash, `jq` or anything else to install besides Git.
 - **Private lists, or none.** Per project or everywhere.

@@ -6,15 +6,14 @@ use crate::kept::Branches;
 use crate::list::{List, Row};
 use crate::name::me;
 use crate::project::{slashes, Project};
-use crate::settings::{unattended, Home, Settings};
+use crate::settings::Settings;
 use crate::work::{self, Answer, Stage, Word, Work};
-use crate::{brief, invalid, ship, store};
+use crate::{brief, invalid, ship, store, turn};
 use reader::parse::Status;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 /// The first one and two corrections.
@@ -35,11 +34,20 @@ pub fn run(args: &[String]) -> io::Result<String> {
     match (words.as_slice(), auto, apply) {
         ([], false, false) => status(),
         (["start", ids @ ..], _, false) if !ids.is_empty() => start(ids, auto),
-        (["next", id], false, false) => next(id, None),
-        (["next", id, word, text], false, false) => next(id, Some((word, text))),
-        (["ship", id], false, _) => ship::ship(id, apply),
+        (["next", id], false, false) => next(id, None).map(and_then),
+        (["next", id, word, text], false, false) => next(id, Some((word, text))).map(and_then),
+        (["ship", id], false, _) => ship::ship(id, apply).map(and_then),
         (["stop", id], false, false) => stop(id),
         _ => Err(invalid()),
+    }
+}
+
+/// Automatic fixes go one by one.
+fn and_then(said: String) -> String {
+    let project = Project::find(Path::new(".")).ok();
+    match project.and_then(|project| turn::next(&project)) {
+        Some(more) => format!("{said}\n{more}"),
+        None => said,
     }
 }
 
@@ -127,8 +135,9 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
     let settings = Settings::load(Some(shared))?;
     let running = work::all(&project);
     if auto {
-        allowed(&settings, &running)?;
+        turn::allowed(&settings)?;
     }
+    turn::leave(&project, ids);
     let data = store::read(&project.list)?;
     let list = List::read(&data);
     let mut rows: Vec<&Row> = Vec::new();
@@ -139,9 +148,9 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
         free(&project, &running, row, auto)?;
         let earlier = running.iter().find(|work| work.ids.contains(&row.id));
         tried = tried.or(earlier.and_then(|work| work.tried.clone()));
-        if let Some(why) = auto.then(|| waits(&project, &running, row)).flatten() {
+        if auto && turn::noticed(&project, row) {
             return Err(refuse(format!(
-                "{} is not fixed by itself: {why}. The user decides",
+                "{} is not fixed by itself: a fix agent noticed it, and a fix never starts another fix. The user decides",
                 list.short(row)
             )));
         }
@@ -154,6 +163,19 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
         }
         if !rows.iter().any(|other| other.id == row.id) {
             rows.push(row);
+        }
+    }
+    let later = |why: String| {
+        turn::wait(
+            &project,
+            &rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
+        );
+        refuse(format!("{why}. Auto-fix takes this issue later"))
+    };
+    if auto {
+        let held = |row: &&Row| turn::held(&project, &settings, &running, row);
+        if let Some(why) = rows.iter().find_map(held) {
+            return Err(later(why));
         }
     }
     let (target, base) = base(&project)?;
@@ -187,12 +209,7 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
         old.delete(&project)?;
     }
     if auto {
-        // Two sessions can get here together. Look and reserve in one step.
-        Today::change(&project, |today| {
-            allowed(&settings, &work::all(&project))?;
-            today.count(settings.daily())?;
-            work.claim(&project)
-        })?;
+        turn::take(&project, &settings, &work).map_err(|e| later(e.to_string()))?;
     } else {
         work.claim(&project)?;
     }
@@ -200,10 +217,7 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
         work.clean(&project, true);
         let _ = work.delete(&project);
         if auto {
-            let _ = Today::change(&project, |today| {
-                today.fixes = today.fixes.saturating_sub(1);
-                Ok(())
-            });
+            turn::give_back(&project);
         }
         return Err(e);
     }
@@ -215,49 +229,9 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
     ))
 }
 
-/// What an automatic fix needs on top.
-fn allowed(settings: &Settings, running: &[Work]) -> io::Result<()> {
-    if !settings.on("auto-fix") {
-        return Err(refuse("Auto-fix is off in this project".into()));
-    }
-    if unattended() {
-        return Err(refuse(
-            "nobody is here to look after an automatic fix".into(),
-        ));
-    }
-    let busy = |work: &&Work| work.running() && !work.stale();
-    match running.iter().find(busy) {
-        Some(work) => Err(refuse(format!(
-            "{} is being fixed. One at a time",
-            work.all()
-        ))),
-        None => Ok(()),
-    }
-}
-
-/// Why an issue waits for the user although Auto-fix is on.
-fn waits(project: &Project, all: &[Work], row: &Row) -> Option<String> {
-    let file = row.entry.summary_path?;
-    let inside = project.base.join(file);
-    let inside = slashes(inside.strip_prefix(&project.root).ok()?);
-    let noticed = Today::load(project).noticed;
-    if noticed.iter().any(|text| text.contains(file)) {
-        return Some("a fix agent noticed it, and a fix never starts another fix".into());
-    }
-    all.iter().find_map(|work| {
-        let open = work.stage == Stage::Shipped && work.changes(&inside);
-        (open && !arrived(project, work)).then(|| {
-            format!(
-                "the change for {} is in the same file and not merged yet",
-                work.all()
-            )
-        })
-    })
-}
-
 /// Whether the default branch has this fix, as far as this clone knows. The
 /// closed entries say so. With a private list the changed files have to.
-fn arrived(project: &Project, work: &Work) -> bool {
+pub fn arrived(project: &Project, work: &Work) -> bool {
     let branches = Branches::read(project).map(|branches| branches.default);
     let mut branches = branches.unwrap_or_default().into_iter();
     let Some((list, _)) = work.travels(project) else {
@@ -323,63 +297,6 @@ fn free(project: &Project, running: &[Work], row: &Row, auto: bool) -> io::Resul
                 .trim_start_matches("refs/remotes/")
         ))),
         None => Ok(()),
-    }
-}
-
-/// What counts for one day only.
-#[derive(Default, Deserialize, Serialize)]
-struct Today {
-    day: String,
-    /// Automatic fixes.
-    fixes: usize,
-    /// What the agents noticed next to their issue.
-    noticed: Vec<String>,
-}
-
-impl Today {
-    fn read(text: &str) -> Self {
-        let known: Self = serde_json::from_str(text).unwrap_or_default();
-        let day = commands::today();
-        match known.day == day {
-            true => known,
-            false => Self {
-                day,
-                ..Self::default()
-            },
-        }
-    }
-
-    /// Why no more automatic fixes begin today.
-    fn full(&self, limit: Option<usize>) -> Option<String> {
-        let limit = limit.filter(|limit| self.fixes >= *limit)?;
-        Some(format!(
-            "the daily limit of {limit} for automatic fixes is reached. The issue stays in the list. The user can change the limit in the settings"
-        ))
-    }
-
-    fn count(&mut self, limit: Option<usize>) -> io::Result<()> {
-        if let Some(why) = self.full(limit) {
-            return Err(refuse(why));
-        }
-        self.fixes += 1;
-        Ok(())
-    }
-
-    fn load(project: &Project) -> Self {
-        let text = Self::file(project).and_then(|path| store::read(&path));
-        Self::read(&text.unwrap_or_default())
-    }
-
-    fn file(project: &Project) -> io::Result<PathBuf> {
-        Ok(work::shared(project)?.join("found-issues/today.json"))
-    }
-
-    fn change(project: &Project, edit: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
-        store::update(&Self::file(project)?, "", |old| {
-            let mut today = Self::read(old);
-            edit(&mut today)?;
-            Ok((serde_json::to_string(&today)?, ()))
-        })
     }
 }
 
@@ -675,10 +592,7 @@ impl Step<'_> {
         let seen = answers.into_iter().flatten().filter_map(Answer::also_seen);
         let seen: Vec<_> = seen.map(str::to_owned).collect();
         if !seen.is_empty() {
-            let _ = Today::change(self.project, |today| {
-                today.noticed.extend(seen.iter().cloned());
-                Ok(())
-            });
+            turn::notice(self.project, &seen);
             self.lines.push(format!(
                 "The agents also noticed this. Record what is real and new with `{} log`:\n{}",
                 me(),
@@ -893,27 +807,4 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
     }
     work.save(&project)?;
     Ok(more)
-}
-
-/// What `log` adds if new issues are fixed by themselves.
-pub fn offer(project: &Project, id: &str, raw: &str) -> Option<String> {
-    let settings = Settings::load(project.shared.as_deref()).ok()?;
-    let row = Row::parse(raw)?;
-    let all = work::all(project);
-    let fits = project.home != Home::Off
-        && project.shared.is_some()
-        && !row.entry.critical
-        && !work::is_copy(&project.root)
-        && allowed(&settings, &all).is_ok()
-        && waits(project, &all, &row).is_none();
-    if !fits {
-        return None;
-    }
-    Some(match Today::load(project).full(settings.daily()) {
-        Some(why) => format!("Auto-fix is on, but {why}."),
-        None => format!(
-            "Auto-fix is on. In the main session, start it now and go on with your work: {} fix start {id} --auto\nIn a subagent, name {id} in your report instead.",
-            me()
-        ),
-    })
 }

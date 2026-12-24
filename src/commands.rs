@@ -174,7 +174,7 @@ pub fn log(critical: bool, text: &str) -> io::Result<String> {
         }
         _ => (),
     }
-    if let Some(offer) = crate::fix::offer(&project, &id, &raw) {
+    if let Some(offer) = crate::turn::offer(&project, &id, &raw) {
         answer += &format!("\n{offer}");
     }
     Ok(answer)

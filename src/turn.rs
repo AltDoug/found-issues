@@ -1,0 +1,241 @@
+//! Auto-fix: how many new issues are fixed by themselves today, and which one
+//! comes next. One at a time, so the others wait in line.
+
+use crate::commands::{self, title};
+use crate::fix::refuse;
+use crate::list::{List, Row};
+use crate::name::me;
+use crate::project::{slashes, Project};
+use crate::settings::{unattended, Home, Settings};
+use crate::work::{self, Stage, Work};
+use crate::{fix, store};
+use reader::parse::Status;
+use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::PathBuf;
+
+/// No more than this many wait in line.
+const LINE: usize = 100;
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Turns {
+    day: String,
+    /// Automatic fixes of this day.
+    fixes: usize,
+    /// What the agents noticed next to their issue on this day.
+    noticed: Vec<String>,
+    /// New issues that nobody has started yet, the oldest first.
+    line: Vec<String>,
+}
+
+impl Turns {
+    fn read(text: &str) -> Self {
+        let known: Self = serde_json::from_str(text).unwrap_or_default();
+        let day = commands::today();
+        match known.day == day {
+            true => known,
+            false => Self {
+                day,
+                line: known.line,
+                ..Self::default()
+            },
+        }
+    }
+
+    fn load(project: &Project) -> Self {
+        let text = Self::file(project).and_then(|path| store::read(&path));
+        Self::read(&text.unwrap_or_default())
+    }
+
+    fn file(project: &Project) -> io::Result<PathBuf> {
+        Ok(work::shared(project)?.join("found-issues/today.json"))
+    }
+
+    fn change(project: &Project, edit: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
+        store::update(&Self::file(project)?, "", |old| {
+            let mut turns = Self::read(old);
+            edit(&mut turns)?;
+            Ok((serde_json::to_string(&turns)?, ()))
+        })
+    }
+
+    /// Why nothing can begin right now.
+    fn held(&self, settings: &Settings, all: &[Work]) -> Option<String> {
+        let busy = |work: &&Work| work.running() && !work.stale();
+        if let Some(work) = all.iter().find(busy) {
+            return Some(format!("{} is being fixed. One at a time", work.all()));
+        }
+        let limit = settings.daily().filter(|limit| self.fixes >= *limit)?;
+        Some(format!("the daily limit of {limit} for automatic fixes is reached. The user can change it in the settings"))
+    }
+}
+
+/// Auto-fix is on, and somebody is there.
+pub fn allowed(settings: &Settings) -> io::Result<()> {
+    if !settings.on("auto-fix") {
+        return Err(refuse("Auto-fix is off in this project".into()));
+    }
+    if unattended() {
+        return Err(refuse(
+            "nobody is here to look after an automatic fix".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Two sessions can get here together. Look and reserve in one step.
+pub fn take(project: &Project, settings: &Settings, work: &Work) -> io::Result<()> {
+    Turns::change(project, |turns| {
+        if let Some(why) = turns.held(settings, &work::all(project)) {
+            return Err(refuse(why));
+        }
+        turns.fixes += 1;
+        work.claim(project)
+    })
+}
+
+/// It did not begin after all.
+pub fn give_back(project: &Project) {
+    let _ = Turns::change(project, |turns| {
+        turns.fixes = turns.fixes.saturating_sub(1);
+        Ok(())
+    });
+}
+
+/// They get in line, unless they are there already.
+pub fn wait(project: &Project, ids: &[&String]) {
+    let _ = Turns::change(project, |turns| {
+        for id in ids {
+            if !turns.line.contains(id) {
+                turns.line.push((*id).clone());
+            }
+        }
+        let more = turns.line.len().saturating_sub(LINE);
+        turns.line.drain(..more);
+        Ok(())
+    });
+}
+
+/// Somebody starts these now. If that is refused for good, nobody hears of
+/// them again.
+pub fn leave(project: &Project, words: &[&str]) {
+    let _ = Turns::change(project, |turns| {
+        let named = |id: &String| words.iter().any(|word| id.starts_with(word));
+        turns.line.retain(|id| !named(id));
+        Ok(())
+    });
+}
+
+/// A fix never starts another fix, so these wait for the user.
+pub fn notice(project: &Project, seen: &[String]) {
+    let _ = Turns::change(project, |turns| {
+        turns.noticed.extend(seen.iter().cloned());
+        Ok(())
+    });
+}
+
+pub fn noticed(project: &Project, row: &Row) -> bool {
+    let file = row.entry.summary_path;
+    let seen = Turns::load(project).noticed;
+    file.is_some_and(|file| seen.iter().any(|text| text.contains(file)))
+}
+
+/// Why an issue can't begin although Auto-fix is on: another one has its turn,
+/// the day is full, or an earlier change of the same file is not merged yet.
+pub fn held(project: &Project, settings: &Settings, all: &[Work], row: &Row) -> Option<String> {
+    let turns = Turns::load(project);
+    turns
+        .held(settings, all)
+        .or_else(|| shared(project, all, row))
+}
+
+fn shared(project: &Project, all: &[Work], row: &Row) -> Option<String> {
+    let inside = project.base.join(row.entry.summary_path?);
+    let inside = slashes(inside.strip_prefix(&project.root).ok()?);
+    all.iter().find_map(|work| {
+        let open = work.stage == Stage::Shipped && work.changes(&inside);
+        (open && !fix::arrived(project, work)).then(|| {
+            format!(
+                "the change for {} is in the same file and not merged yet",
+                work.all()
+            )
+        })
+    })
+}
+
+/// What `log` adds if new issues are fixed by themselves.
+pub fn offer(project: &Project, id: &str, raw: &str) -> Option<String> {
+    let settings = Settings::load(project.shared.as_deref()).ok()?;
+    let row = Row::parse(raw)?;
+    // The agent of a fix works in a copy, and a fix never starts another fix.
+    let here = std::env::current_dir().ok()?;
+    let fits = project.home != Home::Off
+        && project.shared.is_some()
+        && !row.entry.critical
+        && !work::is_copy(&here)
+        && allowed(&settings).is_ok()
+        && !noticed(project, &row);
+    if !fits {
+        return None;
+    }
+    wait(project, &[&row.id]);
+    if let Some(why) = held(project, &settings, &work::all(project), &row) {
+        return Some(format!("Auto-fix takes it later: {why}."));
+    }
+    Some(format!(
+        "Auto-fix is on. In the main session, start it now and go on with your work: {} fix start {id} --auto\nIn a subagent, name {id} in your report instead.",
+        me()
+    ))
+}
+
+/// What a session hears when a fix is over and others wait in line. The first
+/// one that can begin keeps its place until somebody starts it.
+pub fn next(project: &Project) -> Option<String> {
+    let settings = Settings::load(project.shared.as_deref()).ok()?;
+    allowed(&settings).ok()?;
+    let data = store::read(&project.list).ok()?;
+    let list = List::read(&data);
+    let all = work::all(project);
+    let mut found = None;
+    Turns::change(project, |turns| {
+        if turns.line.is_empty() || turns.held(&settings, &all).is_some() {
+            return Ok(());
+        }
+        // An issue of another branch waits for a session there.
+        let row = |id: &String| list.rows.iter().find(|row| row.id == *id);
+        turns.line.retain(|id| {
+            let tried = all.iter().any(|work| work.ids.contains(id));
+            !tried && row(id).is_none_or(|row| row.entry.status != Status::Fixed)
+        });
+        let fits = |row: &&Row| {
+            row.entry.status == Status::Open && !row.asks() && shared(project, &all, row).is_none()
+        };
+        found = turns.line.iter().filter_map(row).find(fits);
+        Ok(())
+    })
+    .ok()?;
+    let row = found?;
+    Some(format!(
+        "Auto-fix goes on with the next new issue: {}. After telling the user about this one, start it, again in the background: {} fix start {} --auto",
+        title(row),
+        me(),
+        list.short(row)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_day_starts_at_zero_and_keeps_the_line() {
+        let old = r#"{"day":"2020-01-01","fixes":3,"noticed":["a.py:1 x"],"line":["abcd"]}"#;
+        let turns = Turns::read(old);
+        assert_eq!((turns.fixes, turns.noticed.len()), (0, 0));
+        assert_eq!(turns.line, ["abcd"]);
+        let today = old.replace("2020-01-01", &commands::today());
+        assert_eq!(Turns::read(&today).fixes, 3);
+        assert_eq!(Turns::read("").line.len(), 0);
+    }
+}

@@ -415,8 +415,10 @@ class ByItself(Fixing):
         self.assertNotIn("Auto-fix", self.fi("log", "src/a.py:20 — urgent", "--critical"))
         self.assertIn("in the background", self.fi("fix", "start", ident, "--auto"))
         # One at a time, never from inside a fix, and not without a person.
-        self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:3 — three"))
+        self.assertIn(f"Auto-fix takes it later: {ident} is being fixed", self.fi("log", "src/b.py:3 — three"))
         self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:4 — four", cwd=self.copy(ident)))
+        # Only the third is in line. The second has begun.
+        self.assertEqual(1, len(json.loads((self.root / ".git/found-issues/today.json").read_text())["line"]))
         self.fi("fix", "stop", ident)
         self.env["CLAUDE_CODE_ENTRYPOINT"] = "sdk-cli"
         self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:5 — five"))
@@ -439,7 +441,7 @@ class ByItself(Fixing):
         self.assertIn("Auto-fix is on", self.fi("log", "src/b.py:3 — three"))
         # The same file would lead to a conflict until the first change is merged.
         said = self.fi("log", "src/a.py:20 — four")
-        self.assertNotIn("Auto-fix", said)
+        self.assertIn("Auto-fix takes it later: the change for", said)
         four = said.split()[1].rstrip(":")
         self.assertIn("not merged yet", self.refused("fix", "start", four, "--auto"))
         self.git("push", "-q", "origin", f"origin/fix/prints-nothing-{ident}:main")
@@ -458,6 +460,75 @@ class ByItself(Fixing):
         self.fi("fix", "next", ident)
         self.fi("fix", "ship", ident, "--apply")
         self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:7 — the same loop"))
+
+    def asked(self, ident):
+        """Both agents say that a person must decide."""
+        self.ended("fixer", f"ASK {ident}: which one?")
+        self.assertNotIn("goes on", self.fi("fix", "next", ident))
+        self.ended("checker", f"PASS {ident}")
+        return self.fi("fix", "next", ident)
+
+    def test_the_others_wait_in_line(self):
+        self.github()
+        self.fi("settings", "auto-fix", "on")
+        one, two, three, four = (self.log(f"src/{name} — {name}") for name in ("a.py:3", "b.py:3", "a.py:20", "c.py:3"))
+        self.commit("list")
+        self.fi("fix", "start", one, "--auto")
+        self.fi("close", self.log("A page — solved meanwhile"), "it was right")
+        said = self.refused("fix", "start", three, "--auto")
+        self.assertIn(f"{one} is being fixed. One at a time. Auto-fix takes this issue later", said)
+        self.work(one)
+        self.ended("fixer", f"DONE {one}: x")
+        self.assertNotIn("goes on", self.fi("fix", "next", one))
+        self.ended("checker", f"PASS {one}")
+        self.assertNotIn("goes on", self.fi("fix", "next", one))
+        # The third is in a file that the first one changed, so it lets the second go first.
+        said = self.fi("fix", "ship", one)
+        self.assertRegex(said, r"Pull request for .*\n(.*\n)*Auto-fix goes on with the next new issue: src/b.py:3 — b.py:3")
+        self.assertIn(f"found-issues fix start {two} --auto", said)
+        # It keeps its place until it starts. The user can say no to one of them.
+        self.assertIn(f"fix start {two} --auto", self.fi("fix", "ship", one))
+        self.fi("later", four, "not now")
+        self.fi("fix", "start", two, "--auto")
+        self.assertNotIn("goes on", self.asked(two))
+        self.git("push", "-q", "origin", f"origin/fix/a-py-3-{one}:main")
+        self.git("fetch", "-q")
+        five = self.log("Another page — five")
+        self.fi("fix", "start", five)
+        self.ended("fixer", f"GONE {five}: it works")
+        self.fi("fix", "next", five)
+        self.ended("checker", f"PASS {five}")
+        self.assertIn(f"fix start {three} --auto", self.fi("fix", "next", five))
+
+    def test_the_line_keeps_to_the_limit_and_the_switch(self):
+        self.fi("settings", "auto-fix", "on")
+        self.fi("settings", "daily-limit", "1")
+        one, two = self.log("src/a.py:3 — one"), self.log("src/b.py:3 — two")
+        self.commit("list")
+        self.fi("fix", "start", one, "--auto")
+        self.assertNotIn("goes on", self.asked(one))
+        file = self.root / ".git/found-issues/today.json"
+        # The next day.
+        file.write_text(re.sub(r'"day":"[^"]*"', '"day":"2020-01-01"', file.read_text()))
+        three = self.log("src/c.py:3 — three")
+        self.fi("settings", "auto-fix", "off")
+        self.fi("fix", "start", three)
+        self.assertNotIn("goes on", self.asked(three))
+        self.fi("settings", "auto-fix", "on")
+        four = self.log("A page — four")
+        self.fi("fix", "start", four)
+        self.assertIn(f"fix start {two} --auto", self.asked(four))
+        # Whoever starts one by hand takes it out of the line.
+        self.fi("fix", "start", two)
+        self.fi("fix", "stop", two)
+        self.assertNotIn(two, (self.root / ".git/found-issues/today.json").read_text())
+        # What can't be fixed from here is not named again and again.
+        (self.root / "src/b.py").write_text("something else\n" * 9)
+        self.assertIn("this code is not on main yet", self.refused("fix", "start", two, "--auto"))
+        self.fi("settings", "daily-limit", "off")
+        five = self.log("A page — five")
+        self.fi("fix", "start", five)
+        self.assertNotIn("goes on", self.asked(five))
 
     def test_the_daily_limit(self):
         self.fi("settings", "auto-fix", "on")
@@ -930,7 +1001,7 @@ class Shipping(Fixing):
         self.assertEqual("src/a.py\n", self.git("diff", "--name-only", f"main..origin/{branch}"))
         self.assertIn(f"[solved in {URL}]", self.fi("list"))
         self.fi("settings", "auto-fix", "on")
-        self.assertNotIn("Auto-fix", self.fi("log", "src/a.py:9 — the same file"))
+        self.assertIn("Auto-fix takes it later", self.fi("log", "src/a.py:9 — the same file"))
         self.git("merge", "-q", "--squash", f"origin/{branch}")
         self.git("commit", "-qm", "squash")
         self.git("push", "-q", "origin", "main", f":{branch}")
