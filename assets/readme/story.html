@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- The picture in the README. Open it with ?theme=dark|light&shape=wide|narrow and take a
+     picture of #story at twice its size, without a background: story-dark.png, story-light-narrow.png and so on. -->
+<html lang="en"><meta charset="utf-8"><title>Found Issues</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=block" rel="stylesheet">
+<style>
+:root { --paper:#1e1e2e; --panel:#2a2a3c; --text:#f1eef8; --quiet:#a5a2bd; --open:#f28cb1; --fixed:#a6e3a1; --rule:#3b3a50; --you:#38374d }
+.light { --paper:#ffffff; --panel:#f6f4f8; --text:#1e1e2e; --quiet:#605d77; --open:#b32d63; --fixed:#2b7433; --rule:#dedbe6; --you:#e9e5ef }
+* { box-sizing:border-box; margin:0 }
+body { color:var(--text); font:400 17px/1.5 Geist,sans-serif; -webkit-font-smoothing:antialiased }
+#story { width:960px; padding:30px 32px 32px; background:var(--paper); border:1px solid var(--rule); border-radius:14px }
+.days { display:grid; grid-template-columns:1fr 1fr; gap:0 44px }
+h2 { font:600 20px/1.3 Geist; letter-spacing:-.01em; margin-bottom:18px }
+.you { background:var(--you); border-radius:12px 12px 3px 12px; padding:9px 15px; margin:0 0 14px auto; width:fit-content; max-width:92% }
+.it { margin-bottom:12px; max-width:400px }
+.it b { font-weight:600; color:var(--open); white-space:nowrap }
+.steps { display:grid; gap:7px; margin-bottom:12px }
+.steps div { display:grid; grid-template-columns:104px 1fr; gap:14px }
+.steps dt, .steps span { color:var(--quiet) }
+.pull b { font-weight:600; color:var(--fixed) }
+/* The line in the list, held by the brackets of the logo. Both days lead to it. */
+.file { position:relative; margin-top:26px; padding:15px 34px 17px }
+.file::before, .file::after { content:""; position:absolute; top:0; bottom:0; width:14px; border:5px solid var(--open) }
+.file::before { left:0; border-right:0 }
+.file::after { right:0; border-left:0; border-color:var(--fixed) }
+.file p { font:500 14px/1.4 Geist; color:var(--quiet); margin-bottom:7px }
+.line { font:500 15.5px/1.55 "Geist Mono",monospace; display:grid; grid-template-columns:auto auto 1fr auto; gap:14px; align-items:center }
+.line i { font-style:normal; font-weight:600; color:var(--open) }
+.line i.fixed { color:var(--fixed) }
+.line u { height:2px; background:linear-gradient(90deg,var(--open),var(--fixed)); position:relative }
+.line u::after { content:""; position:absolute; right:0; top:-4px; width:8px; height:8px; border:solid var(--fixed); border-width:2px 2px 0 0; transform:rotate(45deg) }
+.narrow #story { width:420px; padding:24px 22px 24px }
+.narrow .days { grid-template-columns:1fr; gap:26px }
+.narrow .file { padding:14px 26px 16px; margin-top:24px }
+.narrow .line { grid-template-columns:auto 1fr auto; gap:6px 12px }
+.narrow .line span { grid-row:2; grid-column:1/-1 }
+</style>
+<body><div id="story">
+  <div class="days">
+    <section>
+      <h2>While you work on something else</h2>
+      <p class="you">Add a date filter to the export.</p>
+      <p class="it">Done. On the way I saw that an empty list exports no header. That’s not part of this, so <b>I recorded it</b>.</p>
+    </section>
+    <section>
+      <h2>When you want it solved</h2>
+      <p class="you">Fix the one about the empty export.</p>
+      <div class="steps">
+        <div><span>Fix agent</span>writes the header first</div>
+        <div><span>Check agent</span>tries to break it, and can’t</div>
+      </div>
+      <p class="pull"><b>Pull request</b> is ready for you to merge.</p>
+    </section>
+  </div>
+  <div class="file">
+    <p>docs/found-issues.md in your project</p>
+    <div class="line"><i>[open]</i><span>src/export.ts:88 — an empty list exports no header</span><u></u><i class="fixed">[fixed]</i></div>
+  </div>
+</div>
+<script>const q = new URLSearchParams(location.search); document.body.className = `${q.get('theme')} ${q.get('shape')}`</script>

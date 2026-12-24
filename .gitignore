@@ -1,49 +1,24 @@
-# macOS
-.DS_Store
-.AppleDouble
-.LSOverride
-Icon?
-._*
-
-# Windows
-Thumbs.db
-desktop.ini
-ehthumbs.db
-
-# Editor / IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-*.bak
-.netrwhist
-
-# Merge conflict residue
-*.orig
-*.rej
-
-# Logs / temp
-*.log
-*.tmp
-.cache/
-# Bats test scratch dir — tests `cd` into a per-test mktemp via fi_setup_tmp,
-# but ad-hoc debugging that runs `mkdir -p tmp/` from the repo root (e.g.
-# manual reproduction of a test scenario) can pollute the working tree.
-tmp/
-
-# Secrets — prevent accidental commits of env files. We don't use them now,
-# but ignoring upfront eliminates a class of leaks if any contributor adds
-# a script or test that does. Whitelist .env.example so a documented
-# template can be checked in.
-.env
-.env.*
-!.env.example
-
-# Build artifacts (none yet, placeholder)
-dist/
-build/
-node_modules/
+# What cargo and Python make
+target/
+__pycache__/
 
 # Evidence from the verify kit (.claude/skills/verify-found-issues)
 .verify/
+
+# Systems and editors
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*~
+
+# Merges, logs, secrets
+*.orig
+*.rej
+*.log
+*.tmp
+.env
+.env.*

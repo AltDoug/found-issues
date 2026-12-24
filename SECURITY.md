@@ -1,66 +1,34 @@
-# Security policy
+# Security
 
-## Supported versions
+## Report a hole
 
-`found-issues` follows [semantic versioning](https://semver.org/). Security
-fixes are issued for the latest `1.x` minor release. Older `0.1.x` versions
-were private-development releases and are not supported.
+Please don't open a public issue. Use a
+[private security advisory](https://github.com/AltDoug/found-issues/security/advisories/new).
+Tell me what can happen, how to do it (a small list or a few commands are ideal) and the
+version (`found-issues --version`).
 
-| Version | Supported  |
-|---------|------------|
-| 1.x     | ✅ Yes     |
-| 0.1.x   | ❌ No      |
+I try to answer within 3 days and to fix a serious hole within 7. I do this in my spare time,
+so smaller things can take longer. You get the credit in the changes, unless you don't want it.
 
-## Reporting a vulnerability
+Fixes go into the newest version. Version 3 and older get none.
 
-If you discover a security vulnerability, **do not open a public GitHub
-issue**. Instead, use one of these private channels:
+## What counts
 
-1. **Preferred — GitHub Security Advisory**: open a [private security
-   advisory](https://github.com/AltDoug/found-issues/security/advisories/new)
-   on this repo. Anthropic's recommended path; gives both sides an audit
-   trail.
-2. **Email**: contact via the public email address on the
-   [@AltDoug](https://github.com/AltDoug) GitHub profile, with the subject
-   prefix `[found-issues security]`.
+- An entry in a list, a file name, a branch or a pull request that makes the program or a hook
+  run something, or write outside of the list and its own folders.
+- An entry that gets into a session as an instruction, without anybody reading the list. Hooks
+  never repeat text from the list.
+- A project that you only downloaded and that changes your settings, switches on Auto-fix or
+  Auto-merge, or publishes something.
+- A pull request that merges itself although one of the conditions in the
+  [help](help.md#settings) isn't met.
+- Secrets or private folder names in a pull request, a log or the program.
 
-Please include:
+## What the plugin does and doesn't do
 
-- A clear description of the vulnerability and its impact
-- Reproduction steps (a minimal `docs/found-issues.md` fixture or shell
-  command sequence is ideal)
-- The plugin version (`found-issues --version`) and how you installed it
-- Whether you've shared the issue with anyone else
-
-## What counts as a security issue
-
-Things that warrant private reporting:
-
-- Code execution from a maliciously crafted `docs/found-issues.md` entry,
-  shell command in `bin/found-issues`, or hook-emitted JSON
-- Privilege escalation or sandbox escape via the Claude Code hook
-  interface
-- Disclosure of secrets / credentials / personal data through plugin
-  state files or hook output
-- Path traversal that lets an entry write outside its intended file
-
-## What does not count
-
-These are normal bugs — please open a regular GitHub issue:
-
-- A slash command refuses a valid input
-- The format-enforcer hook is too strict / too lenient
-- Statusline rendering is wrong on a particular shell
-- Cross-platform issues (macOS vs Linux) that don't involve secrets
-
-## Response time
-
-I aim to acknowledge security reports within 72 hours and ship a fix or
-mitigation within 7 days for high-severity issues. This is a personal-time
-project — please be patient if the timeline slips for lower-severity
-issues.
-
-## Disclosure
-
-After a fix is released, I'll credit reporters in the CHANGELOG entry
-unless they request anonymity.
+- The program runs no model and no code of the project. The two helper agents do run the
+  project's tests, with the permissions of your session. They are not a sandbox.
+- `fix start`, `fix ship` and `upgrade` talk to your Git server through your own `git` and `gh`.
+  Nothing else uses the network, and nothing is collected.
+- GitHub builds the program from this source. Each release has a proof of that:
+  `gh attestation verify found-issues-VERSION.zip --repo AltDoug/found-issues`.

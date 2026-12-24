@@ -1,71 +1,92 @@
 name: release
 
-# Auto-cut a GitHub Release when a version bump lands on main.
-#
-# Releases lapsed for 6 versions (v1.5.6–v1.7.1, backfilled 2026-07-10)
-# because cutting them was a manual step nothing enforced. This workflow
-# makes the repo sidebar track reality: whenever a merged commit changes
-# the version in .claude-plugin/plugin.json, it tags v<version> at that
-# commit and creates a release whose notes are that version's CHANGELOG
-# section. check-version CI already guarantees plugin.json, FI_VERSION,
-# and the CHANGELOG top section agree before the bump can merge.
-#
-# Idempotent: if the tag already exists (e.g. a manually cut release),
-# the run is a no-op. Titles are "v<version>" — edit on GitHub afterwards
-# if a descriptive suffix is wanted.
+# A new version in Cargo.toml on main is a release. This builds the plugin for
+# every kind of computer and puts it into the branch `plugin`, which is what the
+# marketplace gives to people. If a run stops halfway, start it again: the tag
+# comes last.
 
 on:
   push:
     branches: [main]
-    paths:
-      - '.claude-plugin/plugin.json'
+    paths: [Cargo.toml]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency: release
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  release:
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      new: ${{ steps.read.outputs.new }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # tags needed for the already-released check
-
-      - name: Read version
-        id: version
+          fetch-depth: 0
+      - id: read
         run: |
-          v="$(jq -r .version .claude-plugin/plugin.json)"
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a version for a release: $version"; exit 0; }
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then echo "v$version is out"; exit 0; fi
+          grep -q "^## \[$version\]" CHANGELOG.md
+          echo "new=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Skip if already released
-        id: exists
+  programs:
+    needs: version
+    if: needs.version.outputs.new
+    uses: ./.github/workflows/programs.yml
+
+  publish:
+    needs: [version, programs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      # For the proof that these files were built here and from this commit.
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.new }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Only the newest version, and only from main
         run: |
-          if git rev-parse -q --verify "refs/tags/v${{ steps.version.outputs.version }}" >/dev/null; then
-            echo "released=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "released=false" >> "$GITHUB_OUTPUT"
+          git fetch -q origin main
+          newest=$(git show FETCH_HEAD:Cargo.toml | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
+          if [[ $newest != "$VERSION" ]] || ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "::error::main is at $newest now. This run would give people an older plugin."
+            exit 1
           fi
-
-      - name: Extract CHANGELOG section
-        if: steps.exists.outputs.released == 'false'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: program-*
+          path: programs
+          merge-multiple: true
+      - name: Put the plugin together
         run: |
-          awk -v ver="${{ steps.version.outputs.version }}" '
-            $0 ~ "^## \\[" ver "\\]" { grab = 1; next }
-            grab && /^## \[/ { exit }
-            grab { print }
-          ' CHANGELOG.md > /tmp/notes.md
-          if ! grep -q '[^[:space:]]' /tmp/notes.md; then
-            echo "(see CHANGELOG.md)" > /tmp/notes.md
-          fi
-
-      - name: Create release
-        if: steps.exists.outputs.released == 'false'
-        env:
-          GH_TOKEN: ${{ github.token }}
+          python3 package.py programs "$RUNNER_TEMP/ready"
+          cd "$RUNNER_TEMP/ready/plugins/found-issues"
+          [[ $(bin/found-issues --version) == "found-issues $VERSION" ]]
+          zip -qr "$RUNNER_TEMP/found-issues-$VERSION.zip" .
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ runner.temp }}/found-issues-*.zip
+      - name: Give it to people
+        run: bash publish.bash "$RUNNER_TEMP/ready/plugins/found-issues" plugin "Found Issues $VERSION, built from ${GITHUB_SHA:0:9}"
+      - name: Tag it and write the release
         run: |
-          gh release create "v${{ steps.version.outputs.version }}" \
-            --target "$GITHUB_SHA" \
-            --title "v${{ steps.version.outputs.version }}" \
-            --notes-file /tmp/notes.md \
-            --latest
+          awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { on = 1; next } on && /^## \[/ { exit } on' CHANGELOG.md > notes.md
+          cd "$RUNNER_TEMP"
+          sha256sum "found-issues-$VERSION.zip" > "found-issues-$VERSION.zip.sha256"
+          gh release create "v$VERSION" "found-issues-$VERSION.zip" "found-issues-$VERSION.zip.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" \
+            --notes-file "$GITHUB_WORKSPACE/notes.md" --latest

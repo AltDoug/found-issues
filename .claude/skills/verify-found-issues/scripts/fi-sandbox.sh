@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# fi-sandbox.sh — drive THIS checkout of found-issues in a throwaway world.
+# fi-sandbox.sh — drive THIS checkout of Found Issues in a throwaway world.
 #
-# Every command runs under `env -i`: a temp HOME, a scratch git repo, this
-# checkout's bin/ first on PATH, the repo's own gh mock (tests/bin-shims/gh),
-# refusing stand-ins for claude, codex and agy, auto-fix off, network git blocked.
+# Every command runs under `env -i`: a temp HOME, a scratch git repo, the plugin
+# made from this checkout first on PATH, the stand-in for gh (examples/gh.rs),
+# refusing stand-ins for claude, codex and agy, network git blocked.
 # Each call is appended with its exit code to the run's evidence transcript.
 set -euo pipefail
 
@@ -18,12 +18,10 @@ fi-sandbox.sh new <slug> [--github | --local] [--keep]
                                                 records it, so later calls can name it <slug> instead of <sb>
 fi-sandbox.sh doctor [<sb>]                     read-only health check (checkout, or one sandbox)
 fi-sandbox.sh run  <sb> '<shell command>'       run it in the sandbox repo; recorded
-fi-sandbox.sh hook <sb> [VAR=x ...] <hook-name> '<json>'
-                                                pipe it to hooks/<hook-name>.sh; fills __REPO__ __SB__ __HEAD__
 fi-sandbox.sh snap <sb> <label>                 copy the ledger and git state into the evidence folder
 fi-sandbox.sh rm   <sb>                         delete the sandbox (never the evidence)
 
-Checks on the last run or hook (its stdout and stderr, not the command line), or, with
+Checks on the last run (its stdout and stderr, not the command line), or, with
 <file> (relative to the sandbox repo, or absolute), on that file. Each exits 1 and says why.
 fi-sandbox.sh has    <sb> '<text>' [<file>]     the text is there
 fi-sandbox.sh lacks  <sb> '<text>' [<file>]     the text is not there (a missing file fails)
@@ -35,8 +33,6 @@ fi-sandbox.sh silent <sb>                       exit 0 and no output at all
 
 Checks that need no earlier run:
 fi-sandbox.sh exists|executable|gone <sb> <file> the file or folder is there / can be run / is not there
-fi-sandbox.sh registered <sb> <event> <hook-name> [<tool>]
-                                                hooks/hooks.json names the hook for that event (and tool)
 EOF
 }
 
@@ -65,17 +61,15 @@ tool_dir() {
 
 # The whole environment of a sandboxed command. Nothing is inherited.
 sandbox_env() {
-  local path="$SB/shims:$FI_ROOT/bin" t
-  for t in bash jq git node python3; do
+  local path="$SB/shims:$SB/plugin/plugins/found-issues/bin" t
+  for t in bash git python3; do
     command -v "$t" >/dev/null 2>&1 && path="$path:$(tool_dir "$t")"
   done
   ENV_ARGS=(
     "HOME=$SB/home" "TMPDIR=$SB/tmp" "PATH=$path:/usr/bin:/bin:/usr/sbin:/sbin"
     "LANG=en_US.UTF-8" "TERM=dumb" "USER=fi-sandbox"
     "SB=$SB" "REPO=$REPO" "FI_ROOT=$FI_ROOT" "EVIDENCE=$EVIDENCE"
-    "FOUND_ISSUES_BIN=$FI_ROOT/bin/found-issues" "FOUND_ISSUES_LIB_DIR=$FI_ROOT/lib"
-    "FOUND_ISSUES_AUTOFIX=off" "FOUND_ISSUES_SEGMENT_AUTOSYNC=off"
-    "GIT_CONFIG_NOSYSTEM=1" "GIT_ALLOW_PROTOCOL=file" "GH_MOCK_TRACE=$SB/gh-calls.log"
+    "GIT_CONFIG_NOSYSTEM=1" "GIT_ALLOW_PROTOCOL=file"
   )
 }
 
@@ -97,6 +91,16 @@ make_repo() {
     cd "$REPO" && git remote add origin https://github.com/fi-sandbox/demo.git \
       && git update-ref refs/remotes/origin/main HEAD \
       && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main'
+}
+
+# What a user would install, from the program that build.bash made.
+make_plugin() {
+  local built="${CARGO_TARGET_DIR:-$FI_ROOT/target}/release"
+  [[ -x "$built/found-issues" && -x "$built/examples/gh" ]] \
+    || die "build it first: bash build.bash --bins --example gh"
+  python3 -B "$FI_ROOT/package.py" "$built/found-issues" "$SB/plugin"
+  cp "$built/examples/gh" "$SB/shims/gh"
+  printf '{}' > "$SB/shims/answers"
 }
 
 cmd_new() {
@@ -126,7 +130,7 @@ cmd_new() {
   mkdir -p "$SB/home" "$SB/tmp" "$SB/shims" "$REPO"
   printf 'evidence=%s\n' "$EVIDENCE" > "$SB/$MARKER"
   printf '[user]\n\tname = Sandbox\n\temail = sandbox@example.com\n[commit]\n\tgpgsign = false\n' > "$SB/home/.gitconfig"
-  ln -s "$FI_ROOT/tests/bin-shims/gh" "$SB/shims/gh"
+  make_plugin
   refusing_stub claude
   refusing_stub codex
   refusing_stub agy
@@ -134,7 +138,7 @@ cmd_new() {
   make_repo "$kind"
   printf 'checkout %s @ %s (dirty files: %s)\nsandbox kind: %s\n' "$FI_ROOT" \
     "$(git -C "$FI_ROOT" rev-parse --short HEAD)" \
-    "$(git -C "$FI_ROOT" status --porcelain -- bin lib hooks | wc -l | tr -d ' ')" "$kind" \
+    "$(git -C "$FI_ROOT" status --porcelain -- src agents skills | wc -l | tr -d ' ')" "$kind" \
     > "$EVIDENCE/transcript.txt"
   if (( keep )); then mkdir -p "$KEEP_DIR"; printf '%s' "$SB" > "$KEEP_DIR/$slug"; fi
   printf 'SB=%s\nEVIDENCE=%s\n' "$SB" "$EVIDENCE"
@@ -169,7 +173,7 @@ cmd_expect() {
   local kind="$1" target what ok=0 n="" text="" file=""
   shift
   load "${1:-}"; shift
-  [[ -f "$SB/tmp/.rc" ]] || die "$kind: no run or hook recorded in this sandbox yet"
+  [[ -f "$SB/tmp/.rc" ]] || die "$kind: no run recorded in this sandbox yet"
   case "$kind" in
     has|lacks|match) text="${1:-}"; file="${2:-}"; [[ -n "$text" ]] || die "$kind: give the text" ;;
     count) n="${1:-}"; text="${2:-}"; file="${3:-}"; [[ "$n" =~ ^[0-9]+$ && -n "$text" ]] || die "count: <sb> <n> <text> [file]" ;;
@@ -231,18 +235,6 @@ cmd_path_check() {
   verdict "$ok" "$kind $target"
 }
 
-# The hooks a drive pipes payloads to are only live if the manifest names them.
-cmd_registered() {
-  load "${1:-}"
-  local event="${2:-}" name="${3:-}" tool="${4:-}" ok=0
-  [[ -n "$event" && -n "$name" ]] || die "registered: <sb> <event> <hook-name> [<tool>]"
-  if jq -e --arg e "$event" --arg h "/hooks/$name.sh" --arg t "$tool" '
-      [ .hooks[$e][]? | select($t == "" or ((.matcher // "") | split("|") | index($t)))
-        | .hooks[].command | select(contains($h)) ] | length > 0
-    ' "$FI_ROOT/hooks/hooks.json" >/dev/null 2>&1; then ok=1; fi
-  verdict "$ok" "hooks.json registers hooks/$name.sh for $event${tool:+ ($tool)}"
-}
-
 cmd_run() {
   load "${1:-}"; sandbox_env; forget_last
   [[ -n "${2:-}" ]] || die "run: give one quoted shell command"
@@ -250,41 +242,18 @@ cmd_run() {
   record "$2" /dev/null "$2"
 }
 
-cmd_hook() {
-  load "${1:-}"; sandbox_env; forget_last
-  shift
-  local shown="" v
-  # Hooks read their switches at fire time: hook <sb> NAME=value ... <hook> '<json>'
-  while [[ "${1:-}" =~ ^[A-Z_][A-Z0-9_]*= ]]; do
-    v="$1"; shift
-    [[ "$v" != FOUND_ISSUES_AUTOFIX=* && "$v" != HOME=* && "$v" != PATH=* ]] || die "hook: $v is fixed by the sandbox"
-    ENV_ARGS+=("$v"); shown="$shown$v "
-  done
-  local name="${1:-}" payload="${2:-}"
-  [[ -f "$FI_ROOT/hooks/$name.sh" ]] || die "hook: no such hook: hooks/$name.sh"
-  [[ -n "$payload" ]] || die "hook: give the JSON payload (use '{}' for none)"
-  payload="${payload//__REPO__/$REPO}"
-  payload="${payload//__SB__/$SB}"
-  if [[ "$payload" == *__HEAD__* ]]; then
-    payload="${payload//__HEAD__/$(git -C "$REPO" rev-parse --short HEAD)}"
-  fi
-  printf '%s' "$payload" | jq -e . >/dev/null 2>&1 || die "hook: payload is not valid JSON"
-  printf '%s' "$payload" > "$SB/tmp/.payload.json"
-  record "${shown}hooks/$name.sh  <<<  $payload" "$SB/tmp/.payload.json" "\"\$FI_ROOT/hooks/$name.sh\""
-}
-
 cmd_snap() {
   load "${1:-}"
   local label="${2:-}" f
   [[ "$label" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "snap: give a label (lower-case, hyphens)"
-  for f in docs/found-issues.md docs/found-issues-archive.md .found-issues.md; do
+  for f in docs/found-issues.md .found-issues.md; do
     [[ -f "$REPO/$f" ]] && cp "$REPO/$f" "$EVIDENCE/$label.$(basename "$f" | sed 's/^\.//')"
   done
   if [[ -d "$REPO/.git" ]]; then
     { git -C "$REPO" status --short; git -C "$REPO" log --oneline -10; git -C "$REPO" branch -a; } \
       > "$EVIDENCE/$label.git.txt"
   fi
-  [[ -f "$SB/gh-calls.log" ]] && cp "$SB/gh-calls.log" "$EVIDENCE/$label.gh-calls.log"
+  [[ -f "$SB/shims/calls" ]] && cp "$SB/shims/calls" "$EVIDENCE/$label.gh-calls"
   printf 'snapshot %s -> %s\n' "$label" "$EVIDENCE"
   local found=0
   for f in "$EVIDENCE/$label".*; do
@@ -310,40 +279,31 @@ is_mock() { [[ "$1" == "$2" && -x "$1" ]]; }
 remote_is_safe() { [[ -z "$1" || "$1" == https://github.com/fi-sandbox/demo.git ]]; }
 
 doctor_checkout() {
-  local t v pv stray="" f
-  for t in jq git awk; do
+  local t
+  for t in git cargo python3 awk; do
     check "tool $t" "$(command -v "$t" || echo missing)" command -v "$t"
   done
-  check "bash (4+ needed)" "$BASH_VERSION" test "${BASH_VERSINFO[0]}" -ge 4
-  check "checkout CLI" "$FI_ROOT/bin/found-issues" test -x "$FI_ROOT/bin/found-issues"
-  # Stray files in bin/ (e.g. a left-behind bin/awk) shadow real tools.
-  for f in "$FI_ROOT"/bin/* "$FI_ROOT"/bin/.[!.]*; do
-    [[ -e "$f" && "${f##*/}" != found-issues ]] && stray="$stray${f##*/} "
-  done
-  check "bin/ is clean" "${stray:-only found-issues}" test -z "$stray"
-  v="$(sed -n 's/^readonly FI_VERSION="\(.*\)"$/\1/p' "$FI_ROOT/bin/found-issues")"
-  pv="$(jq -r .version "$FI_ROOT/.claude-plugin/plugin.json" 2>/dev/null || true)"
-  check "version" "FI_VERSION=$v plugin.json=$pv" test -n "$v" -a "$v" = "$pv"
   printf 'info  checkout: %s %s\n' "$(git -C "$FI_ROOT" branch --show-current)" "$(git -C "$FI_ROOT" log -1 --oneline)"
   printf 'info  found-issues on YOUR PATH (not what the sandbox runs): %s\n' "$(command -v found-issues || echo none)"
 }
 
 doctor_sandbox() {
-  local got t
+  local got t version
   sandbox_env
   probe() { env -i "${ENV_ARGS[@]}" bash -c 'cd "$REPO" && eval "$1"' probe "$1" 2>/dev/null || true; }
+  version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$FI_ROOT/Cargo.toml" | head -1)"
   got="$(probe 'command -v found-issues')"
-  check "sandbox CLI is this checkout" "$got" test "$got" = "$FI_ROOT/bin/found-issues"
+  check "the plugin of the sandbox" "$got" test "$got" = "$SB/plugin/plugins/found-issues/bin/found-issues"
+  got="$(probe 'found-issues --version')"
+  check "its version" "$got" test "$got" = "found-issues $version"
   got="$(probe 'command -v gh')"
-  check "gh is the mock" "${got:-none}" is_mock "$got" "$SB/shims/gh"
+  check "gh is the stand-in" "${got:-none}" is_mock "$got" "$SB/shims/gh"
   for t in claude codex agy; do
     got="$(probe "command -v $t")"
     check "$t is refused" "${got:-none}" is_mock "$got" "$SB/shims/$t"
   done
   got="$(probe 'printf %s "$HOME"')"
   check "HOME is in the sandbox" "$got" test "$got" = "$SB/home"
-  got="$(probe 'printf %s "$FOUND_ISSUES_AUTOFIX"')"
-  check "auto-fix off" "$got" test "$got" = off
   got="$(probe 'env | grep -c -E "^(CLAUDE|CODEX|XDG)_" ')"
   check "no CLAUDE_/CODEX_/XDG_ variables" "count=$got" test "$got" = 0
   if [[ -d "$REPO/.git" ]]; then
@@ -407,11 +367,9 @@ main() {
     new) cmd_new "$@" ;;
     doctor) cmd_doctor "$@" ;;
     run) cmd_run "$@" ;;
-    hook) cmd_hook "$@" ;;
     snap) cmd_snap "$@" ;;
     has|lacks|match|count|is|rc|silent) cmd_expect "$sub" "$@" ;;
     exists|executable|gone) cmd_path_check "$sub" "$@" ;;
-    registered) cmd_registered "$@" ;;
     rm) cmd_rm "$@" ;;
     -h|--help|help) usage ;;
     *) usage; die "unknown subcommand: $sub" ;;

@@ -1,52 +1,31 @@
-# found-issues features
+# Found Issues features
 
-Every user-facing feature, one file each. Find it by the command or the message on screen, open the file, follow **Driving it**. When a feature was last proven is in its file (`proven:`). Each `Driving it` block works pasted alone from the repo root; the usual way to run them is the kit checker's `--run` (see Features in `../SKILL.md`).
+Every feature that a user has, one file each. Find it by the command or the message on
+screen, open the file, follow **Driving it**. `proven:` in the file says when it last worked.
+Each block works pasted alone from the repository root. The usual way to run them is the kit
+checker's `--run` (see Features in `../SKILL.md`).
 
 | Feature | Also called |
 |---|---|
-| [Log an issue](logging.md) | /found-issues:log, fi-log |
-| [Counts and list](counts-and-list.md) | status, list, /found-issues:status |
-| [Resolve by hand and archive](close-and-archive.md) | resolve, /found-issues:archive |
-| [Defer and revive](defer.md) | /found-issues:defer, promote-deferred |
-| [Fix tags and the decision queue](tags-and-decisions.md) | tag, /found-issues:decide, decisions waiting |
-| [Link an entry to a PR or commit](annotate.md) | annotate-pr, annotate-commit, unannotate |
-| [Suggestions after a commit or PR](commit-pr-hook.md) | post-bash-dispatch, commit-auto, PR-auto |
-| [Sync closes fixed entries](sync.md) | /found-issues:sync, tombstone, held |
-| [Branch delete guard and promote](branch-guard.md) | pre-branch-delete, /found-issues:promote |
-| [Ledger format guard](format-guard.md) | format-enforcer, pre-commit |
-| [Ledger entries shown to the agent](agent-context.md) | session-start, first-touch |
-| [Stop reminder](stop-reminder.md) | stop-reminder, prompt-nudge, Stop hook error |
-| [Statusline counter](statusline.md) | install-statusline, segment |
-| [Health check](doctor.md) | /found-issues:doctor |
-| [Auto-fix settings and status](autofix-settings.md) | config, autofix ready, autofix report |
-| [Auto-fix runs and the fix batch](autofix-runs.md) | auto-fix, sweep, /found-issues:fix |
-| [One test run at a time, at low priority](test-slot.md) | testSlot, niceness, waiting for the test slot |
-| [Codex hook wiring](codex-install.md) | install-codex-hooks |
-| [Setup, the /fi shortcut and uninstall](install-and-uninstall.md) | /found-issues:setup, /fi, /found-issues:uninstall |
-| [Record, close and merge with 4.0](core-4.md) | v4, fi4, found-issues close, found-issues merge |
-| [Fix an issue with 4.0](fix-4.md) | fix start, fix ship, Auto-fix, Auto-merge, check agent |
-| [Coming from 3.x to 4.0](upgrade-4.md) | upgrade, status, 3.x hooks, welcome message |
+| [Record, close and merge](list.md) | log, list, show, close, reopen, later, ask, answer, merge, start text |
+| [Fix an issue](fix.md) | fix start, fix ship, Auto-fix, Auto-merge, fix agent, check agent |
+| [Coming from version 3](upgrade.md) | upgrade, status, counter, status line, old commands |
 
 ## Shared code
 
-- `bin/found-issues` the command line every CLI feature goes through
-- `lib/parse-entries.sh` reads ledger entries for every command and hook
-- `lib/canonicalize.sh` paths and the key that spots a duplicate
-- `lib/repo-id.sh` which GitHub repo a PR link belongs to
-- `lib/detect-mode.sh` decides between GitHub, plain git and local mode
-- `lib/harness.sh` tells Claude Code from Codex inside the hooks
-- `lib/hook-gate.sh` the early exits the Bash hooks share
-- `lib/help.sh` the help text
-- `hooks/hooks.json` registers every hook
-- `.claude-plugin/` the plugin manifests and version
+- `src/` the program that every feature goes through
+- `reader/` reads the list for every command
+- `Cargo.toml`, `Cargo.lock` version and dependencies
+- `package.py`, `launcher.sh` the plugin around the program, for every host
+- `help.md` the one page for users
 
 ## Not features
 
-- `.github/` CI and release workflows
-- `evals/` model evals, nothing a user runs
-- `docs/` documentation, demo and handoff scripts
-- `assets/` pictures
-- `scripts/check-version.sh` a release check
-- `hero.tape` the README recording
-- `LICENSE`
+- `.github/` CI and the release
+- `publish.bash` puts a release into the branch `plugin`
+- `build.bash`, `check.bash` build and test
+- `examples/` the stand-in for GitHub
+- `tests/`, `evals/` tests and rebuilt bugs
+- `docs/`, `assets/` documents and pictures
+- `LICENSE`, `THIRD-PARTY.md` licences
 - `.gitattributes`
