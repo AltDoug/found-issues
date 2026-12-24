@@ -1,0 +1,11 @@
+name: An idea
+description: Something that would make it more useful to you.
+title: "Idea: "
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to get done, and what is in the way?
+      description: Tell us about the situation first and the solution second. Often there is a simpler one.
+    validations:
+      required: true

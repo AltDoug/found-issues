@@ -31,7 +31,7 @@ def project(work, name, lines):
     folder = work / name
     for file, text in PROJECTS[name]["files"].items():
         (folder / file).parent.mkdir(parents=True, exist_ok=True)
-        (folder / file).write_text(text)
+        (folder / file).write_bytes(text if isinstance(text, bytes) else text.encode())
     if lines is not None:
         (folder / "docs").mkdir()
         (folder / LIST).write_text("# Found issues\n\n" + lines)

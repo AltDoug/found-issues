@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security hole
+    url: https://github.com/AltDoug/found-issues/security/advisories/new
+    about: Please report it in private.
+  - name: How do I …?
+    url: https://github.com/AltDoug/found-issues/blob/main/help.md
+    about: Everything on one page. Your agent can explain it too.
