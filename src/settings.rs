@@ -47,6 +47,9 @@ pub fn host() -> Host {
         Host::Claude
     } else if has("CODEX_THREAD_ID") || has("CODEX_SANDBOX") || has("CODEX_CI") {
         Host::Codex
+    } else if crate::name::in_a_skill() {
+        // The edition for the directory of ChatGPT and Codex.
+        Host::Codex
     } else {
         Host::Claude
     }

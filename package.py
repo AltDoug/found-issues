@@ -46,7 +46,9 @@ def manifests():
             "license": "MIT", "author": {"name": "AltDoug"}, "homepage": PAGE, "repository": PAGE,
             "keywords": ["bugs", "issue-tracker", "memory", "code-quality", "pull-requests"]}
     return {
-        ".claude-plugin/plugin.json": base,
+        ".claude-plugin/plugin.json": {**base, "icon": "./.claude-plugin/icon.png", "documentationUrl": f"{PAGE}#readme",
+                                       "supportUrl": f"{PAGE}/issues", "privacyPolicyUrl": f"{PAGE}/blob/main/docs/privacy.md",
+                                       "termsOfServiceUrl": f"{PAGE}/blob/main/LICENSE"},
         ".codex-plugin/plugin.json": {**base, "skills": "./skills", "hooks": "./hooks/codex.json", "interface": {
             "displayName": "Found Issues", "shortDescription": "Remembers the bugs your agent notices, and fixes them",
             "longDescription": ABOUT, "developerName": "AltDoug", "category": "Developer Tools",
@@ -145,7 +147,9 @@ def stage(programs, destination):
         # The help is the README there.
         write(package / "SECURITY.md", (ROOT / "SECURITY.md").read_text(encoding="utf-8").replace("(help.md", "(README.md"))
         (package / "assets").mkdir()
-        shutil.copyfile(ROOT / "assets/brand/logo-icon-512.png", package / "assets/icon.png")
+        # Claude's directory looks for it in the second place.
+        for place in ("assets", ".claude-plugin"):
+            shutil.copyfile(ROOT / "assets/brand/logo-icon-512.png", package / place / "icon.png")
         write(package / "bin/found-issues", (ROOT / "launcher.sh").read_text(encoding="utf-8"))
         (package / "bin/found-issues").chmod(0o755)
         for kind, binary in programs.items():

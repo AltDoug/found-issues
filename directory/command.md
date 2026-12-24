@@ -1,0 +1,1 @@
+The command is `bin/found-issues` in the folder of this skill, or `bin/found-issues.exe` in PowerShell. Call it with its whole path, from the folder of the project. If it may not start because an install lost its permission, run `chmod +x bin/found-issues programs/*/found-issues` there once.

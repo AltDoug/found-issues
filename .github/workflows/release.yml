@@ -77,6 +77,12 @@ jobs:
           cd "$RUNNER_TEMP/ready/plugins/found-issues"
           [[ $(bin/found-issues --version) == "found-issues $VERSION" ]]
           zip -qr "$RUNNER_TEMP/found-issues-$VERSION.zip" .
+      - name: The edition for OpenAI's directory
+        run: |
+          python3 directory.py programs "$RUNNER_TEMP/directory"
+          cd "$RUNNER_TEMP/directory"
+          [[ $(skills/found-issues/bin/found-issues --version) == "found-issues $VERSION" ]]
+          zip -qr "$RUNNER_TEMP/found-issues-directory-$VERSION.zip" .
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: ${{ runner.temp }}/found-issues-*.zip
@@ -86,7 +92,7 @@ jobs:
         run: |
           awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { on = 1; next } on && /^## \[/ { exit } on' CHANGELOG.md > notes.md
           cd "$RUNNER_TEMP"
-          sha256sum "found-issues-$VERSION.zip" > "found-issues-$VERSION.zip.sha256"
-          gh release create "v$VERSION" "found-issues-$VERSION.zip" "found-issues-$VERSION.zip.sha256" \
+          for name in "found-issues-$VERSION" "found-issues-directory-$VERSION"; do sha256sum "$name.zip" > "$name.zip.sha256"; done
+          gh release create "v$VERSION" found-issues-*.zip found-issues-*.zip.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" \
             --notes-file "$GITHUB_WORKSPACE/notes.md" --latest

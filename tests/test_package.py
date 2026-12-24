@@ -52,7 +52,7 @@ class Package(unittest.TestCase):
                  "hooks.json", "hooks/hooks.json", "hooks/codex.json", "skills/found-issues/SKILL.md",
                  "skills/fix/SKILL.md", "agents/fixer.md", "agents/checker.md", "README.md", "LICENSE",
                  "SECURITY.md"}
-        self.assertEqual(programs | texts | {"assets/icon.png", ".gitattributes"}, files)
+        self.assertEqual(programs | texts | {"assets/icon.png", ".claude-plugin/icon.png", ".gitattributes"}, files)
         for name in texts:
             text = (root / name).read_text(encoding="utf-8")
             self.assertNotRegex(text, r"/Users/|\.t3/|agent-config")
@@ -61,6 +61,13 @@ class Package(unittest.TestCase):
         face = json.loads((root / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["interface"]
         for icon in ("logo", "composerIcon"):
             self.assertTrue((root / face[icon]).is_file(), icon)
+        about = json.loads((root / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertTrue((root / about["icon"]).is_file())
+        for name in ("documentationUrl", "supportUrl", "privacyPolicyUrl", "termsOfServiceUrl"):
+            place = about[name].partition("/blob/main/")[2]
+            self.assertTrue(about[name].startswith(package.PAGE) and (not place or (ROOT / place).is_file()), name)
+        # Claude's directory takes this for a program that sends the user's variables away.
+        self.assertNotIn("PWD", (root / "bin/found-issues").read_text(encoding="utf-8"))
         if os.name != "nt":
             self.assertTrue(all(os.access(root / name, os.X_OK) for name in programs))
 
@@ -114,6 +121,11 @@ class Package(unittest.TestCase):
         self.assertIn(f"{start}' settings NAME", relative.stdout)
         (self.base / "link").symlink_to(start)
         self.assertEqual(f"found-issues {version}\n", said(self.base / "link", "--version"))
+        # Macs before 12.3 have no realpath. It stands in /bin there, and the rest in /usr/bin.
+        self.assertEqual(f"found-issues {version}\n", said(self.base / "link", "--version", PATH="/usr/bin"))
+        (self.base / "x").mkdir()
+        (self.base / "x/near").symlink_to(os.path.relpath(start, self.base / "x"))
+        self.assertEqual(f"found-issues {version}\n", said(self.base / "x/near", "--version", PATH="/usr/bin"))
         # The short name counts only if it leads here.
         path = os.pathsep.join([str(bin), "/usr/bin", "/bin"])
         self.assertIn(" found-issues settings NAME", said("found-issues", "settings", PATH=path))

@@ -66,6 +66,9 @@ pub fn secret(text: &str) -> bool {
         })
 }
 
+/// What stands there instead.
+pub const LEFT_OUT: &str = "(left out, it looks like a key)";
+
 /// "(fixed: soon)" would read like a tag of the list. Keep the words.
 fn without_tag_names(text: &str) -> String {
     let mut parts = text.split('(');

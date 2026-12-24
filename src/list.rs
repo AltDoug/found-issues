@@ -1,6 +1,7 @@
 //! What the list looks like. Text goes in, text comes out, no files here.
 //! Lines that nobody asked to change stay as they are, byte for byte.
 use crate::merge;
+use crate::observe::{secret, LEFT_OUT};
 use reader::parse::{self, Entry, Status};
 use std::collections::BTreeMap;
 
@@ -304,9 +305,11 @@ pub fn is_date(word: &str) -> bool {
         })
 }
 
-/// Text inside a tag can't contain the signs that end it.
+/// Text inside a tag can't contain the signs that end it. The list goes out with
+/// the project, so a key doesn't belong there.
 pub fn tag_value(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat = if secret(&flat) { LEFT_OUT } else { &flat };
     flat.replace('(', "[").replace(')', "]")
 }
 

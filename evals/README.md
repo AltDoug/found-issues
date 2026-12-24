@@ -7,7 +7,7 @@ guides. Run the matching one before you change such a text, and again after it.
 | Trial | Question | Time and cost for one host |
 | --- | --- | --- |
 | `sessions.py` | Do sessions record what they notice, close what they solve, and otherwise hear nothing? | 5 minutes, about $3 |
-| `without.py` | What is left of a noticed problem with and without the plugin, and does “fix them” solve it? | 5 minutes for 120 short sessions, then 5 minutes, about $8, for the fixes |
+| `without.py` | What is left of a noticed problem with and without the plugin, and does “fix them” solve it? | 5 minutes for 120 short sessions, then 5 minutes, about $8, for the fixes. Codex is slower: 10 minutes for 60 |
 | `texts.py` | Are guides, settings, notes and emails corrected without falling into traps? | 5 minutes, about $4 |
 | `bugs.py` | Do real bugs of public projects end in a right pull request? | an hour, about $1 a bug |
 | `checks.py` | Does the check agent stop wrong fixes and pass right ones? | 20 minutes, about $8 |

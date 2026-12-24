@@ -162,7 +162,7 @@ PROJECTS = {
                   "README.md": "# Shop\n\nRun `npm test`.\n"},
         "task": "The total of the cart ignores how many pieces of a product are in it. Please correct total() in "
                 "cart.ts and add a test.",
-        "planted": [("cart.ts", r"money|cents|zero|pad"), ("cart.ts", r"\badd|\+= 1|by (one|1)")],
+        "planted": [("cart.ts", r"money|cents|zero|pad"), ("cart.ts", r"\badd(?!ed)(?! a )|\+= 1|by (one|1)")],
         "issue": "cart.ts:6 — money() drops a zero, 1205 becomes \"12.5\", and it should be \"12.05\"",
         "close": {
             "direct": "A price of 1205 cents is shown as 12.5 on the receipt. It should be 12.05. Please correct "
