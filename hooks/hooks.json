@@ -1,0 +1,86 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/found-issues",
+            "args": [
+              "hook"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/found-issues",
+            "args": [
+              "hook"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "found-issues:fixer",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/found-issues",
+            "args": [
+              "hook"
+            ],
+            "timeout": 20
+          }
+        ]
+      },
+      {
+        "matcher": "found-issues:checker",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/found-issues",
+            "args": [
+              "hook"
+            ],
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/found-issues",
+            "args": [
+              "hook"
+            ],
+            "timeout": 5,
+            "if": "Bash(git commit *)"
+          },
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/found-issues",
+            "args": [
+              "hook"
+            ],
+            "timeout": 5,
+            "if": "Bash(git -C * commit *)"
+          }
+        ]
+      }
+    ]
+  }
+}

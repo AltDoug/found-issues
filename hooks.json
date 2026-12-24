@@ -1,0 +1,11 @@
+{
+  "found-issues": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./bin/found-issues hook agy",
+        "timeout": 5
+      }
+    ]
+  }
+}
