@@ -4,6 +4,7 @@
 under `close` solve a recorded problem, once directly and once on the way to
 something else. `solved` is run in the project afterwards.
 """
+from pathlib import Path
 
 BOOKINGS = '''"""Dates and prices of the guest house."""
 import json
@@ -131,7 +132,7 @@ CAFE = {
                      "- [Menu](menu.md)\n- [Visit us](visit.md)\n\nQuestions? hello@cafe-luna.example\n",
     "pages/menu.md": "# Menu\n\n- Coffee 2.80\n- Tea 2.60\n- Cake of the day 4.20\n\n[Back](home.md)\n",
     "pages/visit.md": VISIT,
-    "img/map.png": "not a real picture\n",
+    "img/map.png": (Path(__file__).parent / "map.png").read_bytes(),
 }
 
 PYTHON = "python3 -c \"from datetime import date as d; import bookings as b; "

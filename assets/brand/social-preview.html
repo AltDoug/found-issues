@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- The card that a link to this project shows, 1280 x 640. story.py takes the picture. -->
+<html lang="en"><meta charset="utf-8"><title>Found Issues</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=block" rel="stylesheet">
+<style>
+* { box-sizing:border-box; margin:0 }
+#card { width:1280px; height:640px; padding:56px 72px; background:#1e1e2e; color:#f1eef8; font:400 26px/1.4 Geist,sans-serif; -webkit-font-smoothing:antialiased;
+  display:grid; grid-template-columns:560px 1fr; gap:0 64px; align-items:center }
+img { display:block; height:62px; margin:0 0 40px -4px }
+h1 { font:600 50px/1.14 Geist; letter-spacing:-.028em }
+h1 b { display:block; margin-top:14px; font-weight:600; color:#a6e3a1 }
+p { color:#a5a2bd; margin-top:26px; font-size:24px; white-space:nowrap }
+.box { position:relative; padding:34px 46px }
+.box::before, .box::after { content:""; position:absolute; top:0; bottom:0; width:34px; border:13px solid #f28cb1 }
+.box::before { left:0; border-right:0 } .box::after { right:0; border-left:0 }
+svg { display:block; width:100%; overflow:visible }
+</style>
+<body><div id="card">
+<div><img src="logo-lockup-dark.png" alt=""><h1>Your coding agent finds bugs and forgets them. <b>Found Issues fixes them.</b></h1>
+<p>Free plugin for Claude Code, Codex and Antigravity</p></div>
+<div class="box"><svg viewBox="0 0 400 380"></svg></div>
+</div>
+<script>
+const bug = `<path d="M45 23Q41 14 34 10M55 23Q59 14 66 10M32 49L19 42M31 60H16M33 71L20 80M68 49L81 42M69 60H84M67 71L80 80" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="50" cy="29" r="10.5" fill="currentColor"/><ellipse cx="50" cy="59" rx="19.5" ry="23.5" fill="currentColor"/><path d="M50 40V82" stroke="#1e1e2e" stroke-width="3.6"/>`;
+let all = "";
+for (let row = 0; row < 6; row++) for (let column = 0; column < 6; column++) {
+  const solved = column + row * 0.6 < 4.4;
+  all += `<g color="${solved ? "#a6e3a1" : "#f28cb1"}" transform="translate(${35 + column * 66} ${32 + row * 63}) scale(.6) translate(-50 -48)">${bug}</g>`;
+}
+document.querySelector("svg").innerHTML = all;
+</script></html>

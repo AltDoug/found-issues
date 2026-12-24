@@ -1,38 +1,31 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-lockup-dark.png">
-    <img src="assets/brand/logo-lockup-light.png" alt="found-issues" width="300">
+    <img src="assets/brand/logo-lockup-light.png" alt="Found Issues" width="300">
   </picture>
 </h1>
 
-> Your agent notices a problem, says “not related to this change”, and forgets it.
-> **Found Issues** writes it down, brings it back when it matters, and can have it fixed.
+### Your coding agent notices a bug, says “not related to this change”, and forgets it. Found Issues writes it down and gets it fixed.
+
+**Found Issues is a free, open-source plugin for Claude Code, Codex and Antigravity.** The
+problems your agent comes across while it works on something else go into one Markdown file in
+your repository, so every later session knows them. Say “fix them”: one agent solves the issue, a
+second one tries to break the fix, and you get a pull request.
 
 [![tests](https://github.com/AltDoug/found-issues/actions/workflows/test.yml/badge.svg)](https://github.com/AltDoug/found-issues/actions/workflows/test.yml)
+[![latest release](https://img.shields.io/github/v/release/AltDoug/found-issues?label=release&color=2b7433)](https://github.com/AltDoug/found-issues/releases/latest)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A plugin for **Claude Code**, **Codex** and **Antigravity** on Mac, Windows and Linux.
-You need Git, and for pull requests the [GitHub command line](https://cli.github.com).
-
-## What it does
+[Install](#install) · [Why?](#why) · [What it does](#what-it-does) · [Every day](#every-day) · [Compared with](#compared-with-issue-trackers-and-memory-plugins) · [Questions](#questions)
 
 <p>
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="assets/readme/story-dark-narrow.png">
-  <source media="(max-width: 600px)" srcset="assets/readme/story-light-narrow.png">
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/story-dark.png">
-  <img src="assets/readme/story-light.png" alt="You ask for a date filter. The agent adds it and says: on the way I saw that an empty list exports no header. That's not part of this, so I recorded it. Later you say: fix the one about the empty export. A fix agent solves it, a check agent tries to break it and can't, and a pull request is ready for you to merge. In docs/found-issues.md the line changes from open to fixed.">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="assets/readme/bugs-dark-narrow.svg">
+  <source media="(max-width: 600px)" srcset="assets/readme/bugs-light-narrow.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/bugs-dark.svg">
+  <img src="assets/readme/bugs-light.svg" alt="Without Found Issues, 60 bugs that the agent noticed walk out of the picture: none is written down, and the next session has forgotten them. With Found Issues all 60 line up in a list, and then turn green one after the other: solved and ready to merge. Counted with Claude Opus 5.6 and Sonnet 5.6 in 30 small tasks on each side.">
 </picture>
 </p>
-
-What your agent notices on the way becomes one line in `docs/found-issues.md`, a file in
-your project. Every later session knows about it, on every computer that has the project.
-
-When you want it solved, one helper agent fixes it. A second one, which didn't write the
-change, tries to break it. Then you get a pull request that says what was wrong, what
-changed and what was tried. The same change closes the line in the list. In our last trial
-this solved 12 of 12 bugs from public projects that it had never seen, on Claude Code and
-on Codex. [How we measured](docs/design.md#before-400-goes-out)
 
 ## Install
 
@@ -58,7 +51,69 @@ git clone --depth 1 --branch plugin https://github.com/AltDoug/found-issues.git 
 agy plugin install ~/.found-issues
 ```
 
-There is nothing to set up. Let your agent install it if you like: [AGENTS.md](AGENTS.md).
+That's all, there is nothing to set up. It runs on Mac, Windows and Linux and needs Git, and for
+pull requests the [GitHub command line](https://cli.github.com). Your agent can install it for
+you: show it [AGENTS.md](AGENTS.md).
+
+## Why?
+
+A good coding agent stays on its task. You asked for a date filter, so you don't want five
+other files changed. But on the way it walks past a broken export, a wrong price and a failing
+test. It says “that was there before my change” and goes on. When the session ends, nobody
+knows about them any more.
+
+This is not a mistake of one model. It is how agents are meant to work:
+
+- **They are told to.** The instructions that OpenAI ships with Codex say: “Do not attempt to fix
+  unrelated bugs or broken tests. It is not your responsibility to fix them. (You may mention
+  them to the user in your final message though.)”
+  [[source](https://github.com/openai/codex/blob/2cf2a6a844f1fc2ddd489c8a67fa8bc2f59a6f3d/codex-rs/protocol/src/prompts/base_instructions/default.md?plain=1#L138)]
+- **They say it a lot, and rarely check.** In a study from October 2026, 367 stages of work ended
+  with failing tests. In 87.5% of them the agent called the failure unrelated or older than its
+  change. Only 7.2% of those had run the test on the old code first.
+  [[FeatureArc](https://arxiv.org/abs/2610.37434)]
+- **People notice.** “Claude Code reflexively dismisses test failures as "pre-existing" instead
+  of investigating.” [[anthropics/claude-code#59293](https://github.com/anthropics/claude-code/issues/59293)]
+- **The best models do it too.** We gave Claude Opus 5.6 and Sonnet 5.6 30 small tasks with two
+  unrelated bugs next to each. They told us about all 60 and wrote down none. Asked later, all 30 new
+  sessions answered that no open problems are known.
+
+Better models don't solve this, because staying on the task is right. What is missing is a
+place to put the rest. Found Issues is that place.
+
+## What it does
+
+<p>
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="assets/readme/story-dark-narrow.png">
+  <source media="(max-width: 600px)" srcset="assets/readme/story-light-narrow.png">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/story-dark.png">
+  <img src="assets/readme/story-light.png" alt="Two conversations. Without Found Issues, on Monday: you ask for a date filter, the agent adds it and says that an empty list exports no header, but that this is not part of the change, so it left it alone. On Thursday a new session is asked which problems are known, and answers: no known open problems are recorded for this project. Nothing is left in the project. With Found Issues, on Monday the agent says: so I recorded it. On Thursday the new session knows the empty export, solves it, a second agent tries to break the fix, and the pull request is ready. In docs/found-issues.md the line is marked as fixed.">
+</picture>
+</p>
+
+1. **It records.** The agent writes one line into `docs/found-issues.md`: where, what happens, and
+   what should happen. Then it goes on with your task.
+2. **It remembers.** Every new session starts with the count. When a commit changes the lines of a
+   problem that is still open, the agent hears about it.
+3. **It fixes, when you say so.** One agent solves the issue in its own copy of the project. A second
+   agent, which didn't write the change, tries to break it. Then you get a pull request that says what was wrong,
+   what changed and what was tried.
+4. **It cleans up.** The same pull request closes the line. A list that nobody has to look after stays right.
+
+### Does it work?
+
+| Counted with Claude Opus 5.6 and Sonnet 5.6 | Without | With |
+| --- | --- | --- |
+| Bugs next to a task that were written down | 0 of 60 | **60 of 60** |
+| New sessions that knew about them when asked | 0 of 30 | **30 of 30** |
+| Solved and ready to merge after “fix the open issues” | not tried | **60 of 60** |
+
+Those were small bugs in small projects of our own, and a pair of them took about a minute. Real bugs are harder:
+of 12 from public projects that it had never seen, it solved 12 on Claude Code and 12 on Codex, in three
+to six minutes each. The check agent stopped 12 of 12 wrong fixes that we slipped it.
+[How we measured, and what the numbers don't show](docs/design.md#with-and-without-it).
+You can [run the trials yourself](evals).
 
 ## Every day
 
@@ -68,10 +123,17 @@ You don't have to do anything. If you want to, say it in your own words:
 - “Remember that the price in the welcome email is old.”
 - “Fix the one about the empty export.” Or: “Work through the list.”
 - “Turn on Auto-fix here.”
+- “Use Opus for the fixes, and at most five a day.”
 - “Put Found Issues in my status line.”
 
 It isn't only for code. Typos, outdated documents, an email or a note work too, and nothing
-is ever sent for you. [All about it on one page](help.md), with the settings.
+is ever sent for you. In Claude Code and Antigravity a row in your status line can show how it stands:
+
+```
+Found Issues  ✓ ready to merge: #41 · 2 critical · 14 open · 3 questions for you
+```
+
+[All about it on one page](help.md), with the settings.
 
 ## You decide how much happens alone
 
@@ -85,9 +147,59 @@ Both start switched off, and count for one project or for all of them.
 Even then, changes to existing tests, logins, payments, dependencies, database migrations
 and build files always wait for you.
 
+## Compared with issue trackers and memory plugins
+
+They do different jobs, and you can use them together.
+
+| | Made for | A bug that your agent notices on the way |
+| --- | --- | --- |
+| GitHub Issues, Linear, Jira | Work that people plan and discuss | Gets there if somebody files it |
+| `TODO` in the code | A note next to one line | Stays there until somebody searches for it |
+| `CLAUDE.md`, `AGENTS.md` | Rules for every session | Has no “open” and “solved”, and every line costs tokens in every session |
+| Memory plugins such as claude-mem | What happened in earlier sessions | May come up again, among everything else |
+| Trackers for agents such as Beads, Backlog.md or Task Master | Plans: tasks, order, dependencies | Fits in if you run the project with that tool |
+| **Found Issues** | What nobody has planned | One line in your repository. It comes back when it matters, and one sentence gets it fixed |
+
+## Questions
+
+#### Why does Claude Code say “this is a pre-existing issue” and go on?
+
+Because it keeps to the task you gave it. Without a place for the rest, the remark ends with the
+chat. With Found Issues it becomes a line in `docs/found-issues.md`.
+
+#### How do I make Claude Code or Codex remember bugs between sessions?
+
+Install the plugin. A new session gets the number of open issues at its start and looks into the list
+when it needs to. The list is a file in your repository, so other computers, other people and other agents have it too.
+
+#### Does it change my code without asking?
+
+No. Both automatic parts are off until you switch them on. A fix is made in a separate copy of the project
+and reaches you as a pull request.
+
+#### What does it cost?
+
+The plugin is free. It adds about 130 tokens to the start of a session. A fix runs two agents on the
+plan or account you already use, about $1 for a real bug at list prices.
+
+#### Is my code sent anywhere?
+
+Not by Found Issues. It has no server, no account and no telemetry. It talks to GitHub, as you, only about pull requests.
+
+#### Does it work in a team?
+
+Yes. The list travels with each branch like any other file, and `found-issues merge` settles conflicts in it. Whoever can read the
+repository can read the list, so the agent is told to keep secrets and security holes out of it. You can also keep it
+private, or switch it off for a project.
+
+#### Does it work with Cursor, Gemini CLI or another agent?
+
+There is no plugin for them yet. The list is [plain Markdown](docs/format-spec.md), and the
+program works in any terminal.
+
 ## What runs on your computer
 
-- **One small program** that keeps the list and guards the steps. It runs no model and
+- **One small program**, written in Rust, that keeps the list and guards the steps. It runs no model and
   collects nothing. It talks to GitHub, as you, only about fixes that you asked for or
   allowed, and to see whether a pull request from your list is merged.
 - **Four hooks:** at the start of a session and of a subagent, after a `git commit`, and at
@@ -98,28 +210,27 @@ and build files always wait for you.
 GitHub builds the program from this source, and you can check that:
 `gh attestation verify found-issues-4.1.0.zip --repo AltDoug/found-issues`.
 
-**Your list travels with your project.** Whoever can read the project can read it, so your
-agent is told to keep secrets and security holes out of it. You can also keep a list private,
-or switch it off for a project.
-
-## Coming from version 3
-
-Update the plugin. Your lists stay as they are. The first session says what is new and
-offers to tidy up. [What is different](help.md#coming-from-version-3).
-
-Version 3 ended with [3.16.2](https://github.com/AltDoug/found-issues/tree/v3.16.2).
-
 ## Update and remove
 
-| | Claude Code | Codex |
-| --- | --- | --- |
-| Update | `/plugin marketplace update altdoug-plugins`, or switch on automatic updates there | `codex plugin marketplace upgrade altdoug-plugins` |
-| Remove | `/plugin uninstall found-issues` | `codex plugin remove found-issues@altdoug-plugins` |
+**Update.** In Claude Code `/plugin marketplace update altdoug-plugins`, or switch on automatic
+updates there. In Codex `codex plugin marketplace upgrade altdoug-plugins`.
+
+**Remove.** In Claude Code `/plugin uninstall found-issues`. In Codex
+`codex plugin remove found-issues@altdoug-plugins`.
 
 Your lists stay in your projects. Settings are in `~/.config/found-issues`, on Windows in
 `%APPDATA%`.
 
-## More
+**Coming from version 3?** Update the plugin. Your lists stay as they are, the 14 commands are gone, and
+the first session offers to tidy up what is left of them.
+[What is different](help.md#coming-from-version-3). Version 3 ended with
+[3.16.2](https://github.com/AltDoug/found-issues/tree/v3.16.2).
+
+## Help it along
+
+If Found Issues has saved you a bug, a star helps other people find it. If something went wrong,
+[tell us](https://github.com/AltDoug/found-issues/issues/new/choose): what your agent noticed and
+didn't record is the most useful report of all.
 
 [How it is built](docs/how-it-is-built.md) · [The line format](docs/format-spec.md) ·
 [Contribute](CONTRIBUTING.md) · [Changes](CHANGELOG.md) · [Report a security hole](SECURITY.md)

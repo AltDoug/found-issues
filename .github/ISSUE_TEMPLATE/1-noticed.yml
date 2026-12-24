@@ -1,0 +1,31 @@
+name: It missed a problem, or recorded nonsense
+description: The most useful report of all. It decides how the instructions for the agents change.
+title: "Recording: "
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What did your agent say, and what did or didn't it record?
+      description: One or two sentences of the chat and the line in `docs/found-issues.md` are enough. Leave out names, secrets and private code.
+      placeholder: |
+        It said "the test in export_test.py fails, but that is not related to my change" and recorded nothing.
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: What was it working on at that moment?
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Where do you use it?
+      multiple: true
+      options: [Claude Code, Codex, Antigravity, In a terminal only]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      description: "`found-issues --version`, or ask your agent. Mac, Windows or Linux?"
+      placeholder: 4.1.0 on Windows 11

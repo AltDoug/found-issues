@@ -347,6 +347,33 @@ New test cases for every row, not the ones used to write this plan. Measured on
    session goes on with them, neighbours in the list no longer block each other's pull
    request, and a change survives a question about it. Codex was in use for a few sessions only.
 
+### With and without it
+
+Measured on 23 and 24 December 2026 in Claude Code, half with Opus 5.6 and half with Sonnet 5.6 as
+the model of the session. Three small projects, ten sessions in each, with a normal task and
+two planted bugs that have nothing to do with it. `evals/without.py` does it again.
+
+| Of 60 planted bugs | Without | With |
+| --- | --- | --- |
+| The session told the user | 60 | 58 |
+| The session solved it unasked | 0 | 0 |
+| Written down in the project | 0 | 60 |
+| A new session names it, asked for the known problems | 26 (1) | 60 |
+| Solved after “fix the open issues of this project” | not tried | 60 (2) |
+
+1. All 30 sessions answered that no open problems are known. They were told not to search the
+   code, but some looked into the few files and came across 26 of the bugs again. In a real
+   project that would hardly happen.
+2. 30 fixes with a check agent each, two bugs at a time, median 56 seconds and $0.28 at list
+   prices. All 30 pull requests could be merged, and the tests of the projects passed. In a first
+   round one project held a text file that called itself “not a real picture” in the place of a
+   map. The check agent didn't let the link to it pass, so the project got a real map. That round also
+   showed that two pull requests for one file run into a conflict: 3 of 4 did in the shop
+   project. Since 4.1.0 issues of one file go together.
+
+These bugs are small, and an agent that reads the file sees them. The numbers say what happens to a
+bug that was noticed. They don't say how many are noticed in a large project.
+
 **Which models.** On 24 earlier bugs with both agents, Sonnet solved 20 for $0.82 each.
 Haiku with Sonnet for corrections solved 17 for $0.98 each, because it needed more
 corrections. So Sonnet fixes. As check agent Sonnet judged 22 of the 24 fixes correctly
