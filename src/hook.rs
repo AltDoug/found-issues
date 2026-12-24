@@ -7,7 +7,7 @@ use crate::observe::HOW;
 use crate::project::{real, Project};
 use crate::settings::Home;
 use crate::show::counts;
-use crate::{fix, kept, store, upgrade, work};
+use crate::{fix, kept, store, turn, upgrade, work};
 use reader::parse::project_path;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -46,7 +46,7 @@ fn start(project: &Project, name: &str, whole: bool) -> io::Result<Option<String
             text += &format!(", {}", waiting(asks));
         }
     }
-    text += &format!(".\nWhen you notice a real problem outside your task, record it once and go on:\n`{name} {HOW}`\nDo not fix it. Do not record guesses, matters of taste, secrets or security holes. ");
+    text += &format!(".\nWhen you notice a real problem outside your task, record it once and go on:\n`{name} {HOW}`\nDo not fix it yourself. Do not record guesses, matters of taste, secrets or security holes. ");
     if !whole {
         text += "Put those in your report.";
         return Ok(Some(text));
@@ -62,6 +62,7 @@ fn start(project: &Project, name: &str, whole: bool) -> io::Result<Option<String
         _ => " in the same branch",
     };
     text += &format!("When your change fixes a recorded issue, close it{place}{with}: `{call}close ID` (IDs: `{call}list`)");
+    text += turn::hint(project).unwrap_or_default();
     if list.conflicts > 0 {
         text += &format!("\nThe list has a merge conflict. Settle it: `{call}merge`.");
     }

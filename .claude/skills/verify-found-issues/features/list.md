@@ -19,7 +19,7 @@ sources:
   - Cargo.toml
 proven: 2026-12-23
 proven-hash: 1330e338763a
-proven-sources: eb260494e782
+proven-sources: 287da951d268
 ---
 
 ## What it is

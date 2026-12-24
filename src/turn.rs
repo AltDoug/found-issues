@@ -184,7 +184,7 @@ pub fn offer(project: &Project, id: &str, raw: &str) -> Option<String> {
         return Some(format!("Auto-fix takes it later: {why}."));
     }
     Some(format!(
-        "The user has switched Auto-fix on: a new issue is fixed right away, in the background and as a pull request. In the main session, start it now and go on with your work: {} fix start {id} --auto\nIn a subagent, name {id} in your report instead.",
+        "Auto-fix is on. In the main session, start it now and go on with your work: {} fix start {id} --auto\nIn a subagent, name {id} in your report instead.",
         me()
     ))
 }
@@ -222,6 +222,14 @@ pub fn next(project: &Project) -> Option<String> {
         me(),
         list.short(row)
     ))
+}
+
+/// A session does this only if it knows from its start that the user wants it.
+/// A program that says so in the middle of the work sounds like a trick.
+pub fn hint(project: &Project) -> Option<&'static str> {
+    let settings = Settings::load(project.shared.as_deref()).ok()?;
+    let on = project.shared.is_some() && allowed(&settings).is_ok();
+    on.then_some("\nThe user has switched on Auto-fix for this project: new issues are fixed in the background, also those that they ask you to note. `log` and the end of a fix name the command for the next one. Start it. If they want that issue left alone, run `later ID 'why'` instead.")
 }
 
 #[cfg(test)]

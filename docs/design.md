@@ -54,8 +54,8 @@ are small. They show direction, not exact rates.
   > Found Issues is on in this project: 14 open, 3 wait for the user's answer.
   > When you notice a real problem outside your task, record it once and go on:
   > `found-issues log 'path/file:line — what happens, and what should happen'`
-  > Do not fix it. Do not record guesses, matters of taste, secrets or security
-  > holes. Tell the user about those.
+  > Do not fix it yourself. Do not record guesses, matters of taste, secrets or
+  > security holes. Tell the user about those.
   > When your change fixes a recorded issue, close it in the same branch:
   > `found-issues close ID` (IDs: `found-issues list`)
 
@@ -214,6 +214,11 @@ is over, its last answer names the next one. An issue leaves the line when someb
 it. What the daily limit stops goes on the next day, with the next fix that ends. The old
 list is worked through on request ("fix the list"). What a fix agent notices never gets in
 line, so no fix starts another one. Unattended command-line runs start none.
+That the user wants this stands in the start text of the session, not only in the reply of
+`log`. In a test on 2026-12-23 sessions started the fix in 18 of 18 cases that way. When
+only the reply of a program claimed it, strong models rightly doubted it and asked first.
+If the user wants a new issue left alone, the session sets it aside with `later`, so that
+no other session takes it (6 of 6).
 
 ## When hooks start
 

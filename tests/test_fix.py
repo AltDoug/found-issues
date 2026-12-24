@@ -263,7 +263,7 @@ class Starting(Fixing):
         self.assertIn("[checked, not published]", self.fi("list"))
         # It doesn't hold up the others.
         self.fi("settings", "auto-fix", "on")
-        self.assertIn("switched Auto-fix on", self.fi("log", "src/b.py:3 — two"))
+        self.assertIn("Auto-fix is on", self.fi("log", "src/b.py:3 — two"))
         self.assertIn("is in this branch now", self.fi("fix", "ship", ident, "--apply"))
 
     def test_without_a_sign_in_the_user_decides(self):
@@ -408,7 +408,10 @@ class Starting(Fixing):
 class ByItself(Fixing):
     def test_a_new_issue_is_offered_only_if_the_user_wants_it(self):
         self.assertNotIn("Auto-fix", self.fi("log", "src/a.py:3 — one"))
+        self.assertNotIn("Auto-fix", self.hook("SessionStart"))
         self.fi("settings", "auto-fix", "on")
+        self.assertIn("The user has switched on Auto-fix", self.hook("SessionStart"))
+        self.assertNotIn("Auto-fix", self.hook("SubagentStart"))
         said = self.fi("log", "src/a.py:30 — two")
         ident = said.split()[1].rstrip(":")
         self.assertIn(f"found-issues fix start {ident} --auto", said)
@@ -422,6 +425,7 @@ class ByItself(Fixing):
         self.fi("fix", "stop", ident)
         self.env["CLAUDE_CODE_ENTRYPOINT"] = "sdk-cli"
         self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:5 — five"))
+        self.assertNotIn("Auto-fix", self.hook("SessionStart"))
         self.assertIn("nobody is here", self.refused("fix", "start", ident, "--auto"))
 
     def test_two_sessions_start_only_one_automatic_fix(self):
@@ -438,7 +442,7 @@ class ByItself(Fixing):
         self.fi("settings", "auto-fix", "on")
         ident = self.passed()
         self.fi("fix", "ship", ident)
-        self.assertIn("switched Auto-fix on", self.fi("log", "src/b.py:3 — three"))
+        self.assertIn("Auto-fix is on", self.fi("log", "src/b.py:3 — three"))
         # The same file would lead to a conflict until the first change is merged.
         said = self.fi("log", "src/a.py:20 — four")
         self.assertIn("Auto-fix takes it later: the change for", said)
@@ -446,7 +450,7 @@ class ByItself(Fixing):
         self.assertIn("not merged yet", self.refused("fix", "start", four, "--auto"))
         self.git("push", "-q", "origin", f"origin/fix/prints-nothing-{ident}:main")
         self.git("fetch", "-q")
-        self.assertIn("switched Auto-fix on", self.fi("log", "src/a.py:21 — five"))
+        self.assertIn("Auto-fix is on", self.fi("log", "src/a.py:21 — five"))
 
     def test_what_the_agents_noticed_waits_for_the_user(self):
         self.fi("settings", "auto-fix", "on")
