@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `found-issues log --help` and `log -h` print the usage of `log` and exit 0. They were read as the entry text and failed with a missing separator error.
+
 ## [3.16.2] - 2026-12-22
 
 ### Fixed

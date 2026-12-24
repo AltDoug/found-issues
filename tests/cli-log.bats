@@ -588,3 +588,20 @@ EOF
   [ "$(ls Docs | wc -l | tr -d ' ')" = "1" ]
   [ "$(ls -d [Dd][Oo][Cc][Ss] | wc -l | tr -d ' ')" = "1" ]
 }
+
+@test "log: --help and -h print the usage, exit 0 and write nothing" {
+  local args
+  for args in "--help" "-h" "--critical --help" "--fix small -h" "--manual=why --help"; do
+    # shellcheck disable=SC2086
+    fi_run log $args
+    [ "$status" -eq 0 ]
+    [[ "$output" == "Usage: found-issues log "* ]]
+    [ ! -e docs/found-issues.md ]
+  done
+}
+
+@test "log: an entry that mentions --help is still logged" {
+  fi_run log src/a.sh:1 — sync --help fails
+  [ "$status" -eq 0 ]
+  grep -qF 'sync --help fails' docs/found-issues.md
+}

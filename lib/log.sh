@@ -21,6 +21,8 @@
 #
 # Symptom may include "(suggested: ...)" inline.
 
+_FI_LOG_USAGE='Usage: found-issues log [--critical] [--fix small|medium|large | --decide "<q>" | --manual "<why>"] <location> — <symptom>'
+
 # Apply log's requested fix tag to the entry it matched instead of appending
 # (v3 review I2: the tag used to be dropped on escalation and on a deferred
 # match). Reads cmd_log's tag_kind; sets _fi_log_line to the entry as it now
@@ -57,6 +59,7 @@ cmd_log() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --critical) critical="yes"; shift ;;
+      -h|--help) printf '%s\n' "$_FI_LOG_USAGE"; return 0 ;;
       --fix|--decide|--manual)
         [[ -z "$tag_kind" ]] || { fi_err "found-issues log: one fix tag per entry (got $1 after --$tag_kind)"; return 2; }
         fi_need_value log "$1" $# "${2:-}" || return 2
@@ -80,7 +83,7 @@ cmd_log() {
 
   if [[ $# -eq 0 ]]; then
     fi_err "found-issues log: missing arguments"
-    fi_err "Usage: found-issues log [--critical] [--fix small|medium|large | --decide \"<q>\" | --manual \"<why>\"] <location> — <symptom>"
+    fi_err "$_FI_LOG_USAGE"
     return 2
   fi
 
@@ -108,7 +111,7 @@ cmd_log() {
   local location symptom
   if [[ "$input" != *" — "* ]]; then
     fi_err "found-issues log: missing ' — ' separator"
-    fi_err "Usage: found-issues log [--critical] [--fix small|medium|large | --decide \"<q>\" | --manual \"<why>\"] <location> — <symptom>"
+    fi_err "$_FI_LOG_USAGE"
     return 2
   fi
   location="${input%% — *}"
