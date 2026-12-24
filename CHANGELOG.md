@@ -2,6 +2,13 @@
 
 What changed for people who use Found Issues, newest first.
 
+## [4.0.1] - 2026-12-23
+
+### Fixed
+- A finished fix waits for you if Auto-merge is off, also if your own rules let the agent
+  merge its work. If a step of a fix is refused, the agent stops and tells you, and
+  doesn't publish the change in another way.
+
 ## [4.0.0] - 2026-12-23
 
 Written anew as one small program with two helper agents.
@@ -36,6 +43,7 @@ Written anew as one small program with two helper agents.
 - Auto-fix and Auto-merge start off, also if you had the old Auto-fix on.
 - Codex asks you to approve the plugin's hooks, and again after each update.
 
+[4.0.1]: https://github.com/AltDoug/found-issues/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/AltDoug/found-issues/compare/v3.16.2...v4.0.0
 
 ## Up to version 3.16.2

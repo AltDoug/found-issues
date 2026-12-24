@@ -20,6 +20,8 @@ use std::time::Duration;
 /// Commits and pushes can start the project's own checks.
 pub const PATIENCE: Duration = Duration::from_secs(15 * 60);
 const LONGEST: usize = 3000;
+/// Many users have a general rule that agents merge their own work.
+const LEAVE: &str = "Don't merge it yourself, also if other rules allow that for your own work.";
 /// What Git leaves in its folder while it waits for the user.
 const BEGUN: [&str; 6] = [
     "MERGE_HEAD",
@@ -75,10 +77,12 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
     if settings.on("auto-merge") {
         said.push(match repo.merge(&project, &work, &settings, &url, &head) {
             Ok(()) => "GitHub merges it when its checks have passed.".into(),
-            Err(why) => format!("It waits for the user, because {why}."),
+            Err(why) => format!("It waits for the user, because {why}. {LEAVE}"),
         });
     } else {
-        said.push("It waits for the user to merge it.".into());
+        said.push(format!(
+            "It waits for the user to merge it, because Auto-merge is off for these fixes. {LEAVE}"
+        ));
     }
     for (name, files) in others(&project, &work, &head) {
         let files = files.join(", ");

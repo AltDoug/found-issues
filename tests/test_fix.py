@@ -811,7 +811,7 @@ class Shipping(Fixing):
         self.github()
         ident = self.passed()
         said = self.fi("fix", "ship", ident)
-        self.assertIn(f"Pull request for {ident}: {URL}\nIt waits for the user to merge it.", said)
+        self.assertIn(f"Pull request for {ident}: {URL}\nIt waits for the user to merge it, because Auto-merge is off", said)
         (args, body), = self.calls("pr create")
         self.assertEqual("Print the total", args[args.index("--title") + 1])
         self.assertEqual("main", args[args.index("--base") + 1])

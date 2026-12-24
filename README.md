@@ -94,7 +94,7 @@ and build files always wait for you.
 - **The two helper agents** belong to your session and use its plan or account.
 
 GitHub builds the program from this source, and you can check that:
-`gh attestation verify found-issues-4.0.0.zip --repo AltDoug/found-issues`.
+`gh attestation verify found-issues-4.0.1.zip --repo AltDoug/found-issues`.
 
 **Your list travels with your project.** Whoever can read the project can read it, so your
 agent is told to keep secrets and security holes out of it. You can also keep a list private,
