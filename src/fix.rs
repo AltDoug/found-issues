@@ -459,6 +459,7 @@ impl Step<'_> {
         }
         let (head, change) = self.change()?;
         let answer = self.work.fixer.clone().unwrap_or_default();
+        self.also_seen(&answer);
         for (id, why) in with(&answer, Word::Blocked) {
             self.lines.push(format!(
                 "{} could not be done here: {why}\nIt stays open, and this does not count as an attempt.",
@@ -546,6 +547,7 @@ impl Step<'_> {
                 brief::checker(&self.work, &self.settings, changed)
             )));
         }
+        self.also_seen(&answer);
         let claims = self.work.fixer.clone().unwrap_or_default();
         let mut wrong = with(&answer, Word::Fix);
         // Two agents say that a person has to decide. That is an answer.
@@ -587,7 +589,6 @@ impl Step<'_> {
                 });
             }
         }
-        self.also_seen();
         if !changed || self.work.ids.is_empty() {
             return self.end(true);
         }
@@ -603,16 +604,12 @@ impl Step<'_> {
         Project::find(&self.work.origin).or_else(|_| Project::find(Path::new(".")))
     }
 
-    fn also_seen(&mut self) {
-        let answers = [&self.work.fixer, &self.work.checker];
-        let seen = answers.into_iter().flatten().filter_map(Answer::also_seen);
-        let seen: Vec<_> = seen.map(str::to_owned).collect();
-        if !seen.is_empty() {
-            turn::notice(self.project, &seen);
+    fn also_seen(&mut self, answer: &Answer) {
+        if let Some(seen) = answer.also_seen() {
+            turn::notice(self.project, &[seen.to_owned()]);
             self.lines.push(format!(
-                "The agents also noticed this. Record what is real and new with `{} log`:\n{}",
-                me(),
-                seen.join("\n")
+                "The agent also noticed this. Record what is real and new with `{} log --wait`, which leaves it to the user:\n{seen}",
+                me()
             ));
         }
     }

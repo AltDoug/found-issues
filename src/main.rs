@@ -49,6 +49,7 @@ const HELP: &str = "Found Issues keeps a list of problems that were noticed alon
   found-issues fix stop ID           Give up and free the issue
 
 Use log --critical for something urgent. The user closes such an entry: close ID --by-user.
+Use log --wait for something that Auto-fix leaves to the user.
 For scripts: found-issues list --json [--status open|deferred|fixed|all]
 For a status line: found-issues status [--format segment|plain] [--cwd FOLDER]";
 
@@ -87,17 +88,28 @@ pub fn invalid() -> io::Error {
 /// What version 3 wanted to know when an issue was recorded.
 const OLD: [&str; 3] = ["--fix", "--decide", "--manual"];
 
+fn record(words: &[&str]) -> io::Result<String> {
+    if words.iter().any(|word| OLD.contains(word)) {
+        let text = "these options of `log` belong to version 3. Now only: log 'path/file:line — what happens, and what should happen'. For something only the user can decide, then: ask ID 'question'";
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, text));
+    }
+    let has = |name| words.contains(&name);
+    let known = ["--critical", "--wait"];
+    let rest: Vec<_> = words.iter().filter(|word| !known.contains(word)).collect();
+    match rest.as_slice() {
+        [text] if !text.starts_with("--") => commands::log(has("--critical"), has("--wait"), text),
+        _ => Err(invalid()),
+    }
+}
+
 fn run(args: &[String]) -> io::Result<String> {
     let words: Vec<_> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         [] => show::list(&[]),
         ["list", ..] => show::list(&args[1..]),
         ["show", _, ..] => show::show(&args[1..]),
-        ["log", "--critical", text] | ["log", text, "--critical"] => commands::log(true, text),
-        ["log", text] if !text.starts_with("--") => commands::log(false, text),
-        ["log", more @ ..] if more.iter().any(|word| OLD.contains(word)) => {
-            let text = "these options of `log` belong to version 3. Now only: log 'path/file:line — what happens, and what should happen'. For something only the user can decide, then: ask ID 'question'";
-            Err(io::Error::new(io::ErrorKind::InvalidInput, text))
+        ["log", more @ ..] if !more.iter().any(|word| ["--help", "-h"].contains(word)) => {
+            record(more)
         }
         ["close", _, ..] => commands::close(&args[1..]),
         ["reopen", id] => commands::reopen(id),

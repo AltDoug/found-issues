@@ -85,7 +85,8 @@ fn shown(project: &Project) -> String {
     path.map_or_else(|_| "the private list".into(), crate::project::slashes)
 }
 
-pub fn log(critical: bool, text: &str) -> io::Result<String> {
+/// With `wait` it is not fixed before the user asks for it.
+pub fn log(critical: bool, wait: bool, text: &str) -> io::Result<String> {
     let project = open_here()?;
     let cwd = crate::project::real(&env::current_dir()?)?;
     let seen = observation(&project, &cwd, text)?;
@@ -174,7 +175,8 @@ pub fn log(critical: bool, text: &str) -> io::Result<String> {
         }
         _ => (),
     }
-    if let Some(offer) = crate::turn::offer(&project, &id, &raw) {
+    let offer = (!wait).then(|| crate::turn::offer(&project, &id, &raw));
+    if let Some(offer) = offer.flatten() {
         answer += &format!("\n{offer}");
     }
     Ok(answer)

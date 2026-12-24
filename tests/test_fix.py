@@ -467,6 +467,7 @@ class ByItself(Fixing):
         self.ended("checker", f"PASS {ident}")
         self.fi("fix", "next", ident)
         self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:9 — another one there"))
+        self.assertNotIn("Auto-fix", self.fi("log", "--wait", "A page — something else that it said"))
         # What the user had recorded in such a file keeps its turn.
         self.assertIn(f"fix start {before} --auto", self.fi("fix", "ship", ident, "--apply"))
         self.assertIn("a fix agent noticed it", self.refused("fix", "start", seen.split()[1].rstrip(":"), "--auto"))
@@ -728,7 +729,7 @@ class Shipping(Fixing):
         self.ended("fixer", f"DONE {one}: x\nDONE {two}: x")
         self.fi("fix", "next", one)
         self.ended("checker", f"PASS {one}\nPASS {two}\n\n**ALSO SEEN:**\n- `src/c.py:1`: odd")
-        self.assertIn("log`:\n- `src/c.py:1`: odd\n", self.fi("fix", "next", one))
+        self.assertIn("log --wait`, which leaves it to the user:\n- `src/c.py:1`: odd\n", self.fi("fix", "next", one))
         self.fi("fix", "ship", two)
         (args, _), = self.calls("pr create")
         self.assertEqual("Print the sum (and 1 more)", args[args.index("--title") + 1])
