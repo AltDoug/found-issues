@@ -254,3 +254,38 @@ EOF
   [[ "$output" == *"Re-deferred"* ]]
   fi_assert_both_entries_survived
 }
+
+@test "defer: --help and -h print usage and change nothing" {
+  fi_run log "src/cli.sh:1 — the --help and -h flags are ignored"
+  cp docs/found-issues.md before.md
+  local args
+  for args in "--help" "-h" "src/cli.sh --help" "src/cli.sh -h" "src/cli.sh --reason later --help"; do
+    fi_run defer $args
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Usage: found-issues defer <match>"* ]]
+    cmp before.md docs/found-issues.md
+  done
+}
+
+@test "defer: an unknown option in place of <match> is refused, not searched for" {
+  fi_run log "src/cli.sh:1 — the --force flag is ignored"
+  cp docs/found-issues.md before.md
+  fi_run defer --force
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"unknown option '--force'"* ]]
+  cmp before.md docs/found-issues.md
+}
+
+@test "defer: a pasted ledger line or other dash text with a space is still searched for" {
+  fi_run log "src/a.sh:1 — null check missing"
+  fi_run log "src/b.sh:2 — returns -1 returned by the helper"
+  local line
+  line="$(grep -F 'src/a.sh' docs/found-issues.md)"
+  [[ "$line" == "- [open] "* ]]
+  fi_run defer "$line" --reason later
+  [ "$status" -eq 0 ]
+  grep -qE '^- \[deferred\] .*src/a\.sh.*\(reason: later\)' docs/found-issues.md
+  fi_run defer "-1 returned"
+  [ "$status" -eq 0 ]
+  grep -qE '^- \[deferred\] .*src/b\.sh' docs/found-issues.md
+}

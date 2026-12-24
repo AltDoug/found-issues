@@ -30,11 +30,22 @@ cmd_defer() {
   local reason=""
   local mute_until=""
   local until_spec=""
+  local usage="Usage: found-issues defer <match> [--reason \"<text>\"] [--mute-until YYYY-MM-DD] [--until pr:<o/r#N>|date:<YYYY-MM-DD>|\"<text>\"]"
+
+  # An option in the <match> slot is not a search text: `defer --help` used to
+  # defer the entry that mentions --help. A dash word with whitespace is no
+  # option: a pasted "- [open] ..." ledger line is still searched for.
+  case "$match" in
+    -h|--help) printf '%s\n' "$usage"; return 0 ;;
+    -*[[:space:]]*) ;;
+    -*) fi_unknown_arg defer "$match"; return 2 ;;
+  esac
 
   # Argument parsing
   shift || true
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      -h|--help) printf '%s\n' "$usage"; return 0 ;;
       --reason)
         fi_need_value defer --reason $# "${2:-}" || return 2
         reason="$2"; shift 2 ;;
@@ -74,7 +85,7 @@ cmd_defer() {
 
   if [[ -z "$match" ]]; then
     fi_err "defer: missing <match> argument"
-    fi_err "Usage: found-issues defer <match> [--reason \"<text>\"] [--mute-until YYYY-MM-DD] [--until pr:<o/r#N>|date:<YYYY-MM-DD>|\"<text>\"]"
+    fi_err "$usage"
     return 2
   fi
 
