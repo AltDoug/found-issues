@@ -3,6 +3,7 @@
 Your agent notices problems while it does something else. Found Issues writes
 them down once, brings them back when they matter and takes them off the list
 when they are solved. Everything stays in one Markdown file in your project.
+[See it at work](https://github.com/AltDoug/found-issues#readme), with pictures and numbers.
 
 ## Every day
 

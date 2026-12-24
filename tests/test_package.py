@@ -50,10 +50,17 @@ class Package(unittest.TestCase):
         programs |= {"bin/found-issues", "bin/found-issues.exe"}
         texts = {".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".antigravity-plugin/plugin.json",
                  "hooks.json", "hooks/hooks.json", "hooks/codex.json", "skills/found-issues/SKILL.md",
-                 "skills/fix/SKILL.md", "agents/fixer.md", "agents/checker.md", "README.md", "LICENSE"}
+                 "skills/fix/SKILL.md", "agents/fixer.md", "agents/checker.md", "README.md", "LICENSE",
+                 "SECURITY.md"}
         self.assertEqual(programs | texts | {"assets/icon.png", ".gitattributes"}, files)
         for name in texts:
-            self.assertNotRegex((root / name).read_text(encoding="utf-8"), r"/Users/|\.t3/|agent-config")
+            text = (root / name).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"/Users/|\.t3/|agent-config")
+            for link in re.findall(r"\]\((?!https:)([^)#]*)", text):
+                self.assertTrue(not link or (root / link).is_file(), f"{name} links to {link}")
+        face = json.loads((root / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["interface"]
+        for icon in ("logo", "composerIcon"):
+            self.assertTrue((root / face[icon]).is_file(), icon)
         if os.name != "nt":
             self.assertTrue(all(os.access(root / name, os.X_OK) for name in programs))
 
