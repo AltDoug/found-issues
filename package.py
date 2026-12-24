@@ -18,7 +18,9 @@ KINDS = {"mac-arm64": "Darwin arm64", "mac-x64": "Darwin x86_64",
          "linux-arm64": "Linux aarch64", "linux-x64": "Linux x86_64", WINDOWS: "Windows AMD64"}
 MARKET = "found-issues-local"
 VERSION = re.search(r'^version = "(.+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
-ABOUT = "Remembers the problems your agent notices, and brings them back when they matter."
+ABOUT = ("Writes down the bugs that your coding agent notices but doesn't fix, brings them back in later sessions, "
+         "and fixes them with a second agent that checks the work.")
+PAGE = "https://github.com/AltDoug/found-issues"
 
 
 def here():
@@ -41,7 +43,8 @@ def catalogs():
 def manifests():
     """What each host wants to know about the plugin, and its hooks."""
     base = {"name": "found-issues", "version": VERSION, "description": ABOUT,
-            "license": "MIT", "author": {"name": "AltDoug"}}
+            "license": "MIT", "author": {"name": "AltDoug"}, "homepage": PAGE, "repository": PAGE,
+            "keywords": ["bugs", "issue-tracker", "memory", "code-quality", "pull-requests"]}
     return {
         ".claude-plugin/plugin.json": base,
         ".codex-plugin/plugin.json": {**base, "skills": "./skills", "hooks": "./hooks/codex.json"},

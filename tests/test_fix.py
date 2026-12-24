@@ -876,7 +876,8 @@ class Shipping(Fixing):
         self.assertRegex(self.row(), r"^Found Issues  open: #\d+ · 2 open$")
         number = URL.rsplit("/", 1)[1]
         for about, said in (({}, f"✓ ready to merge: #{number} · 2 open"),
-                            ({"statusCheckRollup": [{"conclusion": "FAILURE"}]}, f"#{number}: checks failed · 2 open"),
+                            ({"mergeStateStatus": "UNSTABLE", "statusCheckRollup": [{"conclusion": "FAILURE"}]},
+                             f"#{number}: checks failed · 2 open"),
                             ({"state": "CLOSED"}, "2 open"),
                             # Somebody has opened it again.
                             ({"isDraft": True}, f"#{number}: draft · 2 open"),

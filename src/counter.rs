@@ -157,7 +157,7 @@ impl Counter {
             .flat_map(|work| &work.ids)
             .collect();
         let solved = |row: &Row| {
-            let ends = || row.ends_with_merge(&today) && pulls.arrived(row).is_some();
+            let ends = || row.ends_with_merge() && pulls.arrived(row).is_some();
             arrived.contains(&&row.id) || ends()
         };
         let open = list

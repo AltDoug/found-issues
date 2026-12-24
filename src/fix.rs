@@ -402,7 +402,11 @@ fn next(id: &str, said: Option<(&str, &str)>) -> io::Result<String> {
         Stage::Checking => step.after_checker(said)?,
         Stage::Passed => step.lines.push(passed(&step.work)),
         _ => {
-            let line = format!("{} {}", step.work.all(), state(&step.work));
+            let line = format!(
+                "{} {}",
+                step.work.all(),
+                state(&step.work, &Pulls::load(project))
+            );
             step.lines.push(line);
         }
     }
@@ -726,9 +730,10 @@ fn status() -> io::Result<String> {
     if all.is_empty() && next.is_empty() {
         return Ok("No fix is on its way.".into());
     }
+    let pulls = Pulls::load(&project);
     let lines = all.iter().flat_map(|work| {
         let rows = work.lines.iter().filter_map(|line| Row::parse(line));
-        rows.map(|row| format!("{}  {} {}", &row.id[..4], state(work), title(&row)))
+        rows.map(|row| format!("{}  {} {}", &row.id[..4], state(work, &pulls), title(&row)))
     });
     let next = next
         .iter()
@@ -736,11 +741,14 @@ fn status() -> io::Result<String> {
     Ok(lines.chain(next).collect::<Vec<_>>().join("\n"))
 }
 
-pub fn state(work: &Work) -> String {
+pub fn state(work: &Work, pulls: &Pulls) -> String {
     match (work.stage, &work.url) {
         (Stage::Fixing, _) => "[being fixed]".into(),
         (Stage::Checking, _) => "[being checked]".into(),
         (Stage::Passed, _) => "[checked, not published]".into(),
+        (Stage::Shipped, Some(url)) if pulls.now(url) == Now::Closed => {
+            format!("[turned down in {url}]")
+        }
         (Stage::Shipped, Some(url)) => format!("[solved in {url}]"),
         (Stage::Shipped, None) => "[solved]".into(),
         (Stage::Failed, _) => "[tried without success]".into(),
@@ -791,11 +799,16 @@ fn close_old(project: &Project, writes: bool) -> io::Result<()> {
         let args = ["merge-base", "--is-ancestor", commit, "HEAD"];
         project.list_in_git().is_none() || git(&project.root, &args).is_ok()
     };
-    let today = commands::today();
-    let ends = list.rows.iter().filter(|row| row.ends_with_merge(&today));
-    let solved = ends.filter(|row| pulls.arrived(row).is_some_and(here));
-    let ids: Vec<_> = solved.map(|row| &*row.id).collect();
-    if ids.is_empty() || !(writes || changed(project)) {
+    let ends = list.rows.iter().filter(|row| row.ends_with_merge());
+    let merged: Vec<_> = ends
+        .filter_map(|row| Some((&*row.id, pulls.arrived(row)?)))
+        .collect();
+    if merged.is_empty() || !(writes || changed(project)) {
+        return Ok(());
+    }
+    let solved = merged.iter().filter(|(_, commit)| here(commit));
+    let ids: Vec<_> = solved.map(|(id, _)| *id).collect();
+    if ids.is_empty() {
         return Ok(());
     }
     commands::close_in(project, &ids, None, false).map(drop)
@@ -816,11 +829,7 @@ pub fn states(project: &Project, list: &List) -> BTreeMap<String, String> {
             let _ = work.delete(project);
             continue;
         }
-        let turned_down = |url: &&String| pulls.now(url) == Now::Closed;
-        let state = match work.url.as_ref().filter(turned_down) {
-            Some(url) if work.stage == Stage::Shipped => format!("[turned down in {url}]"),
-            _ => state(&work),
-        };
+        let state = state(&work, &pulls);
         for id in &work.ids {
             states.insert(id.clone(), state.clone());
         }

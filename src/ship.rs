@@ -8,6 +8,7 @@ use crate::list::{List, Row};
 use crate::name::me;
 use crate::observe::secret;
 use crate::project::{slashes, Project};
+use crate::pulls::Pulls;
 use crate::settings::Settings;
 use crate::work::{self, Answer, Stage, Word, Work};
 use serde_json::Value;
@@ -39,7 +40,11 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
     match work.stage {
         Stage::Passed => (),
         Stage::Shipped | Stage::Failed => {
-            return Ok(format!("{} {}", work.all(), crate::fix::state(&work)))
+            return Ok(format!(
+                "{} {}",
+                work.all(),
+                crate::fix::state(&work, &Pulls::load(&project))
+            ))
         }
         _ => return Err(refuse(format!("this is not checked yet. Run: {next}"))),
     }

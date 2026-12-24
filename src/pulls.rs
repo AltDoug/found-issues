@@ -294,13 +294,21 @@ fn open(about: &Value) -> Now {
     let stopped = |check: &Value| check["conclusion"] == "CANCELLED";
     let again = |check: &Value| {
         let mut others = checks.clone();
-        others.any(|other| other["name"] == check["name"] && !stopped(other))
+        let same = |other: &Value| {
+            ["name", "workflowName"]
+                .iter()
+                .all(|it| other[it] == check[it])
+        };
+        others.any(|other| same(other) && !stopped(other))
     };
     let valid = checks.clone().filter(|it| !(stopped(it) && again(it)));
     let checks: BTreeSet<_> = valid.map(result).collect();
-    match about["mergeStateStatus"].as_str() {
+    let state = about["mergeStateStatus"].as_str();
+    // Then GitHub itself doesn't mind an older failure any more.
+    let fine = matches!(state, Some("CLEAN" | "HAS_HOOKS"));
+    match state {
         Some("DIRTY") => Now::Conflict,
-        _ if checks.contains("failed") => Now::Failing,
+        _ if checks.contains("failed") && !fine => Now::Failing,
         _ if about["isDraft"] == true => Now::Draft,
         _ if !about["autoMergeRequest"].is_null() => Now::Alone,
         _ if checks.contains("running") => Now::Running,
@@ -374,14 +382,17 @@ mod tests {
     fn a_check_that_ran_again_counts_once() {
         let check = |name: &str, conclusion: &str| json!({"name": name, "conclusion": conclusion});
         let (old, new) = (check("a", "CANCELLED"), check("a", "SUCCESS"));
-        for (checks, expected) in [
-            (json!([old, new]), Now::Ready),
-            (json!([new, old]), Now::Ready),
-            (json!([old, check("a", "")]), Now::Running),
-            (json!([old, check("b", "SUCCESS")]), Now::Failing),
-            (json!([old, old]), Now::Failing),
+        let mut other = new.clone();
+        other["workflowName"] = json!("another");
+        for (state, checks, expected) in [
+            ("BLOCKED", json!([old, new]), Now::Blocked),
+            ("BLOCKED", json!([new, old]), Now::Blocked),
+            ("BLOCKED", json!([old, check("a", "")]), Now::Running),
+            ("UNSTABLE", json!([old, other]), Now::Failing),
+            ("UNSTABLE", json!([old, old]), Now::Failing),
+            ("CLEAN", json!([check("a", "FAILURE"), new]), Now::Ready),
         ] {
-            let about = json!({"mergeStateStatus": "CLEAN", "statusCheckRollup": checks});
+            let about = json!({"mergeStateStatus": state, "statusCheckRollup": checks});
             assert_eq!(open(&about), expected, "{about}");
         }
     }

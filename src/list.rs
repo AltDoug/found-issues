@@ -123,9 +123,11 @@ impl<'a> Row<'a> {
     }
 
     /// Whether it is over as soon as its pull request is merged. Something
-    /// critical, a question and what was put aside are for the user to decide.
-    pub fn ends_with_merge(&self, today: &str) -> bool {
-        self.open(today) && !self.entry.critical && !self.asks()
+    /// critical, a question and what was put aside are for the user to decide,
+    /// and an answer or a day that has come asks for more than that merge.
+    pub fn ends_with_merge(&self) -> bool {
+        let entry = &self.entry;
+        entry.status == Status::Open && !entry.critical && !self.asks() && entry.decided.is_none()
     }
 
     fn strength(&self) -> (u8, usize) {

@@ -15,6 +15,8 @@ What changed for people who use Found Issues, newest first.
   change of the list. Until now some stayed “in PR” for ever, above all in a list outside
   Git, which “tidy up after version 3” skipped.
 - The counter of version 3 uses words instead of a question mark.
+- “Fix the list” solves issues in the same file together. One pull request for each of them
+  led to a conflict as soon as you merged the first.
 
 ## [4.0.1] - 2026-12-23
 

@@ -92,6 +92,20 @@ class Upgrade(Fixing):
                          {row["symptom"] for row in self.rows("open")})
         self.assertEqual(["the second half"], [row["symptom"] for row in self.rows("deferred")])
 
+    def test_an_answer_or_a_new_day_asks_for_more_than_the_old_merge(self):
+        there = self.git("rev-parse", "HEAD").strip()
+        self.entries("[open] 2026-12-01 src/a.py:1 — a question (decide: a or b?) (PR: o/r#1)",
+                     "[open] 2026-12-01 src/a.py:2 — held (hold: look first) (PR: o/r#1)",
+                     "[deferred] 2026-12-01 src/a.py:3 — the second half (until: date:2026-12-02) (PR: o/r#1)")
+        self.known(n1=("merged", there))
+        for name in ("a question", "held"):
+            self.fi("answer", self.ident(name), "do it")
+            self.hook("SessionStart")
+        self.fi()
+        self.log("src/b.py:1 — new")
+        self.assertEqual({"a question", "held", "the second half", "new"}, {row["symptom"] for row in self.rows() if row["status"] != "fixed"})
+        self.assertEqual("Found Issues  4 open", self.row())
+
     def test_a_merge_in_another_project_says_nothing_about_this_one(self):
         self.entries("[open] 2026-12-01 src/a.py:1 — one (PR: other/tool#1)", "[open] 2026-12-01 src/a.py:2 — two (PR: o/r#2)")
         self.github(**{"pr view": {"state": "MERGED", "mergeCommit": {"oid": "1" * 40}, "baseRefName": "main"},
