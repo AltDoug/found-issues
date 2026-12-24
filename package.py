@@ -51,8 +51,8 @@ def manifests():
             "displayName": "Found Issues", "shortDescription": "Remembers the bugs your agent notices, and fixes them",
             "longDescription": ABOUT, "developerName": "AltDoug", "category": "Developer Tools",
             "capabilities": ["Interactive", "Read", "Write"], "websiteURL": PAGE, "logo": "./assets/icon.png",
-            "brandColor": "#F28CB1", "defaultPrompt": ["What issues are open?", "Fix the oldest open issue.",
-                                                       "Turn on Auto-fix for this project."]}},
+            "composerIcon": "./assets/icon.png", "brandColor": "#F28CB1", "defaultPrompt": [
+                "What issues are open?", "Fix the oldest open issue.", "Turn on Auto-fix for this project."]}},
         ".antigravity-plugin/plugin.json": {**base, "author": "AltDoug", "displayName": "Found Issues",
                                             "logo": "assets/icon.png"},
         "hooks/hooks.json": {"hooks": claude_hooks()},
@@ -142,6 +142,8 @@ def stage(programs, destination):
         write(package / "README.md", (ROOT / "help.md").read_text(encoding="utf-8"))
         write(package / "LICENSE", (ROOT / "LICENSE").read_text(encoding="utf-8") + "\n"
               + (ROOT / "THIRD-PARTY.md").read_text(encoding="utf-8"))
+        # The help is the README there.
+        write(package / "SECURITY.md", (ROOT / "SECURITY.md").read_text(encoding="utf-8").replace("(help.md", "(README.md"))
         (package / "assets").mkdir()
         shutil.copyfile(ROOT / "assets/brand/logo-icon-512.png", package / "assets/icon.png")
         write(package / "bin/found-issues", (ROOT / "launcher.sh").read_text(encoding="utf-8"))

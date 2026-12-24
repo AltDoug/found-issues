@@ -2,6 +2,12 @@
 
 What changed for people who use Found Issues, newest first.
 
+## [4.1.1] - 2026-12-24
+
+### New
+- The installed plugin says how to report a security hole (`SECURITY.md`), and Codex finds
+  its icon also where it asks for a small one.
+
 ## [4.1.0] - 2026-12-24
 
 ### New
