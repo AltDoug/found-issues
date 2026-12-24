@@ -2,9 +2,10 @@
 import json
 import os
 import re
+import time
 import unittest
 
-from sandbox import LINKS
+from sandbox import BIN, LINKS
 from test_fix import Fixing
 
 OLD = "env FOUND_ISSUES_HARNESS=codex "
@@ -30,22 +31,131 @@ class Upgrade(Fixing):
         self.assertEqual("", self.fi("status", "--format=segment"))
         self.entries("[open] 2026-12-01 src/a.py:1 — one", "[deferred] 2026-12-01 src/a.py:2 — two",
                      "[fixed] 2026-12-01 src/a.py:3 — three (verified: ai) (fixed: 2026-12-02)")
-        self.assertEqual(" | \x1b[31m1 issue\x1b[0m", self.fi("status", "--format=segment", "--cwd", self.root,
-                                                              cwd=self.base))
+        self.assertEqual(" | 1 issue", self.fi("status", "--format=segment", "--cwd", self.root, cwd=self.base))
         self.assertEqual("1 issue", self.fi("status", "--format", "plain", f"--cwd={self.root}", cwd=self.base))
+        self.known()
         self.entries("[open] [!] 2026-12-01 src/a.py:1 — one", "[open] 2026-12-01 src/a.py:2 — two (PR: o/r#7)",
                      "[open] 2026-12-01 src/a.py:3 — three (decide: a or b?)", "[open] 2026-12-01 src/a.py:4 — four")
-        self.assertEqual("1 critical · 2 other · 1 in PR · ❓1", self.fi("status", "--format=plain"))
-        self.assertEqual(" | \x1b[1;31m1 critical\x1b[0m · \x1b[31m2 other\x1b[0m · \x1b[33m1 in PR\x1b[0m"
-                         " · \x1b[36m❓1\x1b[0m", self.fi("status"))
+        self.assertEqual("4 issues · 1 critical · 1 question for you", self.fi("status", "--format=plain"))
+        dot = " \x1b[2m·\x1b[0m "
+        self.assertEqual(f" | 4 issues{dot}\x1b[1;31m1 critical\x1b[0m{dot}\x1b[36m1 question for you\x1b[0m",
+                         self.fi("status"))
         self.entries()
         self.assertEqual("0 open", self.fi("status", "--format=plain"))
         self.assertEqual("", self.fi("status"))
         self.fi("settings", "list", "off")
-        self.assertEqual("", self.fi("status", "--format=plain"))
+        for form in ("plain", "row"):
+            self.assertEqual("", self.fi("status", "--format", form))
         # Nothing to complain about in a line that is drawn all the time.
         self.assertEqual("", self.fi("status", "--cwd", self.base / "nowhere", cwd=self.base))
         self.refused("status", "--format=xml")
+
+    # ---- a row of its own
+
+    def test_a_row_of_its_own(self):
+        self.assertEqual("", self.row())
+        self.entries()
+        self.assertEqual("Found Issues  nothing open", self.row())
+        ident = self.log("src/a.py:1 — one")
+        self.log("src/a.py:2 — two", "--critical")
+        self.assertEqual("Found Issues  1 critical · 2 open", self.row())
+        self.fi("close", ident)
+        self.assertEqual("Found Issues  1 critical · 1 open · 1 solved today", self.row())
+        self.assertEqual("Found Issues  1 critical · 1 open", self.row(width=50))
+
+    def test_the_host_says_which_folder(self):
+        self.entries("[open] 2026-12-01 src/a.py:1 — one")
+        where = str(self.root)
+        for about in ({"workspace": {"current_dir": where}, "cwd": "/elsewhere"}, {"cwd": where}):
+            done = self.run_in(self.base, BIN, "status", "--format", "plain", "--cwd", "-", input=json.dumps(about))
+            self.assertEqual((0, "1 issue\n"), (done.returncode, done.stdout))
+        for odd in ("", "{", "[]"):
+            done = self.run_in(self.base, BIN, "status", "--format", "row", "--cwd", "-", input=odd)
+            self.assertEqual((0, ""), (done.returncode, done.stdout.strip()))
+
+    def test_what_is_merged_no_longer_counts(self):
+        """And it closes with the next change, as far as this branch has it."""
+        there = self.git("rev-parse", "HEAD").strip()
+        self.entries("[open] 2026-12-01 src/a.py:1 — merged (PR: o/r#1)", "[open] 2026-12-01 src/a.py:2 — not here (PR: o/r#2)",
+                     "[open] [!] 2026-12-01 src/a.py:3 — urgent (PR: o/r#1)", "[open] 2026-12-01 src/a.py:4 — refused (PR: o/r#3)",
+                     "[open] 2026-12-01 src/a.py:5 — still open (PR: o/r#4)",
+                     "[open] 2026-12-01 src/a.py:6 — a question (decide: a or b?) (PR: o/r#1)",
+                     "[deferred] 2026-12-01 src/a.py:7 — the second half (reason: in March) (PR: o/r#1)")
+        self.known(n1=("merged", there), n2=("merged", "1" * 40), n3=("closed", None), n4=("ready", None))
+        self.assertEqual("Found Issues  1 critical · 4 open · 1 question for you", self.row())
+        said = self.fi()
+        for text in ("[merged in o/r#1] src/a.py:1", "[critical] [merged in o/r#1]", "  src/a.py:4 — refused", "[in o/r#4]"):
+            self.assertIn(text, said)
+        self.assertEqual("", self.git("status", "--porcelain"))
+        self.log("src/b.py:1 — new")
+        self.assertEqual({"urgent", "not here", "refused", "still open", "a question", "new"},
+                         {row["symptom"] for row in self.rows("open")})
+        self.assertEqual(["the second half"], [row["symptom"] for row in self.rows("deferred")])
+
+    def test_an_answer_or_a_new_day_asks_for_more_than_the_old_merge(self):
+        there = self.git("rev-parse", "HEAD").strip()
+        self.entries("[open] 2026-12-01 src/a.py:1 — a question (decide: a or b?) (PR: o/r#1)",
+                     "[open] 2026-12-01 src/a.py:2 — held (hold: look first) (PR: o/r#1)",
+                     "[deferred] 2026-12-01 src/a.py:3 — the second half (until: date:2026-12-02) (PR: o/r#1)")
+        self.known(n1=("merged", there))
+        for name in ("a question", "held"):
+            self.fi("answer", self.ident(name), "do it")
+            self.hook("SessionStart")
+        self.fi()
+        self.log("src/b.py:1 — new")
+        self.assertEqual({"a question", "held", "the second half", "new"}, {row["symptom"] for row in self.rows() if row["status"] != "fixed"})
+        self.assertEqual("Found Issues  4 open", self.row())
+
+    def test_a_merge_in_another_project_says_nothing_about_this_one(self):
+        self.entries("[open] 2026-12-01 src/a.py:1 — one (PR: other/tool#1)", "[open] 2026-12-01 src/a.py:2 — two (PR: o/r#2)")
+        self.github(**{"pr view": {"state": "MERGED", "mergeCommit": {"oid": "1" * 40}, "baseRefName": "main"},
+                       "repo view": "main"})
+        self.git("remote", "add", "fork", "https://github.com/O/r.git")
+        self.fi("status", "--ask")
+        self.assertEqual("Found Issues  1 open", self.row())
+        self.assertIn("[in other/tool#1]", self.fi())
+
+    def test_a_line_that_is_drawn_all_the_time_never_complains(self):
+        self.entries("[open] 2026-12-01 src/a.py:1 — one")
+        with self.list.open("ab") as file:
+            file.write(b"\xff\n")
+        self.assertEqual("", self.row())
+        self.assertIn("not UTF-8", self.refused("status", "--format", "plain"))
+
+    def test_a_list_outside_git(self):
+        other = self.base / "folder"
+        self.write(other / ".found-issues.md", "# Found issues\n\n- [open] 2026-12-01 a.txt:1 — merged (PR: o/r#1)\n"
+                                               "- [open] 2026-12-01 b.txt:1 — new\n")
+        self.known(home=True, n1=("merged", "1" * 40))
+        self.assertEqual("Found Issues  1 open", self.row(cwd=other))
+        self.assertEqual(2, len(self.rows("open", cwd=other)))
+        self.assertIn("1 open", self.fi(cwd=other))
+        self.assertEqual(["new"], [row["symptom"] for row in self.rows("open", cwd=other)])
+
+    def test_tidying_up_a_list_outside_git(self):
+        other = self.base / "folder"
+        self.write(other / ".found-issues.md", "# Found issues\n\n" + "".join(
+            f"- [open] 2026-12-01 a.txt:{n} — number {n} (PR: o/r#{n})\n" for n in (1, 2, 3)))
+        merged = {"state": "MERGED", "mergeCommit": {"oid": "1" * 40}, "baseRefName": "main"}
+        page = "pr view https://github.com/o/r/pull/"
+        self.github(**{f"{page}1": merged, f"{page}2": {**merged, "baseRefName": "side"}, f"{page}3": {"state": "CLOSED"},
+                       "repo view": "main"})
+        self.assertRegex(self.fi("upgrade", cwd=other), r"^Solved and merged, but still open in the list: \w{4}\.\n")
+        self.assertRegex(self.fi("upgrade", "--yes", cwd=other), r"^Closed \w{4}\.")
+        self.assertEqual(["number 2", "number 3"], [row["symptom"] for row in self.rows("open", cwd=other)])
+
+    def test_it_asks_github_in_the_background(self):
+        there = self.git("rev-parse", "HEAD").strip()
+        self.entries("[open] 2026-12-01 src/a.py:1 — merged (PR: o/r#1)", "[open] 2026-12-01 src/a.py:2 — two")
+        merged = {"state": "MERGED", "mergeCommit": {"oid": there}, "baseRefName": "side"}
+        self.github(**{"pr view": merged, "repo view": "main"})
+        self.assertEqual("Found Issues  2 open", self.row())
+        end = time.time() + 15
+        while self.row() != "Found Issues  1 open" and time.time() < end:
+            time.sleep(0.1)
+        self.assertEqual("Found Issues  1 open", self.row())
+        # It has the last word on a merge, and asks nobody twice.
+        self.assertEqual(1, len(self.calls("pr view")))
 
     def test_an_old_command_says_what_to_do_now(self):
         for command, text in (("annotate-pr", "close ID"), ("sync", "close ID"), ("promote", "restore ID"), ("decide", "answer ID"),
@@ -100,17 +210,18 @@ class Upgrade(Fixing):
                      f"[open] 2026-12-01 src/b.py:3 — another file (commit: {there[:9]})",
                      "[open] 2026-12-01 src/a.py:4 — a guess (PR-auto: o/r#7)", "[open] 2026-12-01 src/a.py:5 — new",
                      "[open] [!] 2026-12-01 src/a.py:6 — urgent (PR: o/r#7)",
-                     "[open] 2026-12-01 src/a.py:7 — held (PR: o/r#7) (hold: look first)")
+                     "[open] 2026-12-01 src/a.py:7 — held (PR: o/r#7) (hold: look first)",
+                     "[open] 2026-12-01 src/a.py:8 — a question (decide: a or b?) (PR: o/r#7)")
         # Not merged, or merged into a branch that has not arrived.
         for commit in ("", side):
             self.github(**{"pr view": commit}) if not commit else self.answer(pr_view=commit)
             self.assertRegex(self.fi("upgrade"), r"^Solved and merged, but still open in the list: \w{4}\.\n.*--yes$")
         self.answer(pr_view=there)
-        asks = r"Merged too, but only the user can say whether it is solved: \w{4}, \w{4}\. .* close ID --by-user"
+        asks = r"Merged too, but only the user can say whether it is solved: \w{4}, \w{4}, \w{4}\. .* close ID --by-user"
         self.assertRegex(self.fi("upgrade"), rf"open in the list: \w{{4}}, \w{{4}}\.\n{asks}\nAfter a yes .* --yes$")
-        self.assertEqual(8, len(self.rows("open")))
+        self.assertEqual(9, len(self.rows("open")))
         self.assertRegex(self.fi("upgrade", "--yes"), rf"^Closed \w{{4}}, \w{{4}}\. Commit docs/found-issues.md.*\n{asks}$")
-        self.assertEqual({"elsewhere", "another file", "a guess", "new", "urgent", "held"},
+        self.assertEqual({"elsewhere", "another file", "a guess", "new", "urgent", "held", "a question"},
                          {row["symptom"] for row in self.rows("open")})
         self.assertIn("(PR: o/r#7) (verified: ai) (fixed: ", self.list.read_text(encoding="utf-8"))
         # Opened again it is a problem of its own, and no longer one of that pull request.
@@ -119,7 +230,7 @@ class Upgrade(Fixing):
         self.fi("reopen", closed)
         self.fi("close", self.ident("urgent"), "--by-user")
         self.fi("reopen", "src/a.py:6")
-        self.assertRegex(self.fi("upgrade"), r"^Merged too, but only the user can say whether it is solved: \w{4}\. ")
+        self.assertRegex(self.fi("upgrade"), r"^Merged too, but only the user can say whether it is solved: \w{4}, \w{4}\. ")
 
     def test_many_old_entries_ask_in_turn(self):
         self.entries(*(f"[open] 2026-12-01 src/a.py:{n} — number {n} (PR: o/r#{n})" for n in range(1, 31)))

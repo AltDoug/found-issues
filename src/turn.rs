@@ -6,6 +6,7 @@ use crate::fix::refuse;
 use crate::list::{List, Row};
 use crate::name::me;
 use crate::project::{slashes, Project};
+use crate::pulls::{Now, Pulls};
 use crate::settings::{unattended, Home, Settings};
 use crate::work::{self, Stage, Work};
 use crate::{fix, ship, store};
@@ -208,6 +209,27 @@ pub fn settle(project: &Project, rows: &[&Row]) {
         }
         let _ = work.save(project);
     }
+}
+
+/// Merges that somebody else has learned about from GitHub. One that was turned
+/// down can be opened again, so that is not written down here.
+pub fn known(project: &Project, pulls: &Pulls) {
+    for work in work::all(project) {
+        let url = work.url.as_ref().filter(|_| work.waits_for_merge());
+        let merged = url.filter(|url| pulls.now(url) == Now::Merged);
+        if let Some(commit) = merged.and_then(|url| pulls.commit(url)) {
+            let _ = work.arrived_as(project, commit);
+        }
+    }
+}
+
+/// How many of these wait for their turn.
+pub fn waiting(project: &Project, open: &[&Row], all: &[Work]) -> usize {
+    let line = Turns::load(project).line;
+    let waits = |row: &&&Row| {
+        line.contains(&row.id) && !row.asks() && !all.iter().any(|work| work.ids.contains(&row.id))
+    };
+    open.iter().filter(waits).count()
 }
 
 /// What `log` adds if new issues are fixed by themselves.

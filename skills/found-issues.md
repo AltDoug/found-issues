@@ -19,8 +19,14 @@ Use the `found-issues` command as the start of the session wrote it. If it wrote
 
 **After a merge conflict in the list:** `merge`. It keeps both sides, and closed entries stay closed.
 
-**After an update from version 3:** `upgrade` lists what version 3 left: old hooks, an old short command, entries whose pull request is merged. Tell the user, and run `upgrade --yes` after their yes. A counter that version 3 put into the status line keeps working.
+**After an update from version 3:** `upgrade` lists what version 3 left: old hooks, an old short command, entries whose pull request is merged. Tell the user, and run `upgrade --yes` after their yes.
 
-**A counter in the status line.** `status --cwd FOLDER` prints one short piece such as ` | 3 issues`, or nothing. `--format plain` leaves out the colours. Offer to add it to the user's own status line, show the change first and call the program by its full path. The path changes with each version, so let the script look for the newest one.
+**The status line.** `status --format row` prints one row such as `Found Issues  2 critical · 14 open · 3 questions for you`. It also shows a running fix and a pull request that is ready, and the numbers open the list with a click. In Claude Code (`~/.claude/settings.json`) and Antigravity (`~/.gemini/antigravity-cli/settings.json`) a user without a status line gets it with this setting. Show it first:
+
+```json
+"statusLine": {"type": "command", "command": "sh -c 'f=$(ls -t ~/.claude/plugins/cache/*/found-issues/*/bin/found-issues ~/.found-issues/bin/found-issues 2>/dev/null | head -1); \"$f\" status --format row --cwd -'"}
+```
+
+A user with a script of their own gets one more line in it: the same command, with the input of the script passed on. `--format segment` is a short piece for a line with other things. Codex can't show it.
 
 **The user wants to know how it works, or something seems broken:** `../../README.md` explains everything in plain words.

@@ -86,6 +86,20 @@ class Fixing(Sandbox):
         self.answers.update({key.replace("_", " "): value for key, value in more.items()})
         (self.bin / "answers").write_text(json.dumps(self.answers))
 
+    def known(self, home=False, **pulls):
+        """What GitHub has said, and nobody asks again."""
+        pulls = {f"https://github.com/o/r/pull/{n[1:]}": {"now": now, "asked": 9 ** 11, "commit": commit}
+                 for n, (now, commit) in pulls.items()}
+        folder = self.base / "home" / (".config/found-issues" if os.name != "nt" else "found-issues")
+        file = (folder if home else self.root / ".git/found-issues") / "pulls.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps({"tried": 9 ** 11, "known": pulls}))
+
+    def row(self, cwd=None, width=200):
+        self.env["COLUMNS"] = str(width)
+        said = self.fi("status", "--format", "row", cwd=cwd)
+        return re.sub("\x1b]8;;.*?\x07|\x1b\\[[0-9;]*m", "", said)
+
     def calls(self, start):
         lines = (self.bin / "calls").read_text().splitlines()
         return [call for call in map(json.loads, lines) if " ".join(call[0]).startswith(start)]
@@ -832,6 +846,48 @@ class Shipping(Fixing):
         self.git("merge", "-q", f"origin/{branch}")
         self.assertEqual("No open issues.", self.fi())
         self.assertIn("No fix is on its way", self.fi("fix"))
+
+    def test_the_status_line_follows_a_fix(self):
+        self.github(**{"pr view": {"state": "OPEN", "mergeStateStatus": "CLEAN"}})
+        self.fi("settings", "auto-fix", "on")
+        ident, other = self.log("src/a.py:3 — prints nothing"), self.log("src/b.py:3 — prints too much")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        self.assertEqual("Found Issues  ▸ fixing “prints nothing” 1 of 2, +1 waiting · 2 open", self.row())
+        self.assertEqual("2 issues · ▸ fixing “prints nothing” 1 of 2, +1 waiting", self.fi("status", "--format=plain"))
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.assertIn("▸ checking “prints nothing” 2 of 2, +1", self.row())
+        self.ended("checker", f"FIX {ident}: no")
+        self.fi("fix", "next", ident)
+        self.assertIn("▸ correcting “prints nothing”, +1", self.row())
+        self.work(ident, "More", text="line three and more")
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.assertIn("▸ checking “prints nothing” again, +1", self.row())
+        self.ended("checker", f"PASS {ident}")
+        self.fi("fix", "next", ident)
+        self.assertIn("✓ checked, not published yet: “prints nothing”", self.row())
+        self.fi("fix", "ship", ident)
+        self.known()
+        # Nobody has asked GitHub yet. Then the answer decides what is said.
+        self.assertRegex(self.row(), r"^Found Issues  open: #\d+ · 2 open$")
+        number = URL.rsplit("/", 1)[1]
+        for about, said in (({}, f"✓ ready to merge: #{number} · 2 open"),
+                            ({"mergeStateStatus": "UNSTABLE", "statusCheckRollup": [{"conclusion": "FAILURE"}]},
+                             f"#{number}: checks failed · 2 open"),
+                            ({"state": "CLOSED"}, "2 open"),
+                            # Somebody has opened it again.
+                            ({"isDraft": True}, f"#{number}: draft · 2 open"),
+                            ({"state": "MERGED", "mergeCommit": {"oid": "1" * 40}}, "1 open")):
+            self.answer(pr_view={"state": "OPEN", "mergeStateStatus": "CLEAN", **about})
+            self.known()
+            self.fi("status", "--ask")
+            self.assertEqual("Found Issues  " + said, self.row())
+            self.assertEqual(about.get("state") == "CLOSED", f"[turned down in {URL}]" in self.fi())
+        self.assertIn(other, self.fi())
 
     def test_the_title_names_the_fix_and_not_its_test(self):
         self.github()

@@ -2,9 +2,9 @@
 use crate::commands::{clean, title, today, waiting};
 use crate::list::{is_id, List, Row};
 use crate::name::me;
-use crate::project::Project;
+use crate::pulls::{Now, Pulls};
 use crate::settings::Home;
-use crate::{fix, invalid, store, work};
+use crate::{fix, invalid, ship, store, work};
 use reader::parse::{split_tags, Entry, Status};
 use serde::Serialize;
 use std::io;
@@ -27,14 +27,28 @@ pub fn counts(list: &List, today: &str) -> (usize, usize, usize) {
     (open.count(), asks, later)
 }
 
-fn line(list: &List, row: &Row, state: Option<&String>) -> String {
+/// The pull request that version 3 or a person noted, unless it was turned down.
+fn noted<'a>(row: &Row<'a>, pulls: &Pulls) -> Option<(&'a str, Now)> {
+    let tag = row.tag("PR")?;
+    let now = ship::link(tag).map_or(Now::Unknown, |url| pulls.now(&url));
+    (now != Now::Closed).then_some((tag, now))
+}
+
+fn line(list: &List, row: &Row, state: Option<&String>, pulls: &Pulls) -> String {
     let mark = match (row.entry.critical, row.asks()) {
         (true, _) => "[critical] ",
         (_, true) => "[waits for the user] ",
         _ => "",
     };
-    // Somebody with version 3, or by hand.
-    let pull = || row.tag("PR").map(|pull| format!("[in {}]", clean(pull)));
+    let pull = || {
+        let (tag, now) = noted(row, pulls)?;
+        let word = if now == Now::Merged {
+            "merged in"
+        } else {
+            "in"
+        };
+        Some(format!("[{word} {}]", clean(tag)))
+    };
     let state = state.cloned().or_else(pull);
     let state = state.map(|state| state + " ").unwrap_or_default();
     format!("{}  {mark}{state}{}", list.short(row), title(row))
@@ -63,6 +77,7 @@ pub fn list(args: &[String]) -> io::Result<String> {
     let list = List::read(&data);
     let today = today();
     let states = fix::states(&project, &list);
+    let pulls = Pulls::load(&project);
     let cwd = crate::project::real(&std::env::current_dir()?)?;
     let wanted = file.map(|word| crate::observe::file(&project, &cwd, word));
     let wanted = wanted.transpose()?.map(|file| file.to_lowercase());
@@ -104,7 +119,7 @@ pub fn list(args: &[String]) -> io::Result<String> {
     let limit = if all { usize::MAX } else { AT_ONCE };
     for row in rows.iter().take(limit) {
         out += "\n";
-        out += &line(&list, row, states.get(&row.id));
+        out += &line(&list, row, states.get(&row.id), &pulls);
     }
     if rows.len() > limit {
         out += &format!(
@@ -114,7 +129,7 @@ pub fn list(args: &[String]) -> io::Result<String> {
         );
     }
     let ready =
-        |row: &&Row| !row.asks() && !states.contains_key(&row.id) && row.tag("PR").is_none();
+        |row: &&Row| !row.asks() && !states.contains_key(&row.id) && noted(row, &pulls).is_none();
     if kind == "open" && rows.iter().any(ready) {
         out += &format!(
             "\nWhen the user wants one solved, use a fix agent and a check agent: {} fix start ID",
@@ -128,77 +143,6 @@ pub fn list(args: &[String]) -> io::Result<String> {
         );
     }
     Ok(out)
-}
-
-/// The counter for a status line, as version 3 had it.
-pub fn status(args: &[String]) -> io::Result<String> {
-    let (mut format, mut folder) = ("segment", None);
-    let mut words = args.iter().map(String::as_str);
-    while let Some(word) = words.next() {
-        let (name, value) = match word.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (word, words.next()),
-        };
-        match (name, value) {
-            ("--format", Some(value @ ("segment" | "plain"))) => format = value,
-            ("--cwd", Some(value)) => folder = Some(value).filter(|value| !value.is_empty()),
-            _ => return Err(invalid()),
-        }
-    }
-    let here = folder.map_or_else(std::env::current_dir, |dir| Ok(dir.into()));
-    let project = here.and_then(|dir: std::path::PathBuf| Project::find(&dir));
-    // A line that is drawn all the time never complains.
-    let Some(project) = project.ok().filter(|p| p.exists() && !p.quiet()) else {
-        return Ok(String::new());
-    };
-    let data = store::read(&project.list)?;
-    let list = List::read(&data);
-    let today = today();
-    let states = fix::states(&project, &list);
-    let open: Vec<_> = list.rows.iter().filter(|row| row.open(&today)).collect();
-    let in_pull = |row: &Row| {
-        let published = states
-            .get(&row.id)
-            .is_some_and(|it| it.starts_with("[solved"));
-        published || row.tag("PR").is_some()
-    };
-    let count = |wanted: &dyn Fn(&Row) -> bool| open.iter().filter(|row| wanted(row)).count();
-    let critical = count(&|row| row.entry.critical);
-    let pulls = count(&in_pull);
-    let other = count(&|row| !row.entry.critical && !in_pull(row));
-    let word = match (critical + pulls, other) {
-        (0, 1) => "issue",
-        (0, _) => "issues",
-        _ => "other",
-    };
-    let parts = [
-        (critical, format!("{critical} critical"), "1;31"),
-        (other, format!("{other} {word}"), "31"),
-        (pulls, format!("{pulls} in PR"), "33"),
-        (
-            counts(&list, &today).1,
-            format!("❓{}", counts(&list, &today).1),
-            "36",
-        ),
-    ];
-    let parts = parts.into_iter().filter(|(count, ..)| *count > 0);
-    Ok(match format {
-        "plain" => {
-            let parts: Vec<_> = parts.map(|(_, text, _)| text).collect();
-            match parts.is_empty() {
-                true => "0 open".into(),
-                false => parts.join(" · "),
-            }
-        }
-        _ => {
-            let colored = parts.map(|(_, text, color)| format!("\x1b[{color}m{text}\x1b[0m"));
-            let parts: Vec<_> = colored.collect();
-            match parts.is_empty() {
-                true => String::new(),
-                false => format!(" | {}", parts.join(" · ")),
-            }
-        }
-    })
 }
 
 /// A file, or everything in a folder.

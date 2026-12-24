@@ -15,6 +15,8 @@ fn main() -> io::Result<()> {
     let mut calls = calls.create(true).append(true).open(here.join("calls"))?;
     calls.write_all(format!("{}\n", json!([args, text])).as_bytes())?;
     let answers: Value = serde_json::from_slice(&fs::read(here.join("answers"))?)?;
+    // An answer can be meant for one pull request only.
+    let one = answers.get(args[..args.len().min(3)].join(" "));
     let key = match args.first().map(String::as_str) {
         Some("api") => args.last().cloned().unwrap_or_default(),
         _ => args[..args.len().min(2)].join(" "),
@@ -22,7 +24,8 @@ fn main() -> io::Result<()> {
     // A merged pull request has a commit. Not every test needs it.
     let commit = args.iter().any(|arg| arg == "mergeCommit");
     let commit = commit.then(|| &answers["pr view mergeCommit"]);
-    match commit.filter(|it| !it.is_null()).unwrap_or(&answers[&key]) {
+    let commit = commit.filter(|it| !it.is_null());
+    match commit.or(one).unwrap_or(&answers[&key]) {
         Value::Null => {
             eprintln!("HTTP 404: Not Found ({key})");
             process::exit(1)

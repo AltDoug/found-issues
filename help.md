@@ -50,6 +50,18 @@ for you. So does everything that one of the agents wants a person to see.
 **What it costs.** The two agents use the plan or the account of your session. Without
 Auto-fix they start only when you ask.
 
+## In the status line
+
+Say “put Found Issues in my status line” in Claude Code or Antigravity:
+
+```
+Found Issues  ✓ ready to merge: #41 · 2 critical · 14 open · 3 questions for you
+Found Issues  ▸ fixing “the empty export has no…” 1 of 2, +2 waiting · 14 open
+```
+
+It shows only what there is. A click opens the list or the pull request, in terminals that
+know links. A fix that is merged no longer counts. Codex has no place for it.
+
 ## Where things are
 
 - **The list** is `docs/found-issues.md`. It is part of your project and travels
@@ -63,7 +75,8 @@ Auto-fix they start only when you ask.
 ## What it doesn't do
 
 The program itself runs no model and collects nothing. It publishes only pull requests
-for fixes that you asked for or that you allowed with Auto-fix. It says a few lines at
+for fixes that you asked for or that you allowed with Auto-fix. The status line asks GitHub
+every few minutes what became of them. It says a few lines at
 the start of a session and stays quiet otherwise, unless a commit changes the lines of
 a problem that is still open.
 
@@ -76,8 +89,9 @@ Your lists stay as they are, and version 3 can still read them. What is differen
 - Auto-fix and Auto-merge start off, also if you had the old Auto-fix on. Two helper
   agents of your own session replace it, so nothing runs outside a session.
 - Say “tidy up after version 3” once. You see first what would change: old hooks in
-  Codex, the old `/fi`, and entries whose pull request is merged.
-- A counter in your status line keeps working.
+  Codex, the old `/fi`, and entries whose pull request is merged. With a counter in your
+  status line these entries close by themselves.
+- A counter in your status line keeps working and says more. Ask for the new row if you like.
 
 Codex asks you to approve the hooks of a plugin after each update. Open `/hooks` there.
 Until then the list and the skills work, but a session starts without the open issues.

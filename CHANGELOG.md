@@ -2,6 +2,22 @@
 
 What changed for people who use Found Issues, newest first.
 
+## [4.1.0] - 2026-12-24
+
+### New
+- **A row for your status line.** It says what is critical, what is open and how many
+  questions wait for you. It follows a running fix, and tells you when a pull request is ready
+  to merge or its checks have failed. Click on a number to open the list, or on a pull
+  request to open it. Say “put Found Issues in my status line”.
+
+### Fixed
+- Issues whose pull request is merged no longer count as open, and close with the next
+  change of the list. Until now some stayed “in PR” for ever, above all in a list outside
+  Git, which “tidy up after version 3” skipped.
+- The counter of version 3 uses words instead of a question mark.
+- “Fix the list” solves issues in the same file together. One pull request for each of them
+  led to a conflict as soon as you merged the first.
+
 ## [4.0.1] - 2026-12-23
 
 ### Fixed

@@ -368,6 +368,11 @@ impl Work {
         matches!(self.stage, Stage::Fixing | Stage::Checking | Stage::Passed)
     }
 
+    /// Published, and nobody has heard of a merge yet.
+    pub fn waits_for_merge(&self) -> bool {
+        self.stage == Stage::Shipped && self.merged.is_none() && self.url.is_some()
+    }
+
     /// Nobody went on with it for a long time.
     pub fn stale(&self) -> bool {
         self.running() && now().saturating_sub(self.seen) > EXPIRES
@@ -414,6 +419,17 @@ impl Work {
         self.seen = now();
         let text = serde_json::to_string_pretty(self)? + "\n";
         store::update(&self.file(project)?, "", |_| Ok((text, ())))
+    }
+
+    /// Remember the merge, unless a command has begun it anew or ended it since.
+    pub fn arrived_as(&self, project: &Project, commit: &str) -> io::Result<()> {
+        store::update(&self.file(project)?, "", |text| {
+            let mut latest: Self = serde_json::from_str(text)?;
+            if latest.waits_for_merge() && latest.url == self.url {
+                latest.merged = Some(commit.to_owned());
+            }
+            Ok((serde_json::to_string_pretty(&latest)? + "\n", ()))
+        })
     }
 
     /// Changed files with their old and new contents, as Git names them.

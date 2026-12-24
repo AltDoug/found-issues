@@ -5,6 +5,7 @@ use crate::kept::Branches;
 use crate::list::{List, Row};
 use crate::name::{me, tilde};
 use crate::project::{self, slashes, Project};
+use crate::pulls::{self, Pulls};
 use crate::settings::{everywhere, unattended, Home};
 use crate::{invalid, ship, store, work};
 use serde_json::Value;
@@ -227,6 +228,15 @@ fn check(now: bool) -> io::Result<Part> {
 /// Which of these entries are solved in the default branch: the pull request
 /// arrived there, or the commit did and changed the file of the entry.
 fn arrived(project: &Project, rows: &[&Row]) -> Vec<bool> {
+    if project.shared.is_none() {
+        // There is no branch to look into, so GitHub has the last word.
+        let _ = pulls::ask(project, usize::MAX);
+        let pulls = Pulls::load(project);
+        return rows
+            .iter()
+            .map(|row| pulls.arrived(row).is_some())
+            .collect();
+    }
     let branches = Branches::read(project).map(|branches| branches.default);
     let branches = branches.unwrap_or_default();
     let there = |commit: &str| {
@@ -270,7 +280,7 @@ fn solved(now: bool) -> io::Result<Part> {
     let Ok(project) = work::here() else {
         return Ok(None);
     };
-    if project.home == Home::Off || project.shared.is_none() {
+    if project.home == Home::Off {
         return Ok(None);
     }
     let data = store::read(&project.list)?;
@@ -284,7 +294,7 @@ fn solved(now: bool) -> io::Result<Part> {
     let solved = open.iter().zip(arrived).filter(|(_, arrived)| *arrived);
     let (asks, ours): (Vec<&Row>, Vec<&Row>) = solved
         .map(|(row, _)| *row)
-        .partition(|row| row.entry.critical || row.entry.hold.is_some());
+        .partition(|row| !row.ends_with_merge());
     let names = |rows: &[&Row]| {
         let names: Vec<_> = rows.iter().map(|row| &row.id[..4]).collect();
         names.join(", ")

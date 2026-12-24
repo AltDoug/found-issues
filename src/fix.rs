@@ -6,6 +6,7 @@ use crate::kept::Branches;
 use crate::list::{List, Row};
 use crate::name::me;
 use crate::project::{slashes, Project};
+use crate::pulls::{Now, Pulls};
 use crate::settings::Settings;
 use crate::work::{self, Answer, Stage, Word, Work};
 use crate::{brief, invalid, ship, store, turn};
@@ -401,7 +402,11 @@ fn next(id: &str, said: Option<(&str, &str)>) -> io::Result<String> {
         Stage::Checking => step.after_checker(said)?,
         Stage::Passed => step.lines.push(passed(&step.work)),
         _ => {
-            let line = format!("{} {}", step.work.all(), state(&step.work));
+            let line = format!(
+                "{} {}",
+                step.work.all(),
+                state(&step.work, &Pulls::load(project))
+            );
             step.lines.push(line);
         }
     }
@@ -725,9 +730,10 @@ fn status() -> io::Result<String> {
     if all.is_empty() && next.is_empty() {
         return Ok("No fix is on its way.".into());
     }
+    let pulls = Pulls::load(&project);
     let lines = all.iter().flat_map(|work| {
         let rows = work.lines.iter().filter_map(|line| Row::parse(line));
-        rows.map(|row| format!("{}  {} {}", &row.id[..4], state(work), title(&row)))
+        rows.map(|row| format!("{}  {} {}", &row.id[..4], state(work, &pulls), title(&row)))
     });
     let next = next
         .iter()
@@ -735,11 +741,14 @@ fn status() -> io::Result<String> {
     Ok(lines.chain(next).collect::<Vec<_>>().join("\n"))
 }
 
-pub fn state(work: &Work) -> String {
+pub fn state(work: &Work, pulls: &Pulls) -> String {
     match (work.stage, &work.url) {
         (Stage::Fixing, _) => "[being fixed]".into(),
         (Stage::Checking, _) => "[being checked]".into(),
         (Stage::Passed, _) => "[checked, not published]".into(),
+        (Stage::Shipped, Some(url)) if pulls.now(url) == Now::Closed => {
+            format!("[turned down in {url}]")
+        }
         (Stage::Shipped, Some(url)) => format!("[solved in {url}]"),
         (Stage::Shipped, None) => "[solved]".into(),
         (Stage::Failed, _) => "[tried without success]".into(),
@@ -778,12 +787,38 @@ pub fn close_arrived(project: &Project, writes: bool) {
             let _ = work.delete(project);
         }
     }
+    let _ = close_old(project, writes);
+}
+
+/// The same for a pull request that version 3 had noted.
+fn close_old(project: &Project, writes: bool) -> io::Result<()> {
+    let pulls = Pulls::load(project);
+    let data = store::read(&project.list)?;
+    let list = List::read(&data);
+    let here = |commit: &str| {
+        let args = ["merge-base", "--is-ancestor", commit, "HEAD"];
+        project.list_in_git().is_none() || git(&project.root, &args).is_ok()
+    };
+    let ends = list.rows.iter().filter(|row| row.ends_with_merge());
+    let merged: Vec<_> = ends
+        .filter_map(|row| Some((&*row.id, pulls.arrived(row)?)))
+        .collect();
+    if merged.is_empty() || !(writes || changed(project)) {
+        return Ok(());
+    }
+    let solved = merged.iter().filter(|(_, commit)| here(commit));
+    let ids: Vec<_> = solved.map(|(id, _)| *id).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    commands::close_in(project, &ids, None, false).map(drop)
 }
 
 /// What is known about the issues of this list. Work whose issues are all
 /// closed is finished, unless they are closed only in the branch of the fix.
 pub fn states(project: &Project, list: &List) -> BTreeMap<String, String> {
     let mut states = BTreeMap::new();
+    let pulls = Pulls::load(project);
     for work in work::all(project) {
         let closed = |id: &String| {
             let mut rows = list.rows.iter();
@@ -794,8 +829,9 @@ pub fn states(project: &Project, list: &List) -> BTreeMap<String, String> {
             let _ = work.delete(project);
             continue;
         }
+        let state = state(&work, &pulls);
         for id in &work.ids {
-            states.insert(id.clone(), state(&work));
+            states.insert(id.clone(), state.clone());
         }
     }
     states

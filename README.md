@@ -68,6 +68,7 @@ You don't have to do anything. If you want to, say it in your own words:
 - “Remember that the price in the welcome email is old.”
 - “Fix the one about the empty export.” Or: “Work through the list.”
 - “Turn on Auto-fix here.”
+- “Put Found Issues in my status line.”
 
 It isn't only for code. Typos, outdated documents, an email or a note work too, and nothing
 is ever sent for you. [All about it on one page](help.md), with the settings.
@@ -87,14 +88,15 @@ and build files always wait for you.
 ## What runs on your computer
 
 - **One small program** that keeps the list and guards the steps. It runs no model and
-  collects nothing. Only a fix that you asked for or allowed talks to GitHub, as you.
+  collects nothing. It talks to GitHub, as you, only about fixes that you asked for or
+  allowed, and to see whether a pull request from your list is merged.
 - **Four hooks:** at the start of a session and of a subagent, after a `git commit`, and at
   the end of the two helper agents. They take a few milliseconds and stay silent
   if there is nothing to say. An error in a hook never stops your work.
 - **The two helper agents** belong to your session and use its plan or account.
 
 GitHub builds the program from this source, and you can check that:
-`gh attestation verify found-issues-4.0.1.zip --repo AltDoug/found-issues`.
+`gh attestation verify found-issues-4.1.0.zip --repo AltDoug/found-issues`.
 
 **Your list travels with your project.** Whoever can read the project can read it, so your
 agent is told to keep secrets and security holes out of it. You can also keep a list private,
