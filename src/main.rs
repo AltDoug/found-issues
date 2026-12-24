@@ -126,6 +126,9 @@ fn run(args: &[String]) -> io::Result<String> {
         ["upgrade", ..] => upgrade::run(&args[1..]),
         ["help" | "--help" | "-h", ..] | [_, "--help" | "-h"] => Ok(HELP.into()),
         ["version" | "--version"] => Ok(format!("found-issues {}", env!("CARGO_PKG_VERSION"))),
+        // A session that was open during the upgrade still has the old hooks. A
+        // refusal would make them ask for the removal of this program.
+        ["annotate-pr" | "annotate-commit", .., "--hook-auto"] => Ok(String::new()),
         [word, ..] if before(word).is_some() => {
             let instead = before(word).unwrap_or_default();
             let text = format!("`{word}` belongs to version 3. {instead}");

@@ -65,6 +65,10 @@ class Upgrade(Fixing):
     def ident(self, text):
         return re.search(rf"(\w{{4}})  .*{re.escape(text)}", self.fi())[1]
 
+    def test_the_old_hooks_of_an_open_session_hear_nothing(self):
+        for args in (["annotate-pr", "7"], ["annotate-commit"], ["annotate-commit", "abc1234"]):
+            self.assertEqual("", self.fi(*args, "--hook-auto"))
+
     def test_an_entry_with_an_open_pull_request_is_not_fixed_again(self):
         self.entries("[open] 2026-12-01 src/a.py:3 — prints nothing (PR: o/r#7)")
         ident = self.ident("prints nothing")
