@@ -1,18 +1,8 @@
 #!/bin/sh
 # Starts the program for this computer. Windows uses found-issues.exe itself.
-self=$0
-# A host can start this from the plugin's folder. The agent works elsewhere.
-case $self in
-  /* | [A-Za-z]:/*) ;;
-  *) self=$PWD/${self#./} ;;
-esac
-while [ -h "$self" ]; do
-  to=$(readlink "$self")
-  case $to in
-    /*) self=$to ;;
-    *) self=${self%/*}/$to ;;
-  esac
-done
+# Its own place, also if a link or a relative path leads here. Old Macs have no realpath.
+self=$(realpath "$0" 2>/dev/null) ||
+  self=$(CDPATH= && cd "$(dirname "$0")" && cd "$(dirname "$(readlink "$0" || echo .)")" && pwd)/found-issues
 here=${self%/*}
 FOUND_ISSUES_SELF=$self
 export FOUND_ISSUES_SELF
