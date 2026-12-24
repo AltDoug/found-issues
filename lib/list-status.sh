@@ -13,6 +13,23 @@
 
 # === Subcommand: list ===
 
+# Usage text for `list`. Kept next to the parser so the two cannot drift.
+fi_list_usage() {
+  cat <<'EOT'
+Usage: found-issues list [--status=open|deferred|fixed|all] [--path RELPATH]
+                         [--json] [--cwd PATH]
+
+Print ledger entries (default: open). Read-only.
+
+  --status=S      Which entries to print: open, deferred, fixed or all.
+  --path RELPATH  List open entries for one file (ignored with --json).
+  --json          Emit structured entries for tooling.
+  --cwd PATH      Where to look for the ledger (else $CLAUDE_PROJECT_DIR,
+                  else $PWD; walks up).
+  -h, --help      Show this help.
+EOT
+}
+
 # List ledger entries, optionally as JSON. Read-only: never creates the
 # ledger file. Default filter: open — the actionable set, matching the
 # statusline's mental model.
@@ -45,6 +62,7 @@ cmd_list() {
         path_filter="$2"; shift 2
         ;;
       --json)     json="yes"; shift ;;
+      -h|--help)  fi_list_usage; return 0 ;;
       *)
         printf 'found-issues list: unknown option: %s\n' "$1" >&2
         return 2

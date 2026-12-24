@@ -162,3 +162,21 @@ EOF
   [[ "$output" == *'"line":7'* ]]
   [[ "$output" != *'"line":007'* ]]
 }
+
+@test "list --help and -h print the usage of list and exit 0" {
+  for flag in --help -h; do
+    fi_run list "$flag"
+    [ "$status" -eq 0 ]
+    [[ "$output" == "Usage: found-issues list "* ]]
+    [[ "$output" == *"--status"* && "$output" == *"--path"* ]]
+    [[ "$output" == *"--json"* && "$output" == *"--cwd"* ]]
+    [[ "$output" != *"src/a.sh"* ]]
+  done
+}
+
+@test "list --help after other options prints usage, not entries" {
+  fi_run list --status=all --json --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == "Usage: found-issues list "* ]]
+  [[ "$output" != *"src/a.sh"* ]]
+}
