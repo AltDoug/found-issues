@@ -62,7 +62,7 @@ fn start(project: &Project, name: &str, whole: bool) -> io::Result<Option<String
         _ => " in the same branch",
     };
     text += &format!("When your change fixes a recorded issue, close it{place}{with}: `{call}close ID` (IDs: `{call}list`)");
-    text += turn::hint(project).unwrap_or_default();
+    text += &turn::hint(project).unwrap_or_default();
     if list.conflicts > 0 {
         text += &format!("\nThe list has a merge conflict. Settle it: `{call}merge`.");
     }

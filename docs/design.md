@@ -213,8 +213,9 @@ If one is missing, the pull request stays open and says why.
 
 **Auto-fix takes new issues only.** The reply of `log` tells the session to start the fix
 in the background. One fix at a time per project, and the others wait in line: when a fix
-is over, its last answer names the next one. An issue leaves the line when somebody starts
-it. What the daily limit stops goes on the next day, with the next fix that ends. The old
+is over, its last answer names the next one. If nothing runs and something waits, the next
+session hears of it at its start. An issue leaves the line when somebody starts
+it. What the daily limit stops goes on the next day. The old
 list is worked through on request ("fix the list"). What a fix agent notices is recorded
 with `log --wait` and never gets in line, so no fix starts another one. Unattended command-line runs start none.
 That the user wants this stands in the start text of the session, not only in the reply of

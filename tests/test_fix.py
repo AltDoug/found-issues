@@ -428,6 +428,18 @@ class ByItself(Fixing):
         self.assertNotIn("Auto-fix", self.hook("SessionStart"))
         self.assertIn("nobody is here", self.refused("fix", "start", ident, "--auto"))
 
+    def test_a_new_session_goes_on_with_what_waits(self):
+        self.fi("settings", "auto-fix", "on")
+        self.assertNotIn("waits now", self.hook("SessionStart"))
+        ident = self.log("src/a.py:3 — one")
+        text = self.hook("SessionStart")
+        self.assertRegex(text, rf"This one waits now: .*one\. .*`.*fix start {ident} --auto`")
+        self.assertNotIn("waits now", self.hook("SubagentStart"))
+        self.commit("list")
+        self.fi("fix", "start", ident, "--auto")
+        self.log("src/b.py:3 — two")
+        self.assertNotIn("waits now", self.hook("SessionStart"))
+
     def test_two_sessions_start_only_one_automatic_fix(self):
         self.fi("settings", "auto-fix", "on")
         ids = [self.log(f"src/{name}.py:3 — {name}") for name in "abc"]

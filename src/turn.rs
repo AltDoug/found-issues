@@ -210,9 +210,9 @@ pub fn line<'l, 'a>(project: &Project, list: &'l List<'a>, all: &[Work]) -> Vec<
         .collect()
 }
 
-/// What a session hears when a fix is over and others wait in line. The first
-/// one that can begin keeps its place until somebody starts it.
-pub fn next(project: &Project) -> Option<String> {
+/// The first one in line that can begin now: its title, and how to start it. It
+/// keeps its place until somebody does.
+fn first(project: &Project) -> Option<(String, String)> {
     let settings = Settings::load(project.shared.as_deref()).ok()?;
     allowed(&settings).ok()?;
     let data = store::read(&project.list).ok()?;
@@ -225,20 +225,34 @@ pub fn next(project: &Project) -> Option<String> {
     let row = line
         .into_iter()
         .find(|row| shared(project, &all, row).is_none())?;
+    let start = format!("{} fix start {} --auto", me(), list.short(row));
+    Some((title(row), start))
+}
+
+/// What a session hears when a fix is over and others wait in line.
+pub fn next(project: &Project) -> Option<String> {
+    let (title, start) = first(project)?;
     Some(format!(
-        "Auto-fix goes on with the next new issue: {}. After telling the user about this one, start it, again in the background: {} fix start {} --auto",
-        title(row),
-        me(),
-        list.short(row)
+        "Auto-fix goes on with the next new issue: {title}. After telling the user about this one, start it, again in the background: {start}"
     ))
 }
 
 /// A session does this only if it knows from its start that the user wants it.
-/// A program that says so in the middle of the work sounds like a trick.
-pub fn hint(project: &Project) -> Option<&'static str> {
+/// A program that says so in the middle of the work sounds like a trick. An
+/// issue can also wait because the session that recorded it is gone.
+pub fn hint(project: &Project) -> Option<String> {
     let settings = Settings::load(project.shared.as_deref()).ok()?;
     let on = project.shared.is_some() && allowed(&settings).is_ok();
-    on.then_some("\nThe user has switched on Auto-fix for this project: new issues are fixed in the background, also those that they ask you to note. `log` and the end of a fix name the command for the next one. Start it. If they want that issue left alone, run `later ID 'why'` instead.")
+    if !on {
+        return None;
+    }
+    let mut text = "\nThe user has switched on Auto-fix for this project: new issues are fixed in the background, also those that they ask you to note. `log` and the end of a fix name the command for the next one. Start it. If they want that issue left alone, run `later ID 'why'` instead.".to_owned();
+    if let Some((title, start)) = first(project) {
+        text += &format!(
+            "\nThis one waits now: {title}. Start it along with what the user asks for: `{start}`"
+        );
+    }
+    Some(text)
 }
 
 #[cfg(test)]
