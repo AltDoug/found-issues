@@ -221,28 +221,34 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
     // Git throws commits without a branch away after some weeks.
     work.tried =
         tried.filter(|(commit, _)| git(&project.root, &["cat-file", "-e", commit]).is_ok());
-    // Nothing can refuse the new try any more, so forget the old ones.
-    let again = |old: &&Work| rows.iter().any(|row| old.ids.contains(&row.id));
-    let old: Vec<_> = running.iter().filter(again).collect();
-    for old in &old {
-        old.delete(&project)?;
+    // The fetch took its time, and another session can have begun meanwhile.
+    let mut old = work::all(&project);
+    old.retain(|old| rows.iter().any(|row| old.ids.contains(&row.id)));
+    if let Some(work) = old.iter().find(|work| work.running()) {
+        return Err(refuse(format!(
+            "another session has just started {}",
+            work.all()
+        )));
     }
-    let taken = match auto {
-        true => turn::take(&project, &settings, &work).map_err(|e| later(e.to_string())),
-        false => work.claim(&project),
-    };
-    if let Err(e) = taken {
-        // Another session was faster. What an earlier try left is still needed.
-        for old in &old {
-            let _ = old.claim(&project);
-        }
-        return Err(e);
+    if auto {
+        turn::take(&project, &settings, &work).map_err(|e| later(e.to_string()))?;
+    } else {
+        work.claim(&project)?;
+    }
+    // Nothing can refuse the new try any more, so forget the old ones.
+    for old in old.iter().filter(|old| !work.replaces(old)) {
+        old.delete(&project)?;
     }
     if let Err(e) = copy(&project, &work) {
         work.clean(&project, true);
         let _ = work.delete(&project);
+        // What an earlier try left is still needed.
+        for old in &old {
+            let _ = old.claim(&project);
+        }
         if auto {
             turn::give_back(&project);
+            turn::wait(&project, &work.ids.iter().collect::<Vec<_>>());
         }
         return Err(e);
     }
@@ -295,9 +301,18 @@ fn free(project: &Project, running: &[Work], row: &Row, auto: bool) -> io::Resul
                 return Err(refuse(format!("{id} is already solved in {url}")));
             }
             (Stage::Failed | Stage::Shipped | Stage::Asked, _) => (),
-            _ if auto => {
+            (Stage::Passed, _) => {
                 return Err(refuse(format!(
-                    "another session is fixing {id} right now, so there is nothing to do"
+                    "the change for {id} has passed the check and is not published yet. Its next step: {} fix ship {}",
+                    me(),
+                    work.short()
+                )))
+            }
+            _ if work.auto && !work.stale() => {
+                return Err(refuse(format!(
+                    "{id} is being fixed in the background right now, so there is nothing to do. Only if the user wants to give it up: {} fix stop {}",
+                    me(),
+                    work.short()
                 )))
             }
             _ => {
@@ -743,16 +758,15 @@ fn changed(project: &Project) -> bool {
 }
 
 /// Entries that didn't travel with their pull request close when it has arrived.
-/// A list in the project belongs to its branch, so the fix has to be there. Only
-/// looking must not change a committed list, because that stops the next pull.
+/// A list in the project belongs to its branch, so the fix has to be there too,
+/// and an open pull request can be checked out just to look at it. Only looking
+/// must not change a committed list, because that stops the next pull.
 pub fn close_arrived(project: &Project, writes: bool) {
     for work in work::all(project) {
         let ours = work.list == project.list_in_git();
         let open = work.stage == Stage::Shipped && ours && work.travels(project).is_none();
-        let there = || match work.list {
-            Some(_) => work.is_in(project, "HEAD"),
-            None => arrived(project, &work),
-        };
+        let here = || work.list.is_none() || work.is_in(project, "HEAD");
+        let there = || arrived(project, &work) && here();
         if !open || !there() || !(writes || changed(project)) {
             continue;
         }

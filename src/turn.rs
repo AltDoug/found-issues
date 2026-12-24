@@ -293,7 +293,14 @@ pub fn hint(project: &Project) -> Option<String> {
         return None;
     }
     let mut text = "\nThe user has switched on Auto-fix for this project: new issues are fixed in the background, also those that they ask you to note. `log` and the end of a fix name the command for the next one. Start it. If they want that issue left alone, run `later ID 'why'` instead.".to_owned();
-    if let Some((title, start)) = first(project) {
+    if let Some(work) = work::all(project).iter().find(|work| work.left()) {
+        text += &format!(
+            "\nThe change for {} has passed the check, but its session ended. The last step: `{} fix ship {}`",
+            work.all(),
+            me(),
+            work.short()
+        );
+    } else if let Some((title, start)) = first(project) {
         text += &format!(
             "\nThis one waits now: {title}. Start it along with what the user asks for: `{start}`"
         );

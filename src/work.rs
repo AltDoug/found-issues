@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const EXPIRES: u64 = 3 * 60 * 60;
+const PAUSE: u64 = 30 * 60;
 const FORGOTTEN: u64 = 30 * 24 * 60 * 60;
 /// Part of the name of every copy, to recognize them.
 pub const COPIES: &str = ".claude/worktrees/found-issues-";
@@ -133,9 +134,8 @@ impl Answer {
             };
             if more.is_empty() {
                 // It can stand below its heading.
-                let mut below = lines[at + 1..]
-                    .iter()
-                    .filter(|line| !line.trim().is_empty());
+                let written = |line: &&&str| line.contains(char::is_alphanumeric);
+                let mut below = lines[at + 1..].iter().filter(written);
                 let next = below.next().map_or("", |line| line.trim());
                 let other = verdict(next, ids).is_some();
                 let other = other || HEADINGS.iter().any(|name| heading(next, name).is_some());
@@ -321,6 +321,11 @@ impl Work {
         self.name = self.short().to_owned();
     }
 
+    /// Whether both are written down in the same file.
+    pub fn replaces(&self, other: &Self) -> bool {
+        self.name == other.name
+    }
+
     /// Whether the copies of this fix have the name of that issue.
     pub fn is_named(&self, id: &str) -> bool {
         self.name == id
@@ -368,6 +373,11 @@ impl Work {
         self.running() && now().saturating_sub(self.seen) > EXPIRES
     }
 
+    /// An automatic fix whose session ended just before the last step.
+    pub fn left(&self) -> bool {
+        self.auto && self.stage == Stage::Passed && now().saturating_sub(self.seen) > PAUSE
+    }
+
     /// A pull request that nobody has merged for weeks.
     pub fn old(&self) -> bool {
         now().saturating_sub(self.seen) > FORGOTTEN
@@ -381,10 +391,12 @@ impl Work {
         self.stale() && self.stage != Stage::Passed && !passed
     }
 
-    /// Reserve the issue. Only one session can.
+    /// Reserve the issue. Only one session can. This takes the place of an
+    /// earlier try that is over.
     pub fn claim(&self, project: &Project) -> io::Result<()> {
+        let over = |old: Self| !old.running() && old.ids.iter().any(|id| self.ids.contains(id));
         store::update(&self.file(project)?, "", |old| {
-            if !old.trim().is_empty() {
+            if !old.trim().is_empty() && !serde_json::from_str(old).is_ok_and(over) {
                 return Err(io::Error::other(
                     "another session has just started this fix",
                 ));

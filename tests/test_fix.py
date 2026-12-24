@@ -486,6 +486,50 @@ class ByItself(Fixing):
             self.assertFalse(self.copy(ident).exists())
             (self.assertIn if more else self.assertNotIn)(f"fix start {ident} --auto", text)
 
+    def test_a_checked_change_is_published_by_the_next_session(self):
+        self.github()
+        self.fi("settings", "auto-fix", "on")
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident, "--auto")
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: ok")
+        self.fi("fix", "next", ident)
+        # Its own session does that, unless it is gone.
+        self.assertNotIn("fix ship", self.hook("SessionStart"))
+        self.assertIn(f"fix ship {ident}", self.refused("fix", "start", ident, "--auto"))
+        self.age(ident)
+        self.assertIn(f"fix ship {ident}", self.hook("SessionStart"))
+        self.assertIn(URL, self.fi("fix", "ship", ident))
+
+    def test_without_a_copy_the_earlier_try_stays(self):
+        self.fi("settings", "auto-fix", "on")
+        ident = self.log("src/a.py:3 — the price is old")
+        self.commit("list")
+        self.fi("fix", "start", ident, "--auto")
+        self.work(ident, text="12 dollars")
+        self.ended("fixer", f"DONE {ident}: 12")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"ASK {ident}:\n---\n10 or 12 dollars?")
+        self.assertIn("The question: 10 or 12", self.fi("fix", "next", ident))
+        self.fi("answer", ident, "12 dollars")
+        hook = self.root / ".git/hooks/post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.refused("fix", "start", ident, "--auto")
+        hook.unlink()
+        self.assertIn(f"fix start {ident} --auto", self.hook("SessionStart"))
+        # The user and a session can start it at the same moment.
+        with ThreadPoolExecutor(3) as pool:
+            done = list(pool.map(lambda more: self.run_in(None, BIN, "fix", "start", ident, *more), ([], ["--auto"], [])))
+        self.assertEqual(1, [one.returncode for one in done].count(0), [one.stderr for one in done])
+        self.assertIn("There is an earlier try", "".join(one.stdout for one in done))
+        self.assertTrue((self.copy(ident) / "src/a.py").exists())
+
     def test_a_missing_name_leaves_the_line_alone(self):
         self.fi("settings", "auto-fix", "on")
         ident = self.log("src/a.py:3 — one")
@@ -1037,6 +1081,7 @@ class Shipping(Fixing):
     def solved(self, ident, file, number, text="line three", meanwhile=None, more=()):
         """One of several fixes at the same time, up to its pull request."""
         url = f"https://github.com/o/r/pull/{number}"
+        self.answers.setdefault("pr view", "OPEN")
         self.answer(pr_create=url)
         self.fi("fix", "start", ident, *more)
         self.work(ident, file=file, text=text)
@@ -1140,6 +1185,20 @@ class Shipping(Fixing):
         self.git("merge", "-q", "--no-edit", "origin/main")
         self.log("tests — one more")
         self.assertIn(ids[1], self.fi("list", "--closed"))
+
+    def test_a_look_at_an_open_pull_request_closes_nothing(self):
+        self.github()
+        ids = [self.log(f"src/c.py:{line} — line {line}") for line in (3, 5)]
+        self.commit("list")
+        self.push()
+        for ident, file, number in zip(ids, ("src/a.py", "src/b.py"), (1, 2)):
+            said, branch = self.solved(ident, file, number)
+        self.assertIn("stays open", said)
+        self.git("switch", "-q", "--detach", branch)
+        self.log("tests — seen there")
+        self.fi("list")
+        self.git("switch", "-q", "main")
+        self.assertIn(f"{ids[1]}  [solved in", self.fi("list"))
 
     def test_a_merged_pull_request_is_in_nobodys_way(self):
         self.github()
