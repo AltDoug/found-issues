@@ -1,6 +1,6 @@
 {
   "name": "found-issues",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "description": "Remembers the problems your agent notices, and brings them back when they matter.",
   "license": "MIT",
   "author": "AltDoug",
