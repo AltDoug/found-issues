@@ -42,7 +42,7 @@ const HELP: &str = "Found Issues keeps a list of problems that were noticed alon
   found-issues settings              What is switched on, which models, and where the list lives
   found-issues upgrade               Tidy up what version 3 left behind
 
-  found-issues fix                   What is being fixed
+  found-issues fix                   What is being fixed, and what waits in line
   found-issues fix start ID...       Reserve and get the text for the fix agent
   found-issues fix next ID           The next step after an agent has ended
   found-issues fix ship ID           Publish the change that passed the check

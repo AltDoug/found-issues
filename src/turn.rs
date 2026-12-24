@@ -189,6 +189,21 @@ pub fn offer(project: &Project, id: &str, raw: &str) -> Option<String> {
     ))
 }
 
+/// What Auto-fix takes next, the oldest first. An issue of another branch
+/// waits for a session there.
+pub fn line<'l, 'a>(project: &Project, list: &'l List<'a>, all: &[Work]) -> Vec<&'l Row<'a>> {
+    let settings = Settings::load(project.shared.as_deref()).ok();
+    if !settings.is_some_and(|settings| settings.on("auto-fix")) {
+        return Vec::new();
+    }
+    let tried = |id: &String| all.iter().any(|work| work.ids.contains(id));
+    let line = Turns::load(project).line;
+    let ids = line.iter().filter(|id| !tried(id));
+    ids.filter_map(|id| list.rows.iter().find(|row| row.id == *id))
+        .filter(|row| row.entry.status == Status::Open && !row.asks())
+        .collect()
+}
+
 /// What a session hears when a fix is over and others wait in line. The first
 /// one that can begin keeps its place until somebody starts it.
 pub fn next(project: &Project) -> Option<String> {
@@ -197,25 +212,13 @@ pub fn next(project: &Project) -> Option<String> {
     let data = store::read(&project.list).ok()?;
     let list = List::read(&data);
     let all = work::all(project);
-    let mut found = None;
-    Turns::change(project, |turns| {
-        if turns.line.is_empty() || turns.held(&settings, &all).is_some() {
-            return Ok(());
-        }
-        // An issue of another branch waits for a session there.
-        let row = |id: &String| list.rows.iter().find(|row| row.id == *id);
-        turns.line.retain(|id| {
-            let tried = all.iter().any(|work| work.ids.contains(id));
-            !tried && row(id).is_none_or(|row| row.entry.status != Status::Fixed)
-        });
-        let fits = |row: &&Row| {
-            row.entry.status == Status::Open && !row.asks() && shared(project, &all, row).is_none()
-        };
-        found = turns.line.iter().filter_map(row).find(fits);
-        Ok(())
-    })
-    .ok()?;
-    let row = found?;
+    if Turns::load(project).held(&settings, &all).is_some() {
+        return None;
+    }
+    let line = line(project, &list, &all);
+    let row = line
+        .into_iter()
+        .find(|row| shared(project, &all, row).is_none())?;
     Some(format!(
         "Auto-fix goes on with the next new issue: {}. After telling the user about this one, start it, again in the background: {} fix start {} --auto",
         title(row),

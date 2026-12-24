@@ -481,6 +481,9 @@ class ByItself(Fixing):
         self.fi("close", self.log("A page — solved meanwhile"), "it was right")
         said = self.refused("fix", "start", three, "--auto")
         self.assertIn(f"{one} is being fixed. One at a time. Auto-fix takes this issue later", said)
+        said = self.fi("fix").split("\n")
+        self.assertEqual([f"{one}  [being fixed]", f"{two}  [waits in line]", f"{four}  [waits in line]", f"{three}  [waits in line]"],
+                         [line.split("] ")[0] + "]" for line in said])
         self.work(one)
         self.ended("fixer", f"DONE {one}: x")
         self.assertNotIn("goes on", self.fi("fix", "next", one))
@@ -1012,7 +1015,8 @@ class Shipping(Fixing):
         self.git("fetch", "-qp")
         self.assertIn("1 open", self.hook("SessionStart"))
         self.assertIn(f"{ident}", self.fi("list", "--closed"))
-        self.assertIn("No fix is on its way", self.fi("fix"))
+        # Only the other issue in that file is left, and it is free now.
+        self.assertRegex(self.fi("fix"), r"^\w{4}  \[waits in line\] src/a.py:9 — the same file$")
 
     def test_a_rejected_pull_request_leaves_a_private_entry_open(self):
         self.fi("settings", "list", "private")

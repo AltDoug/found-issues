@@ -662,18 +662,24 @@ fn stop(id: &str) -> io::Result<String> {
     })
 }
 
-/// One line for each fix on its way.
+/// One line for each fix on its way, and for what Auto-fix takes next.
 fn status() -> io::Result<String> {
     let project = work::here()?;
     let all = work::all(&project);
-    if all.is_empty() {
+    let data = store::read(&project.list)?;
+    let list = List::read(&data);
+    let next = turn::line(&project, &list, &all);
+    if all.is_empty() && next.is_empty() {
         return Ok("No fix is on its way.".into());
     }
     let lines = all.iter().flat_map(|work| {
         let rows = work.lines.iter().filter_map(|line| Row::parse(line));
         rows.map(|row| format!("{}  {} {}", &row.id[..4], state(work), title(&row)))
     });
-    Ok(lines.collect::<Vec<_>>().join("\n"))
+    let next = next
+        .iter()
+        .map(|row| format!("{}  [waits in line] {}", list.short(row), title(row)));
+    Ok(lines.chain(next).collect::<Vec<_>>().join("\n"))
 }
 
 pub fn state(work: &Work) -> String {
