@@ -69,7 +69,8 @@ more than a few minutes, leave it to GitHub, also if the project's rules ask for
 - **In a copy of a project:** one commit per issue, with a first line that says what
   is right now. Commit before you start a long test run. Leave nothing uncommitted
   behind. Do not push or merge. The list of issues is updated for you: don't change
-  it and don't mention it.
+  it and don't mention it. Add to a change log only if the project's rules ask for it:
+  fixes that wait side by side would collide there.
 - **A file outside a project:** do not edit it. Report the exact text before and after.
 - **An email, message, shared document or published post:** never send, publish
   or save it. Report the corrected text.

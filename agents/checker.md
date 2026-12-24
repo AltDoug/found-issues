@@ -55,8 +55,8 @@ it at the end. Outside a project change nothing at all.
 
 Everything else belongs under `ALSO SEEN`. Each correction costs another check. So do
 every step also after a first finding, and name everything at once. The list of issues
-is updated for you, and files that the project rebuilds for a release are not part of a
-fix, so neither is a finding.
+is updated for you. Files that the project rebuilds for a release, and a change log that
+the project's rules don't mention, are not part of a fix. None of these is a finding.
 
 Run tests in the foreground and wait for them. Give a time limit to every run that
 could take forever, such as the reported case of a hang or a script with many inputs.

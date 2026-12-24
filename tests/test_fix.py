@@ -458,12 +458,19 @@ class ByItself(Fixing):
         self.commit("list")
         self.fi("fix", "start", ident)
         self.work(ident)
-        self.ended("fixer", f"DONE {ident}: x\n\nALSO SEEN: src/b.py:7 has the same loop")
+        before = self.log("src/c.py:3 — recorded before")
+        self.ended("fixer", f"DONE {ident}: x\n\nALSO SEEN: src/b.py:7 has the same loop, src/c.py:9 too")
+        # The session can be faster than the program.
+        seen = self.fi("log", "src/b.py:7 — the same loop")
+        self.assertNotIn("Auto-fix", seen)
         self.fi("fix", "next", ident)
         self.ended("checker", f"PASS {ident}")
         self.fi("fix", "next", ident)
-        self.fi("fix", "ship", ident, "--apply")
-        self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:7 — the same loop"))
+        self.assertNotIn("Auto-fix", self.fi("log", "src/b.py:9 — another one there"))
+        # What the user had recorded in such a file keeps its turn.
+        self.assertIn(f"fix start {before} --auto", self.fi("fix", "ship", ident, "--apply"))
+        self.assertIn("a fix agent noticed it", self.refused("fix", "start", seen.split()[1].rstrip(":"), "--auto"))
+        self.fi("fix", "start", before, "--auto")
 
     def asked(self, ident):
         """Both agents say that a person must decide."""

@@ -123,32 +123,25 @@ fn same_code(project: &Project, row: &Row, base: &str) -> io::Result<bool> {
     Ok(part.is_empty() || there.windows(part.len()).any(|lines| lines == part))
 }
 
-fn start(ids: &[&str], auto: bool) -> io::Result<String> {
-    let project = Project::find(Path::new("."))?;
-    project.writable()?;
-    let shared = work::shared(&project)?;
-    if work::is_copy(&project.root) {
-        return Err(refuse(
-            "this is the copy of another fix. Start from the project itself".into(),
-        ));
-    }
-    let settings = Settings::load(Some(shared))?;
-    let running = work::all(&project);
-    if auto {
-        turn::allowed(&settings)?;
-    }
-    turn::leave(&project, ids);
-    let data = store::read(&project.list)?;
-    let list = List::read(&data);
-    let mut rows: Vec<&Row> = Vec::new();
+type Tried = Option<(String, String)>;
+
+/// The issues to start, and what an earlier try left behind.
+fn pick<'l, 'a>(
+    project: &Project,
+    list: &'l List<'a>,
+    running: &[Work],
+    ids: &[&str],
+    auto: bool,
+) -> io::Result<(Vec<&'l Row<'a>>, Tried)> {
+    let mut rows: Vec<&'l Row<'a>> = Vec::new();
     let mut tried = None;
     for id in ids {
-        let row = commands::pick(&list, id, |row| row.entry.status != Status::Fixed)?;
-        let row = row.ok_or_else(|| commands::no_entry(&project, id))?;
-        free(&project, &running, row, auto)?;
+        let row = commands::pick(list, id, |row| row.entry.status != Status::Fixed)?;
+        let row = row.ok_or_else(|| commands::no_entry(project, id))?;
+        free(project, running, row, auto)?;
         let earlier = running.iter().find(|work| work.ids.contains(&row.id));
         tried = tried.or(earlier.and_then(|work| work.tried.clone()));
-        if auto && turn::noticed(&project, row) {
+        if auto && turn::noticed(project, row) {
             return Err(refuse(format!(
                 "{} is not fixed by itself: a fix agent noticed it, and a fix never starts another fix. The user decides",
                 list.short(row)
@@ -165,6 +158,29 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
             rows.push(row);
         }
     }
+    Ok((rows, tried))
+}
+
+fn start(ids: &[&str], auto: bool) -> io::Result<String> {
+    let project = Project::find(Path::new("."))?;
+    project.writable()?;
+    let shared = work::shared(&project)?;
+    if work::is_copy(&project.root) {
+        return Err(refuse(
+            "this is the copy of another fix. Start from the project itself".into(),
+        ));
+    }
+    let settings = Settings::load(Some(shared))?;
+    let running = work::all(&project);
+    if auto {
+        turn::allowed(&settings)?;
+    }
+    let data = store::read(&project.list)?;
+    let list = List::read(&data);
+    let picked = pick(&project, &list, &running, ids, auto);
+    // Whatever comes of it, these have had their turn.
+    turn::leave(&project, ids);
+    let (rows, tried) = picked?;
     let later = |why: String| {
         turn::wait(
             &project,
@@ -779,6 +795,10 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
     // Without a name it could be any agent that writes these words.
     answer.witnessed = !kind.is_empty();
     work.note(&answer);
+    // The session can read the report and record this before it asks what is next.
+    if let Some(seen) = answer.also_seen() {
+        turn::notice(&project, &[seen.to_owned()]);
+    }
     let missing: Vec<_> = work
         .ids
         .iter()

@@ -130,15 +130,21 @@ pub fn leave(project: &Project, words: &[&str]) {
 /// A fix never starts another fix, so these wait for the user.
 pub fn notice(project: &Project, seen: &[String]) {
     let _ = Turns::change(project, |turns| {
-        turns.noticed.extend(seen.iter().cloned());
+        for text in seen {
+            if !turns.noticed.contains(text) {
+                turns.noticed.push(text.clone());
+            }
+        }
         Ok(())
     });
 }
 
+/// Whether a fix agent brought this up. What was in line before stays there,
+/// even if an agent has mentioned the same file since.
 pub fn noticed(project: &Project, row: &Row) -> bool {
-    let file = row.entry.summary_path;
-    let seen = Turns::load(project).noticed;
-    file.is_some_and(|file| seen.iter().any(|text| text.contains(file)))
+    let turns = Turns::load(project);
+    let named = |file| turns.noticed.iter().any(|text| text.contains(file));
+    !turns.line.contains(&row.id) && row.entry.summary_path.is_some_and(named)
 }
 
 /// Why an issue can't begin although Auto-fix is on: another one has its turn,
