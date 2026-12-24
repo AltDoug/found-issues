@@ -184,7 +184,7 @@ pub fn offer(project: &Project, id: &str, raw: &str) -> Option<String> {
         return Some(format!("Auto-fix takes it later: {why}."));
     }
     Some(format!(
-        "Auto-fix is on. In the main session, start it now and go on with your work: {} fix start {id} --auto\nIn a subagent, name {id} in your report instead.",
+        "The user has switched Auto-fix on: a new issue is fixed right away, in the background and as a pull request. In the main session, start it now and go on with your work: {} fix start {id} --auto\nIn a subagent, name {id} in your report instead.",
         me()
     ))
 }
