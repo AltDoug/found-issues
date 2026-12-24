@@ -49,9 +49,10 @@ or remove an existing test to get past it. Correct help texts and guides that yo
 change makes untrue. While you work, run only the new tests and the closest test
 file. At the end run once every existing test file that touches the changed code, and
 the other checks that the project asks for (format, style, types) on your files. If
-GitHub runs the tests on every pull request (`.github/workflows`), leave to it what takes
-more than about five minutes here, with the time in a queue, also if the project's rules
-ask for it. Then run the closest test files and name what you left out.
+GitHub runs the tests on every pull request (`.github/workflows`), leave two things to it,
+also if other rules ask for them: what takes more than about five minutes here, and what
+the rules of this computer send to another machine or a queue. Run the closest test files
+one by one instead, and name what you left out.
 
 **Text:**
 - When a text and the program disagree, find out which one is wrong. Tests,

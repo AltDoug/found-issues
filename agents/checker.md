@@ -25,8 +25,9 @@ it at the end. Outside a project change nothing at all.
 2. Run every existing test file that touches the changed code, with the change. Run
    what fails there on the old source too: what passed before has to pass now. Look
    at each existing test that was changed, skipped or removed. If GitHub runs the tests
-   on every pull request (`.github/workflows`), leave to it what takes more than about
-   five minutes here, with the time in a queue, also if the project's rules ask for it.
+   on every pull request (`.github/workflows`), leave two things to it, also if other
+   rules ask for them: what takes more than about five minutes here, and what the rules
+   of this computer send to another machine or a queue. Run the closest files one by one.
 3. Try to break it. Work out the rule from the report, comments, help text and
    sibling code, then run inputs the new tests leave out: the sibling option or
    caller, another accepted form, empty, missing, repeated or unusual values,
