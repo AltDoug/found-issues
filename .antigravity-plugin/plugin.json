@@ -1,9 +1,18 @@
 {
   "name": "found-issues",
-  "version": "4.0.1",
-  "description": "Remembers the problems your agent notices, and brings them back when they matter.",
+  "version": "4.1.0",
+  "description": "Writes down the bugs that your coding agent notices but doesn't fix, brings them back in later sessions, and fixes them with a second agent that checks the work.",
   "license": "MIT",
   "author": "AltDoug",
+  "homepage": "https://github.com/AltDoug/found-issues",
+  "repository": "https://github.com/AltDoug/found-issues",
+  "keywords": [
+    "bugs",
+    "issue-tracker",
+    "memory",
+    "code-quality",
+    "pull-requests"
+  ],
   "displayName": "Found Issues",
   "logo": "assets/icon.png"
 }

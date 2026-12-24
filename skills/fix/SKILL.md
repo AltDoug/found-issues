@@ -7,7 +7,7 @@ Use the `found-issues` command as the start of the session wrote it. If it wrote
 
 **An issue from the list.** Run `found-issues fix start ID`. The answer names an agent, its model and a text. Start that agent with exactly that text, wait for it, and run the command in the last line of the answer. Go on like this: each answer says what comes next, up to `fix ship`. Don't solve, check or judge it yourself in between, and don't add to the text. If the host refuses a model, leave the model out and tell the user. If a step is refused and its answer names no other way, stop there and tell the user. Never open or merge a pull request for it by hand: that skips the check.
 
-- Several small text issues go together: `fix start ID ID ID`. Bugs go one by one.
+- Issues in the same file go together: `fix start ID ID ID`. Two pull requests for one file get in each other's way. So do several small text issues. Other bugs go one by one.
 - "Fix the list": show the user what you would take first and in which order, then work through it one after the other. Leave out what waits for an answer.
 - An issue that is not in the list yet: record it first.
 - `fix` shows what is on its way, `fix stop ID` gives up.
