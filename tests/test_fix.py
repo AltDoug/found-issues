@@ -460,6 +460,15 @@ class ByItself(Fixing):
         self.assertIn("Auto-fix takes it later: the change for", said)
         four = said.split()[1].rstrip(":")
         self.assertIn("not merged yet", self.refused("fix", "start", four, "--auto"))
+        # Turned down or merged, it is no longer in the way.
+        work = self.root / f".git/found-issues/work/{ident}.json"
+        before = work.read_text()
+        self.answer(pr_view="CLOSED")
+        self.assertIn("in the background", self.fi("fix", "start", four, "--auto"))
+        self.fi("fix", "stop", four)
+        self.assertIn(f"{ident}  [tried without success]", self.fi("fix"))
+        self.answer(pr_view="MERGED")
+        work.write_text(before)
         self.git("push", "-q", "origin", f"origin/fix/prints-nothing-{ident}:main")
         self.git("fetch", "-q")
         self.assertIn("Auto-fix is on", self.fi("log", "src/a.py:21 — five"))
@@ -1062,6 +1071,21 @@ class Shipping(Fixing):
         self.assertIn(URL, self.fi("fix", "ship", ident))
         branch = f"fix/prints-nothing-{ident}"
         self.assertEqual(2, len(self.git("log", "--format=%s", f"main..origin/{branch}").splitlines()))
+
+    def test_a_look_at_the_branch_of_a_fix_does_not_end_it(self):
+        self.github()
+        ident = self.passed()
+        self.fi("fix", "ship", ident)
+        self.git("switch", "-q", "--detach", f"origin/fix/prints-nothing-{ident}")
+        self.assertNotIn(ident, self.fi("list"))
+        self.hook("SessionStart")
+        self.git("switch", "-q", "main")
+        self.assertIn("already solved in", self.refused("fix", "start", ident))
+        # When it is merged, it is over.
+        self.git("push", "-q", "origin", f"origin/fix/prints-nothing-{ident}:main")
+        self.git("pull", "-q", "origin", "main")
+        self.fi("list")
+        self.assertEqual([], os.listdir(self.root / ".git/found-issues/work"))
 
     def test_a_rejected_pull_request_allows_a_new_try(self):
         self.github()

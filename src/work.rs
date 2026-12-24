@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const EXPIRES: u64 = 3 * 60 * 60;
+const FORGOTTEN: u64 = 30 * 24 * 60 * 60;
 /// Part of the name of every copy, to recognize them.
 pub const COPIES: &str = ".claude/worktrees/found-issues-";
 
@@ -337,6 +338,11 @@ impl Work {
     /// Nobody went on with it for a long time.
     pub fn stale(&self) -> bool {
         self.running() && now().saturating_sub(self.seen) > EXPIRES
+    }
+
+    /// A pull request that nobody has merged for weeks.
+    pub fn old(&self) -> bool {
+        now().saturating_sub(self.seen) > FORGOTTEN
     }
 
     /// Nobody will miss it. A change that passed the check stays until the

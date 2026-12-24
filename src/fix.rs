@@ -189,6 +189,8 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
         refuse(format!("{why}. Auto-fix takes this issue later"))
     };
     if auto {
+        turn::settle(&project, &rows);
+        let running = work::all(&project);
         let held = |row: &&Row| turn::held(&project, &settings, &running, row);
         if let Some(why) = rows.iter().find_map(held) {
             return Err(later(why));
@@ -725,7 +727,7 @@ pub fn close_arrived(project: &Project) {
 }
 
 /// What is known about the issues of this list. Work whose issues are all
-/// closed is finished.
+/// closed is finished, unless they are closed only in the branch of the fix.
 pub fn states(project: &Project, list: &List) -> BTreeMap<String, String> {
     let mut states = BTreeMap::new();
     for work in work::all(project) {
@@ -733,7 +735,8 @@ pub fn states(project: &Project, list: &List) -> BTreeMap<String, String> {
             let mut rows = list.rows.iter();
             rows.any(|row| row.id == *id && row.entry.status == Status::Fixed)
         };
-        if !work.running() && work.ids.iter().all(closed) {
+        let over = || work.stage == Stage::Failed || work.old() || arrived(project, &work);
+        if !work.running() && work.ids.iter().all(closed) && over() {
             let _ = work.delete(project);
             continue;
         }

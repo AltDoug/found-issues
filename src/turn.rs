@@ -8,7 +8,7 @@ use crate::name::me;
 use crate::project::{slashes, Project};
 use crate::settings::{unattended, Home, Settings};
 use crate::work::{self, Stage, Work};
-use crate::{fix, store};
+use crate::{fix, ship, store};
 use reader::parse::Status;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -157,17 +157,31 @@ pub fn held(project: &Project, settings: &Settings, all: &[Work], row: &Row) -> 
 }
 
 fn shared(project: &Project, all: &[Work], row: &Row) -> Option<String> {
-    let inside = project.base.join(row.entry.summary_path?);
-    let inside = slashes(inside.strip_prefix(&project.root).ok()?);
-    all.iter().find_map(|work| {
-        let open = work.stage == Stage::Shipped && work.changes(&inside);
-        (open && !fix::arrived(project, work)).then(|| {
-            format!(
-                "the change for {} is in the same file and not merged yet",
-                work.all()
-            )
-        })
-    })
+    let work = all.iter().find(|work| blocks(project, work, row))?;
+    Some(format!(
+        "the change for {} is in the same file and not merged yet",
+        work.all()
+    ))
+}
+
+fn blocks(project: &Project, work: &Work, row: &Row) -> bool {
+    let inside = row.entry.summary_path.map(|path| project.base.join(path));
+    let inside = inside.and_then(|path| path.strip_prefix(&project.root).ok().map(slashes));
+    let same = inside.is_some_and(|path| work.changes(&path));
+    same && work.stage == Stage::Shipped && !fix::arrived(project, work)
+}
+
+/// A pull request that the user has turned down holds nothing up any more. This
+/// asks GitHub.
+pub fn settle(project: &Project, rows: &[&Row]) {
+    for mut work in work::all(project) {
+        let blocks = rows.iter().any(|row| blocks(project, &work, row));
+        let url = work.url.as_deref().filter(|_| blocks);
+        if url.is_some_and(|url| ship::rejected(project, url)) {
+            work.stage = Stage::Failed;
+            let _ = work.save(project);
+        }
+    }
 }
 
 /// What `log` adds if new issues are fixed by themselves.
@@ -231,6 +245,9 @@ fn first(project: &Project) -> Option<(String, String)> {
 
 /// What a session hears when a fix is over and others wait in line.
 pub fn next(project: &Project) -> Option<String> {
+    let data = store::read(&project.list).ok()?;
+    let list = List::read(&data);
+    settle(project, &line(project, &list, &work::all(project)));
     let (title, start) = first(project)?;
     Some(format!(
         "Auto-fix goes on with the next new issue: {title}. After telling the user about this one, start it, again in the background: {start}"
