@@ -78,6 +78,8 @@ jobs:
           du -sh plugin
           plugin/plugins/found-issues/bin/found-issues --version
           plugin/plugins/found-issues/bin/found-issues --help >/dev/null
+          python3 directory.py programs directory-edition
+          directory-edition/skills/found-issues/bin/found-issues --version
       - name: Start it from PowerShell
         if: runner.os == 'Windows'
         shell: pwsh

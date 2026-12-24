@@ -16,6 +16,11 @@ def today():
 
 
 class Recording(Sandbox):
+    def test_a_problem_is_recorded_as_the_agent_wrote_it(self):
+        text = f"src/a.py:3 — opens {self.base}/home/x.csv, a path that exists on one computer only"
+        self.log(text)
+        self.assertIn(text, self.list.read_text(encoding="utf-8"))
+
     def test_the_first_issue_makes_the_list_and_says_so(self):
         self.assertEqual("No open issues.", self.fi())
         self.assertFalse(self.list.exists())
@@ -73,6 +78,14 @@ class Recording(Sandbox):
         token = "ghp_" + "a1B2" * 9
         self.assertIn("key or token", self.refused("log", f"src/a.py:3 — sends {token}"))
         self.assertFalse(self.list.exists())
+        one, two = self.log("src/a.py:3 — one"), self.log("src/a.py:4 — two")
+        self.fi("later", one, f"after {token} ends")
+        self.fi("ask", two, f"Is {token} right?")
+        self.fi("answer", two, f"No, {token} is")
+        self.fi("close", two, f"now {token}")
+        text = self.list.read_text(encoding="utf-8")
+        self.assertNotIn(token, text)
+        self.assertIn("(reason: [left out, it looks like a key])", text)
 
     def test_many_agents_at_once_lose_nothing(self):
         jobs = [f"src/{name}.py:{line} — problem {name}{line}"

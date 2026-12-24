@@ -7,6 +7,7 @@ mod careful;
 mod commands;
 mod counter;
 mod fix;
+mod folders;
 mod git;
 mod hook;
 mod kept;

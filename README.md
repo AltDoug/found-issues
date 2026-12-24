@@ -109,6 +109,8 @@ place to put the rest. Found Issues is that place.
 | New sessions that knew about them when asked | 0 of 30 | **30 of 30** |
 | Solved and ready to merge after “fix the open issues” | not tried | **60 of 60** |
 
+In Codex with GPT-6.2 Sol it wrote down 58 of 60. Without it, Codex mentioned none of them.
+
 Those were small bugs in small projects of our own, and a pair of them took about a minute. Real bugs are harder:
 of 12 from public projects that it had never seen, it solved 12 on Claude Code and 12 on Codex, in three
 to six minutes each. The check agent stopped 12 of 12 wrong fixes that we slipped it.
@@ -185,6 +187,7 @@ plan or account you already use, about $1 for a real bug at list prices.
 #### Is my code sent anywhere?
 
 Not by Found Issues. It has no server, no account and no telemetry. It talks to GitHub, as you, only about pull requests.
+[What happens with your data](docs/privacy.md).
 
 #### Does it work in a team?
 
@@ -208,7 +211,7 @@ program works in any terminal.
 - **The two helper agents** belong to your session and use its plan or account.
 
 GitHub builds the program from this source, and you can check that:
-`gh attestation verify found-issues-4.1.1.zip --repo AltDoug/found-issues`.
+`gh attestation verify found-issues-4.2.0.zip --repo AltDoug/found-issues`.
 
 ## Update and remove
 

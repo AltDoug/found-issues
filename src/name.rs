@@ -34,6 +34,12 @@ pub fn own() -> Option<PathBuf> {
     }
 }
 
+/// Whether this copy stands inside a skill and not in the plugin's own folder.
+pub fn in_a_skill() -> bool {
+    let root = own().and_then(|own| Some(own.parent()?.parent()?.to_owned()));
+    root.is_some_and(|root| root.join("SKILL.md").is_file())
+}
+
 /// The way it was called just now, for the commands in an answer.
 pub fn me() -> String {
     if env::var_os("FOUND_ISSUES_SELF").is_some() {

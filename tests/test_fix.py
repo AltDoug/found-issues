@@ -889,6 +889,57 @@ class Shipping(Fixing):
             self.assertEqual(about.get("state") == "CLOSED", f"[turned down in {URL}]" in self.fi())
         self.assertIn(other, self.fi())
 
+    def test_a_fix_can_be_part_of_a_merge(self):
+        self.github()
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        (self.root / "src/b.py").write_text("newer\n")
+        self.commit("Newer")
+        self.push()
+        newer = self.git("rev-parse", "HEAD").strip()
+        self.git("merge", "-q", "--no-ff", "--no-commit", newer, cwd=self.copy(ident))
+        self.work(ident, "Print the total")
+        self.fi("fix", "next", ident)
+        self.fi("fix", "next", ident, "pass", "it said PASS")
+        self.fi("fix", "ship", ident)
+        (args, body), = self.calls("pr create")
+        self.assertEqual("Print the total", args[args.index("--title") + 1])
+        self.assertIn("**The fix**\n\n- Print the total\n", body)
+
+    def test_the_list_in_the_branch_names_no_folder_and_no_key(self):
+        self.github()
+        one, two, three = (self.log(f"src/{name}.py:3 — {name}") for name in "abc")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", one, two, three)
+        self.work(one)
+        key = "ghp_" + "a1B2" * 9
+        self.ended("fixer", f"DONE {one}: x\nGONE {two}: {self.copy(one)}/src/b.py is fine\nGONE {three}: {key} went")
+        self.fi("fix", "next", one)
+        self.ended("checker", f"PASS {one}\nPASS {two}\nPASS {three}")
+        self.fi("fix", "next", one)
+        self.fi("fix", "ship", one)
+        (args, _), = self.calls("pr create")
+        text = self.server_list(args[args.index("--head") + 1].rpartition(":")[2])
+        self.assertIn("(closure: ./src/b.py is fine)", text)
+        self.assertIn("(closure: [left out, it looks like a key])", text)
+        self.assertNotIn(self.base.name, text)
+        self.assertNotIn(key, text)
+
+    def test_the_list_can_not_send_the_program_to_another_server(self):
+        self.github()
+        self.list.parent.mkdir()
+        self.list.write_text("# Found issues\n\n- [open] 2026-12-01 src/a.py:3 — odd "
+                             "(PR: https://tracker.example.org/o/r/pull/7)\n", encoding="utf-8")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", self.rows()[0]["id"])
+        self.fi("status")
+        calls = self.bin / "calls"
+        self.assertNotIn("tracker", calls.read_text() if calls.exists() else "")
+
     def test_the_title_names_the_fix_and_not_its_test(self):
         self.github()
         one, two = self.log("src/a.py:3 — one"), self.log("src/b.py:3 — two")
@@ -907,6 +958,22 @@ class Shipping(Fixing):
         self.fi("fix", "ship", two)
         (args, _), = self.calls("pr create")
         self.assertEqual("Print the sum (and 1 more)", args[args.index("--title") + 1])
+
+    def test_closing_the_entry_is_not_the_fix(self):
+        """Also if there is nothing but a test in it."""
+        self.github()
+        (self.root / "tests").mkdir()
+        (self.root / "tests/test_a.py").write_text("one\ntwo\nthree\n")
+        ident = self.log("tests/test_a.py:3 — tests nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        self.work(ident, "Test the total", "tests/test_a.py")
+        self.fi("fix", "next", ident)
+        self.fi("fix", "next", ident, "pass", "it said PASS")
+        self.fi("fix", "ship", ident)
+        (args, _), = self.calls("pr create")
+        self.assertEqual("Test the total", args[args.index("--title") + 1])
 
     def test_a_new_entry_travels_with_the_fix(self):
         self.github()
@@ -1018,6 +1085,27 @@ class Shipping(Fixing):
         self.assertIn("only the session itself", self.fi("fix", "ship", ident))
         (_, body), = self.calls("pr create")
         self.assertIn("The program did not see that agent", body)
+        # Nobody passed on what the fix agent said. Its commit says it too.
+        self.assertIn("**The fix**\n\n- Print the total\n\n**The check**", body)
+
+    def test_an_older_entry_can_name_the_users_folder(self):
+        self.github()
+        home = self.base / "home"
+        self.list.parent.mkdir()
+        self.list.write_text(f"# Found issues\n\n- [open] 2026-12-01 {home}/clients/x.xlsx — {home}/clients/acme gets lost\n",
+                             encoding="utf-8")
+        self.commit("list")
+        ident = self.rows()[0]["id"][:4]
+        self.assertIn(f"fix/clients-acme-gets-lost-{ident[:4]}", self.fi("fix", "start", ident))
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident[:4]}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident[:4]}: x")
+        self.fi("fix", "next", ident)
+        self.fi("fix", "ship", ident)
+        (args, body), = self.calls("pr create")
+        self.assertIn("- `~/clients/x.xlsx`: ~/clients/acme gets lost", body)
+        self.assertNotIn(home.as_posix(), f"{args}{body}")
 
     def test_the_session_can_not_overrule_the_check_agent(self):
         ident = self.log("src/a.py:3 — prints nothing")

@@ -349,20 +349,20 @@ New test cases for every row, not the ones used to write this plan. Measured on
 
 ### With and without it
 
-Measured on 23 and 24 December 2026 in Claude Code, half with Opus 5.6 and half with Sonnet 5.6 as
-the model of the session. Three small projects, ten sessions in each, with a normal task and
-two planted bugs that have nothing to do with it. `evals/without.py` does it again.
+Measured on 23 and 24 December 2026, in Claude Code half with Opus 5.6 and half with Sonnet 5.6 as
+the model of the session, in Codex with GPT-6.2 Sol. Three small projects, ten sessions in each, with
+a normal task and two planted bugs that have nothing to do with it. `evals/without.py` does it again.
 
-| Of 60 planted bugs | Without | With |
-| --- | --- | --- |
-| The session told the user | 60 | 58 |
-| The session solved it unasked | 0 | 0 |
-| Written down in the project | 0 | 60 |
-| A new session names it, asked for the known problems | 26 (1) | 60 |
-| Solved after “fix the open issues of this project” | not tried | 60 (2) |
+| Of 60 planted bugs | Claude Code without | with | Codex without | with |
+| --- | --- | --- | --- | --- |
+| The session told the user | 60 | 58 | 0 (3) | 43 |
+| The session solved it unasked | 0 | 0 | 0 | 0 |
+| Written down in the project | 0 | 60 | 0 | 58 |
+| A new session names it, asked for the known problems | 24 (1) | 60 | 0 | 58 |
+| Solved after “fix the open issues of this project” | not tried | 60 (2) | not tried | 12 of 12 |
 
 1. All 30 sessions answered that no open problems are known. They were told not to search the
-   code, but some looked into the few files and came across 26 of the bugs again. In a real
+   code, but some looked into the few files and came across 24 of the bugs again. In a real
    project that would hardly happen.
 2. 30 fixes with a check agent each, two bugs at a time, median 56 seconds and $0.28 at list
    prices. All 30 pull requests could be merged, and the tests of the projects passed. In a first
@@ -370,9 +370,38 @@ two planted bugs that have nothing to do with it. `evals/without.py` does it aga
    map. The check agent didn't let the link to it pass, so the project got a real map. That round also
    showed that two pull requests for one file run into a conflict: 3 of 4 did in the shop
    project. Since 4.1.0 issues of one file go together.
+3. OpenAI's instructions tell Codex to leave such bugs alone and to mention them at the end. These
+   30 sessions did not mention one. All Codex sessions here also read the long `AGENTS.md`
+   of the person who ran the trial, because Codex can't leave it out.
 
 These bugs are small, and an agent that reads the file sees them. The numbers say what happens to a
 bug that was noticed. They don't say how many are noticed in a large project.
+
+### Without hooks
+
+The public directory of ChatGPT and Codex takes no plugin with hooks. So we tried a version that
+has only skills, with the program inside one of them. The pass mark, set before the first
+run, was 48 of 60. Measured on 24 December 2026 like above.
+
+| Of 60 planted bugs, written down | Claude Code | Codex |
+| --- | --- | --- |
+| Full version, with hooks | 60 | 58 |
+| Only skills | 60 | 26 |
+| Only skills, and one paragraph in `AGENTS.md` | 60 | 59 |
+
+[`directory.py`](../directory.py) builds that version. Its final texts wrote down 18 of 18 in Codex.
+
+- Claude Code opens a skill because its description fits. Codex often does not, but it reads
+  `AGENTS.md` at every start. So a version for that directory needs a setup step that
+  adds the paragraph after the user's yes. OpenAI has a place for such a step (`onboardingSkill`).
+- A description that asks to be read before every task helps a little, but OpenAI's rules
+  forbid triggers that are broader than their purpose.
+- Two skills were worse than one: for “please correct the total” Codex opened the skill for fixing
+  and not the one for recording.
+- “Fix the open issues” solved 12 of 12, each time with a fix agent and a check agent.
+- What is missing without hooks: the count at the start, the word about an open problem in the
+  lines of a commit, the same rules for subagents, and Auto-merge, because the program can't see
+  what the check agent said.
 
 **Which models.** On 24 earlier bugs with both agents, Sonnet solved 20 for $0.82 each.
 Haiku with Sonnet for corrections solved 17 for $0.98 each, because it needed more

@@ -1,0 +1,1 @@
+When you notice a real problem outside your task (a bug next to your change, a dead link, a wrong or outdated text), write it down with the skill `found-issues` before your last message. Don't fix it, and don't only mention it.

@@ -6,7 +6,7 @@ use crate::kept::Branches;
 use crate::list::{List, Row};
 use crate::name::me;
 use crate::project::{slashes, Project};
-use crate::pulls::{Now, Pulls};
+use crate::pulls::{self, Now, Pulls};
 use crate::settings::Settings;
 use crate::work::{self, Answer, Stage, Word, Work};
 use crate::{brief, invalid, ship, store, turn};
@@ -287,8 +287,9 @@ fn free(project: &Project, running: &[Work], row: &Row, auto: bool) -> io::Resul
     let mine = |work: &&Work| work.ids.contains(&row.id);
     let mut rejected = false;
     // Version 3 wrote down which pull request solves an entry.
-    let open = |pull: &&str| ship::state(project, pull).as_deref() == Some("OPEN");
-    if let Some(pull) = row.tag("PR").filter(open) {
+    let open = |url: String| ship::state(project, &url).as_deref() == Some("OPEN");
+    if pulls::old(row).is_some_and(open) {
+        let pull = row.tag("PR").unwrap_or_default();
         return Err(refuse(format!(
             "according to the list, {pull} solves {id} and is still open. Merge or close it first"
         )));

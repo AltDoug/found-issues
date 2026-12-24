@@ -261,7 +261,7 @@ fn arrived(project: &Project, rows: &[&Row]) -> Vec<bool> {
         git(&project.root, &args).is_ok_and(|last| last.is_empty() || last.starts_with(commit))
     };
     let solved = |row: &Row| {
-        let pull = row.tag("PR").and_then(|pull| ship::merged(project, pull));
+        let pull = pulls::old(row).and_then(|pull| ship::merged(project, &pull));
         let commit = row.tag("commit").filter(|commit| there(commit));
         pull.is_some_and(|commit| there(&commit)) || commit.is_some_and(|it| touches(row, it))
     };

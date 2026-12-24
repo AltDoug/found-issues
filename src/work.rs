@@ -1,8 +1,10 @@
 //! One fix on its way: which issues, which branch, which copy, how far.
 //! Kept in the shared Git folder, so every session of this clone sees it.
+use crate::folders;
 use crate::git::{git, git_exact};
 use crate::list::Row;
 use crate::name::me;
+use crate::observe::secret;
 use crate::project::{slashes, Project};
 use crate::store;
 use crate::turn;
@@ -83,16 +85,20 @@ fn verdict<'i, 't>(line: &'t str, ids: &'i [String]) -> Option<(Word, &'i String
     let end = line.find(|c: char| !c.is_ascii_uppercase());
     let (first, rest) = line.split_at(end.unwrap_or(line.len()));
     let word = Word::capital(first)?;
-    let names = |id: &&String| {
-        rest.split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|part| part.len() >= 4 && id.starts_with(part))
+    let named = |part: &str| {
+        let mut ids = ids.iter().filter(|_| part.len() >= 4);
+        ids.find(|id| id.starts_with(part))
     };
     let id = match ids {
         [only] => only,
-        many => many.iter().find(names)?,
+        // The first one that the line names. A path behind it can hold another.
+        _ => rest
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .find_map(named)?,
     };
     // The ID can be written in full or shortened.
-    let start = rest.find(&id[..4]).unwrap_or(0);
+    let first = |at: &usize| !rest[..*at].contains(char::is_alphanumeric);
+    let start = rest.find(&id[..4]).filter(first).unwrap_or(0);
     let same = rest[start..].bytes().zip(id.bytes());
     let start = start + same.take_while(|(a, b)| a == b).count();
     // What closes the word, as in `DONE k3fw:` or **DONE k3fw:**
@@ -259,7 +265,10 @@ impl Work {
             name: name.to_owned(),
             ids: rows.iter().map(|row| row.id.clone()).collect(),
             lines: rows.iter().map(|row| row.entry.raw.to_owned()).collect(),
-            branch: format!("fix/{}-{name}", slug(rows[0].text())),
+            branch: format!(
+                "fix/{}-{name}",
+                slug(&folders::short(rows[0].text(), project))
+            ),
             base,
             target,
             folder: project.root.join(format!("{COPIES}{name}")),
@@ -576,6 +585,8 @@ impl Work {
 
 /// A few words of the issue for the name of the branch.
 fn slug(text: &str) -> String {
+    // An entry that somebody wrote by hand can hold one.
+    let text = if secret(text) { "" } else { text };
     let words = text
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty());
@@ -686,6 +697,13 @@ mod tests {
             code.words["k3fw2222"],
             (Word::Gone, "`a 0` prints 0".into())
         );
+        // A copy has the name of the first issue.
+        let path = Answer::read("GONE m2xd: /found-issues-k3fw/a.py is fine", &ids);
+        let fine = "/found-issues-k3fw/a.py is fine".to_owned();
+        assert_eq!(path.words["m2xd3333"], (Word::Gone, fine));
+        assert_eq!(path.words.len(), 1);
+        let path = Answer::read("GONE: see /found-issues-k3fw/a.py", &ids[..1]);
+        assert_eq!(path.report(&ids[..1]), "see /found-issues-k3fw/a.py");
         let alone = Answer::read("PASS\n\nAll good.", &ids[..1]);
         assert_eq!(alone.word(&ids[0]), Some(Word::Pass));
         assert!(Answer::read("I would pass this. PASSED", &ids)

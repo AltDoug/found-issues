@@ -63,7 +63,7 @@ type Wanted = BTreeMap<String, bool>;
 
 /// What version 3 wrote down, for an entry that is not closed. A project can
 /// come from anybody, so nothing but GitHub itself is asked about it.
-fn old(row: &Row) -> Option<String> {
+pub fn old(row: &Row) -> Option<String> {
     let url = ship::link(row.tag("PR")?)?;
     let (repo, number) = url
         .strip_prefix("https://github.com/")?

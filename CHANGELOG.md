@@ -2,6 +2,25 @@
 
 What changed for people who use Found Issues, newest first.
 
+## [4.2.0] - 2026-12-24
+
+### New
+- **An edition for the plugin directory of ChatGPT and Codex.** That directory takes no
+  hooks, so this one has skills only, and a setup that adds one paragraph to your `AGENTS.md` if you
+  agree. Each release holds it as `found-issues-directory-VERSION.zip`. It isn't listed there yet. If
+  you have installed Found Issues with the two commands, you have the fuller edition: keep it.
+- A page about [what happens with your data](docs/privacy.md).
+
+### Fixed
+- The part “The fix” of a pull request was empty if the program didn't hear the fix
+  agent itself, for example in Antigravity. Now it says what the commits say.
+- The name of a branch, the place in a pull request and the reason why an entry is closed could hold the
+  path of your home folder. A reason or an answer that looks like a key no longer gets into the list.
+- If a fix solves several issues, a verdict that mentioned the folder of the copy could count for the
+  wrong one.
+- A list that names a pull request on another server no longer makes `gh` ask that server.
+- A fix that changes only tests had “Close … in the list of issues” as the title of its pull request.
+
 ## [4.1.1] - 2026-12-24
 
 ### New

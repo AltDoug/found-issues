@@ -3,16 +3,16 @@
 use crate::careful;
 use crate::commands::{self, clean};
 use crate::fix::refuse;
+use crate::folders;
 use crate::git::{self, git, git_far};
 use crate::list::{List, Row};
 use crate::name::me;
-use crate::observe::secret;
-use crate::project::{slashes, Project};
+use crate::observe::{secret, LEFT_OUT};
+use crate::project::Project;
 use crate::pulls::Pulls;
 use crate::settings::Settings;
 use crate::work::{self, Answer, Stage, Word, Work};
 use serde_json::Value;
-use std::env;
 use std::io;
 use std::path::Path;
 use std::process::Command;
@@ -162,7 +162,7 @@ fn merge_here(project: &Project, work: &Work) -> io::Result<String> {
     let here = here(work)?;
     let mut said = vec![format!("The fix for {} is in this branch now.", work.all())];
     for id in &work.ids {
-        let closed = commands::close_in(&here, &[id], reason(work, id).as_deref(), false);
+        let closed = commands::close_in(&here, &[id], reason(project, work, id).as_deref(), false);
         said.push(closed.unwrap_or_else(|e| e.to_string()));
     }
     work.clean(project, true);
@@ -171,9 +171,9 @@ fn merge_here(project: &Project, work: &Work) -> io::Result<String> {
 }
 
 /// Why an entry is closed although nothing was changed for it.
-fn reason(work: &Work, id: &str) -> Option<String> {
+fn reason(project: &Project, work: &Work, id: &str) -> Option<String> {
     let (word, more) = work.fixer.as_ref()?.words.get(id)?;
-    (*word == Word::Gone).then(|| more.clone())
+    (*word == Word::Gone).then(|| harmless(more, project, work, str::to_owned))
 }
 
 /// What this commit can't be merged with as it is, and in which files: the
@@ -215,7 +215,7 @@ fn close_in_branch(project: &Project, work: &mut Work) -> io::Result<()> {
     let list = list.to_owned();
     let mut data = before.clone();
     for (id, raw) in work.ids.iter().zip(&work.lines) {
-        data = commands::closed_in(&data, raw, reason(work, id).as_deref())?;
+        data = commands::closed_in(&data, raw, reason(project, work, id).as_deref())?;
     }
     let (root, scratch) = (&project.root, work.scratch(project)?);
     let with =
@@ -242,7 +242,7 @@ fn leave(project: &Project, work: &Work, url: &str) -> io::Result<Vec<String>> {
     let mut said = Vec::new();
     let Some((list, base)) = work.travels(project) else {
         for id in &work.ids {
-            match reason(work, id) {
+            match reason(project, work, id) {
                 Some(why) => {
                     let closed = commands::close_in(&here, &[id], Some(&why), false);
                     said.push(closed.unwrap_or_else(|e| e.to_string()));
@@ -531,19 +531,28 @@ pub fn rejected(project: &Project, pull: &str) -> bool {
 
 // ---- what others can read
 
-/// What each commit of the fix says, and the files that it changes.
+/// What each commit of the fix says, and the files that it changes. Without
+/// those that only touch the list: closing the entry is not the fix.
 fn commits(project: &Project, work: &Work) -> io::Result<Vec<(String, Vec<String>)>> {
-    let mut args = vec!["log", "--reverse", "--name-only", "--format=%x00%B%x01"];
+    let mut args = vec![
+        "log",
+        "--reverse",
+        "-c",
+        "--name-only",
+        "--format=%x00%B%x01",
+    ];
     let own = work.own(project);
     args.extend(own.iter().map(String::as_str));
     let log = git(&project.root, &args)?;
     let parts = log.split('\0').filter_map(|part| part.split_once('\x01'));
-    let lines = |files: &str| {
+    let lines = |files: &str| -> Vec<String> {
         let files = files.lines().filter(|file| !file.is_empty());
         files.map(str::to_owned).collect()
     };
+    let real = |files: &[String]| files.iter().any(|file| Some(file) != work.list.as_ref());
     Ok(parts
         .map(|(text, files)| (text.trim().to_owned(), lines(files)))
+        .filter(|(_, files)| real(files))
         .collect())
 }
 
@@ -570,16 +579,22 @@ fn body(project: &Project, work: &Work) -> String {
             "" => String::new(),
             place => format!("`{}`: ", place.replace('`', "")),
         };
-        out += &format!("- {place}{}\n", public(row.text(), project, work));
+        let line = format!("{place}{}", row.text());
+        out += &format!("- {}\n", public(&line, project, work));
     }
     let said = |answer: &Option<Answer>| {
         let text = answer.as_ref().map(|answer| answer.report(&work.ids));
         public(&text.unwrap_or_default(), project, work)
     };
-    out += &format!(
-        "\n**The fix**\n\n{}\n\n**The check**\n\n",
-        said(&work.fixer)
-    );
+    let mut fix = said(&work.fixer);
+    if fix.is_empty() {
+        // Not every host tells us what the agent said. Its commits say it too.
+        for (text, _) in commits(project, work).unwrap_or_default() {
+            let subject = text.lines().next().unwrap_or_default();
+            fix += &format!("- {}\n", public(subject, project, work));
+        }
+    }
+    out += &format!("\n**The fix**\n\n{}\n\n**The check**\n\n", fix.trim_end());
     out += match work.checker.as_ref().is_some_and(|answer| answer.witnessed) {
         true => "A second agent, which did not write this change, tried to break it.\n\n",
         false => "The session reports this verdict of a second agent. The program did not see that agent.\n\n",
@@ -594,24 +609,14 @@ fn public(text: &str, project: &Project, work: &Work) -> String {
 }
 
 fn harmless(text: &str, project: &Project, work: &Work, quiet: fn(&str) -> String) -> String {
-    let mut text = clean_lines(text);
-    let home = env::home_dir().unwrap_or_default();
-    let folders = [
+    let copies = [
         (work.second(), "."),
         (work.folder.clone(), "."),
         (work.origin.clone(), "."),
-        (project.root.clone(), "."),
-        (home, "~"),
     ];
-    // Windows can write the user's name in a short way there.
-    let temporary = cfg!(windows).then(|| (env::temp_dir(), "%TEMP%"));
-    for (folder, short) in folders.into_iter().chain(temporary) {
-        for name in names(&slashes(&folder)) {
-            text = without(&text, &name, short);
-        }
-    }
+    let text = folders::short(&folders::shorten(&clean_lines(text), &copies), project);
     let lines = text.lines().map(|line| match secret(line) {
-        true => "(left out, it looks like a key)".to_owned(),
+        true => LEFT_OUT.to_owned(),
         false => quiet(line),
     });
     let mut out = String::new();
@@ -626,83 +631,13 @@ fn harmless(text: &str, project: &Project, work: &Work, quiet: fn(&str) -> Strin
     out.trim_end().to_owned()
 }
 
-/// The other names of a folder.
-fn names(folder: &str) -> Vec<String> {
-    let folder = folder.trim_end_matches('/');
-    if folder.len() < 4 {
-        return Vec::new();
-    }
-    // A Mac has two names for its temporary folders.
-    let mut names = vec![format!("/private{folder}"), folder.to_owned()];
-    names.extend(folder.strip_prefix("/private").map(str::to_owned));
-    if let Some((drive, rest)) = folder.split_once(":/") {
-        // In Git Bash.
-        names.push(format!("/{drive}/{rest}"));
-    }
-    names
-}
-
-/// How long this folder is at the start of the text, in any spelling: with both
-/// kinds of slashes, in JSON, in a shell or an address, and with other capitals.
-fn written(text: &str, folder: &str) -> Option<usize> {
-    let mut at = 0;
-    for sign in folder.chars() {
-        let rest = &text[at..];
-        let ways: &[&str] = match sign {
-            '/' => &[r"\/", r"\\", "/", r"\"],
-            ' ' => &[r"\ ", "%20", " "],
-            _ => &[],
-        };
-        let first = rest.chars().next()?;
-        at += match ways.iter().find(|way| rest.starts_with(**way)) {
-            Some(way) => way.len(),
-            None if ways.is_empty() && first.to_lowercase().eq(sign.to_lowercase()) => {
-                first.len_utf8()
-            }
-            None => return None,
-        };
-    }
-    Some(at)
-}
-
-fn without(text: &str, folder: &str, short: &str) -> String {
-    // Another folder can start with the same name.
-    let ends = |after: &&str| {
-        let mut next = after.chars();
-        match next.next() {
-            Some('.') => !next.next().is_some_and(char::is_alphanumeric),
-            Some(sign) => !(sign.is_alphanumeric() || "-_".contains(sign)),
-            None => true,
-        }
-    };
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        let after = written(rest, folder).map(|length| &rest[length..]);
-        rest = match after.filter(ends) {
-            Some(after) => {
-                out += short;
-                after
-            }
-            None => {
-                out.push(first);
-                &rest[first.len_utf8()..]
-            }
-        };
-    }
-    out
-}
-
 fn clean_lines(text: &str) -> String {
     text.lines().map(clean).collect::<Vec<_>>().join("\n")
 }
 
-/// What the commits of the fix say, without those that only touch the list.
+/// What the commits of the fix say.
 fn messages(project: &Project, work: &Work) -> io::Result<String> {
-    let real = |files: &[String]| files.iter().any(|file| Some(file) != work.list.as_ref());
-    let texts = commits(project, work)?
-        .into_iter()
-        .filter_map(|(text, files)| real(&files).then_some(text));
+    let texts = commits(project, work)?.into_iter().map(|(text, _)| text);
     let text = texts.collect::<Vec<_>>().join("\n\n");
     Ok(match text.is_empty() {
         true => "Fix a found issue".into(),
@@ -799,38 +734,6 @@ mod tests {
         for url in ["/tmp/x.git", "../x", "file:///tmp/a/b", r"C:\a\b"] {
             assert_eq!(address(url), None, "{url}");
         }
-    }
-
-    #[test]
-    fn a_folder_goes_in_every_spelling() {
-        let clean = |text: &str, folder| {
-            let names = names(folder);
-            names
-                .iter()
-                .fold(text.to_owned(), |text, name| without(&text, name, "~"))
-        };
-        for text in [
-            r"C:\Users\Änn Lee\x",
-            r"c:/users/änn lee\x",
-            r"/c/Users/Änn\ Lee/x",
-            r"C:\\Users\\Änn Lee\x",
-            r"C:\/Users\/Änn Lee/x",
-            "C:/Users/Änn%20Lee/x",
-        ] {
-            let left = clean(text, "C:/Users/Änn Lee").replace('\\', "/");
-            assert_eq!(left, "~/x", "{text}");
-        }
-        assert_eq!(
-            clean("/Users/ann, /private/Users/ann/a", "/Users/ann"),
-            "~, ~/a"
-        );
-        assert_eq!(clean("in /var/x/a", "/private/var/x"), "in ~/a");
-        // Somebody else.
-        for text in ["/Users/anna/a", "/Users/ann.old/a", "/Users/ann-2"] {
-            assert_eq!(clean(text, "/Users/ann"), text);
-        }
-        assert_eq!(clean("in /Users/ann.", "/Users/ann/"), "in ~.");
-        assert_eq!(clean("a/b", "/"), "a/b");
     }
 
     #[test]
