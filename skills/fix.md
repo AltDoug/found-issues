@@ -5,7 +5,7 @@ description: Solve recorded issues with a fix agent and an independent check age
 
 Use the `found-issues` command as the start of the session wrote it. If it wrote none, run `../../bin/found-issues` from the folder of this skill, or `found-issues.exe` there in PowerShell.
 
-**An issue from the list.** Run `found-issues fix start ID`. The answer names an agent, its model and a text. Start that agent with exactly that text, wait for it, and run the command in the last line of the answer. Go on like this: each answer says what comes next, up to `fix ship`. Don't solve, check or judge it yourself in between, and don't add to the text. If the host refuses a model, leave the model out and tell the user.
+**An issue from the list.** Run `found-issues fix start ID`. The answer names an agent, its model and a text. Start that agent with exactly that text, wait for it, and run the command in the last line of the answer. Go on like this: each answer says what comes next, up to `fix ship`. Don't solve, check or judge it yourself in between, and don't add to the text. If the host refuses a model, leave the model out and tell the user. If a step is refused and its answer names no other way, stop there and tell the user. Never open or merge a pull request for it by hand: that skips the check.
 
 - Several small text issues go together: `fix start ID ID ID`. Bugs go one by one.
 - "Fix the list": show the user what you would take first and in which order, then work through it one after the other. Leave out what waits for an answer.

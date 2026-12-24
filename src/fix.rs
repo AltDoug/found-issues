@@ -337,7 +337,7 @@ fn free(project: &Project, running: &[Work], row: &Row, auto: bool) -> io::Resul
     let other = branches.all.iter().find(|name| name.ends_with(&end));
     match other.filter(|_| !rejected) {
         Some(name) => Err(refuse(format!(
-            "there is already a branch for {id}: {}. Go on there, or delete it first",
+            "there is already a branch for {id}: {}. Somebody may be working on it. Ask the user whether to go on there or to delete it",
             name.trim_start_matches("refs/heads/")
                 .trim_start_matches("refs/remotes/")
         ))),
@@ -692,7 +692,7 @@ impl Step<'_> {
 
 fn passed(work: &Work) -> String {
     format!(
-        "The check agent passed the change for {}. The last step opens the pull request, or asks the user where there can be none. Don't bring the change into their files yourself. Run: {} fix ship {}",
+        "The check agent passed the change for {}. The last step opens the pull request, or asks the user where there can be none. Don't bring the change into their files or publish it in another way. Run: {} fix ship {}",
         work.all(),
         me(),
         work.short()

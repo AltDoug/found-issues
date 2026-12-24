@@ -142,6 +142,11 @@ list. `fix ship` accepts only a pass for the same fingerprint. This proves that 
 separate agent passed this change. It doesn't prove that the agent was right. A host
 that can't do this says so in the pull request and never merges by itself.
 
+**Who merges.** Many users have a rule of their own that agents merge their work as soon as
+the checks are green. In a trial on 2026-12-23 with such a rule, 4 of 4 sessions merged the
+finished fix although Auto-merge was off. Since `fix ship` says that this setting counts
+here, 0 of 4 did.
+
 ### What counts as proof
 
 | The issue | Proof | How it ends | Can merge by itself |
