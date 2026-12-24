@@ -1,8 +1,9 @@
 # How it is built
 
 One small Rust program does everything that must be exact. It runs no model, no
-test and no code of the project. Only `fix start`, `fix ship` and `upgrade` talk to
-a server, through the user's own `git` and `gh`.
+test and no code of the project. Only `fix start`, `fix ship`, `upgrade` and the status line
+talk to a server, through the user's own `git` and `gh`. The status line never waits for the
+answer: a process of its own asks, at most once a minute, and writes it down.
 
 The session's own agent does the rest: it starts the fix agent and the check agent,
 which are part of the plugin, with the texts that the program gives it. A hook at the
@@ -19,6 +20,7 @@ host and not only from the session.
 | [`src/commands.rs`](../src/commands.rs) | Everything that changes the list, and what each step answers |
 | [`src/observe.rs`](../src/observe.rs) | Turns what an agent typed into a place and a description |
 | [`src/show.rs`](../src/show.rs) | The list for reading, and JSON for scripts |
+| [`src/counter.rs`](../src/counter.rs), [`src/pulls.rs`](../src/pulls.rs) | The status line, and what became of the pull requests |
 | [`src/hook.rs`](../src/hook.rs) | What a session hears without asking |
 | [`src/kept.rs`](../src/kept.rs) | Safety copy for branches that disappear |
 | [`src/settings.rs`](../src/settings.rs) | The user's choices |

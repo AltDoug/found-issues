@@ -473,12 +473,38 @@ fn page(pull: &str) -> Option<String> {
     (plain(owner) && plain(name)).then(|| format!("https://github.com/{repo}/pull/{number}"))
 }
 
+/// The address of a pull request that was written as one or as `owner/name#12`.
+pub fn link(pull: &str) -> Option<String> {
+    match pull.starts_with("https://") {
+        true => Some(pull.to_owned()),
+        false => page(pull),
+    }
+}
+
+/// Several fields of a pull request at once.
+pub fn about(project: &Project, url: &str, fields: &str) -> Option<Value> {
+    let said = gh(&project.root, &["pr", "view", url, "--json", fields], "").ok()?;
+    serde_json::from_str(&said).ok()
+}
+
+/// The branch where everything arrives in the project of this pull request.
+pub fn default_branch(project: &Project, url: &str) -> Option<String> {
+    let (repo, _) = url.split_once("/pull/")?;
+    let args = [
+        "repo",
+        "view",
+        repo,
+        "--json",
+        "defaultBranchRef",
+        "--jq",
+        ".defaultBranchRef.name",
+    ];
+    gh(&project.root, &args, "").ok()
+}
+
 /// One field of a pull request, given as an address or `owner/name#12`.
 fn field(project: &Project, pull: &str, name: &str, path: &str) -> Option<String> {
-    let url = match pull.starts_with("https://") {
-        true => pull.to_owned(),
-        false => page(pull)?,
-    };
+    let url = link(pull)?;
     let args = ["pr", "view", &url, "--json", name, "--jq", path];
     gh(&project.root, &args, "").ok()
 }

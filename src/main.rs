@@ -1,9 +1,11 @@
 //! Found Issues keeps a project's list of noticed problems and leads the way of
-//! a fix. It runs no model. It talks to a server only when a fix starts or is
-//! published, and only through the user's own `git` and `gh`.
+//! a fix. It runs no model. It talks to a server only about a fix, to start or
+//! publish it and to see what became of its pull request, and only through the
+//! user's own `git` and `gh`.
 mod brief;
 mod careful;
 mod commands;
+mod counter;
 mod fix;
 mod git;
 mod hook;
@@ -13,6 +15,7 @@ mod merge;
 mod name;
 mod observe;
 mod project;
+mod pulls;
 mod settings;
 mod ship;
 mod show;
@@ -51,7 +54,7 @@ const HELP: &str = "Found Issues keeps a list of problems that were noticed alon
 Use log --critical for something urgent. The user closes such an entry: close ID --by-user.
 Use log --wait for something that Auto-fix leaves to the user.
 For scripts: found-issues list --json [--status open|deferred|fixed|all]
-For a status line: found-issues status [--format segment|plain] [--cwd FOLDER]";
+For a status line: found-issues status [--format row|segment|plain] [--cwd FOLDER]";
 
 /// What to do instead of a command of version 3.
 fn before(word: &str) -> Option<&'static str> {
@@ -122,7 +125,7 @@ fn run(args: &[String]) -> io::Result<String> {
         ["forget", id] => commands::restore(id, true),
         ["settings", ..] => commands::settings(&args[1..]),
         ["fix", ..] => fix::run(&args[1..]),
-        ["status", ..] => show::status(&args[1..]),
+        ["status", ..] => counter::status(&args[1..]),
         ["upgrade", ..] => upgrade::run(&args[1..]),
         ["help" | "--help" | "-h", ..] | [_, "--help" | "-h"] => Ok(HELP.into()),
         ["version" | "--version"] => Ok(format!("found-issues {}", env!("CARGO_PKG_VERSION"))),

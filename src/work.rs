@@ -368,6 +368,11 @@ impl Work {
         matches!(self.stage, Stage::Fixing | Stage::Checking | Stage::Passed)
     }
 
+    /// Published, and nobody has heard of a merge yet.
+    pub fn waits_for_merge(&self) -> bool {
+        self.stage == Stage::Shipped && self.merged.is_none() && self.url.is_some()
+    }
+
     /// Nobody went on with it for a long time.
     pub fn stale(&self) -> bool {
         self.running() && now().saturating_sub(self.seen) > EXPIRES

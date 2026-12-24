@@ -6,6 +6,7 @@ use crate::kept::Branches;
 use crate::list::{List, Row};
 use crate::name::me;
 use crate::project::{slashes, Project};
+use crate::pulls::Pulls;
 use crate::settings::Settings;
 use crate::work::{self, Answer, Stage, Word, Work};
 use crate::{brief, invalid, ship, store, turn};
@@ -778,6 +779,28 @@ pub fn close_arrived(project: &Project, writes: bool) {
             let _ = work.delete(project);
         }
     }
+    let _ = close_old(project, writes);
+}
+
+/// The same for a pull request that version 3 had noted. Something critical
+/// stays: a merge alone says too little about it.
+fn close_old(project: &Project, writes: bool) -> io::Result<()> {
+    let pulls = Pulls::load(project);
+    let data = store::read(&project.list)?;
+    let list = List::read(&data);
+    let here = |commit: &str| {
+        let args = ["merge-base", "--is-ancestor", commit, "HEAD"];
+        project.list_in_git().is_none() || git(&project.root, &args).is_ok()
+    };
+    let solved = list.rows.iter().filter(|row| {
+        let free = !row.entry.critical && row.entry.hold.is_none();
+        free && pulls.arrived(row).is_some_and(here)
+    });
+    let ids: Vec<_> = solved.map(|row| &*row.id).collect();
+    if ids.is_empty() || !(writes || changed(project)) {
+        return Ok(());
+    }
+    commands::close_in(project, &ids, None, false).map(drop)
 }
 
 /// What is known about the issues of this list. Work whose issues are all
