@@ -215,6 +215,9 @@ pub struct Work {
     /// The commit that passed.
     pub passed: Option<String>,
     pub url: Option<String>,
+    /// Closing the entry in the pull request would collide with another one.
+    #[serde(default)]
+    pub stays: bool,
 }
 
 pub fn now() -> u64 {
@@ -255,6 +258,7 @@ impl Work {
             tried: None,
             passed: None,
             url: None,
+            stays: false,
         }
     }
 
@@ -392,10 +396,30 @@ impl Work {
             .collect()
     }
 
+    /// Whether GitHub merged it into this branch, as its usual messages say.
+    fn is_named_in(&self, project: &Project, range: &str) -> bool {
+        let number = self
+            .url
+            .as_deref()
+            .and_then(|url| url.rsplit_once("/pull/"));
+        let Some((_, number)) = number else {
+            return false;
+        };
+        let one = format!("(#{number})");
+        let other = format!("Merge pull request #{number} from ");
+        let log = git(&project.root, &["log", "--format=%s", range]).unwrap_or_default();
+        log.lines()
+            .any(|text| text.ends_with(&one) || text.starts_with(&other))
+    }
+
     /// Whether this branch had exactly these versions of the changed files,
-    /// also if they came as one commit.
+    /// also if they came as one commit. If others changed these files as well,
+    /// only the message can tell.
     pub fn is_in(&self, project: &Project, branch: &str) -> bool {
         let range = format!("{}..{branch}", self.base);
+        if self.is_named_in(project, &range) {
+            return true;
+        }
         let args = [
             "log",
             "--raw",
@@ -426,6 +450,9 @@ impl Work {
     /// start. A private list stays here. A list that the default branch doesn't
     /// have yet would meet its other version later.
     pub fn travels(&self, project: &Project) -> Option<(&str, String)> {
+        if self.stays {
+            return None;
+        }
         let list = self.list.as_deref()?;
         let name = format!("{}:{list}", self.base);
         let data = git_exact(&project.root, &["show", &name]).ok()?;

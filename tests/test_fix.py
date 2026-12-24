@@ -952,6 +952,90 @@ class Shipping(Fixing):
         self.assertIn(other, said)
         self.assertRegex(self.list.read_text(), rf"\[fixed\].* prints nothing .*{URL}")
 
+    def solved(self, ident, file, number, text="line three", meanwhile=None):
+        """One of several fixes at the same time, up to its pull request."""
+        url = f"https://github.com/o/r/pull/{number}"
+        self.answer(pr_create=url)
+        self.fi("fix", "start", ident)
+        self.work(ident, file=file, text=text)
+        if meanwhile:
+            meanwhile()
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: x")
+        self.fi("fix", "next", ident)
+        said = self.fi("fix", "ship", ident)
+        self.assertIn(url, said)
+        self.git("fetch", "-q")
+        branch, = self.git("branch", "-r", "--list", f"origin/fix/*-{ident}", "--format=%(refname:short)").split()
+        return said, branch
+
+    def others(self):
+        """The clone of somebody else."""
+        clone = self.base / "others"
+        if not clone.exists():
+            self.git("clone", "-q", self.base / "server.git", clone)
+        self.git("pull", "-q", "--prune", cwd=clone)
+        return clone
+
+    def elsewhere(self, file, line=9):
+        clone = self.others()
+        lines = (clone / file).read_text().split("\n")
+        lines[line - 1] += " # new"
+        (clone / file).write_text("\n".join(lines))
+        self.commit("Something else", cwd=clone)
+        self.git("push", "-q", cwd=clone)
+
+    def merged(self, branch, number):
+        """GitHub makes one commit of it."""
+        server = self.others()
+        self.git("merge", "-q", "--squash", branch, cwd=server)
+        self.git("commit", "-qm", f"Print it (#{number})", cwd=server)
+        self.git("push", "-q", "origin", "HEAD:main", f":{branch.removeprefix('origin/')}", cwd=server)
+
+    def test_neighbours_in_the_list_can_be_merged_one_after_the_other(self):
+        self.github()
+        for known in (True, False):
+            with self.subTest(known=known):
+                one, other = [self.log(f"src/c.py:{line} — {known}, line {line}") for line in (3, 5)]
+                if known:
+                    self.commit("list")
+                    self.push()
+                said, first = self.solved(one, "src/a.py", 10 + known, f"one {known}")
+                self.assertNotIn("stays open", said)
+                said, second = self.solved(other, "src/b.py", 20 + known, f"two {known}")
+                self.assertIn(f"{other} stays open until https://github.com/o/r/pull/{20 + known} is merged", said)
+                self.assertNotIn("same lines", said)
+                self.assertEqual("src/b.py", self.git("diff", "--name-only", f"origin/main...{second}").strip())
+                self.merged(first, 10 + known)
+                # Another change of the same file, so only the message says that the fix is there.
+                self.elsewhere("src/b.py")
+                self.merged(second, 20 + known)
+                self.commit("mine")
+                self.git("pull", "-q", "--no-rebase", "--no-edit", "--prune", "origin", "main", ok=known)
+                if not known:
+                    # The first one has come to where the other one still waits.
+                    self.fi("merge")
+                    self.commit("merge")
+                closed = self.fi("list", "--closed")
+                for ident in (one, other):
+                    self.assertIn(ident, closed)
+                self.commit("list")
+                self.push()
+
+    def test_two_fixes_of_the_same_lines_are_reported(self):
+        self.github()
+        one, other = self.log("src/a.py:3 — prints nothing"), self.log("src/c.py:3 — two")
+        self.commit("list")
+        self.push()
+        self.solved(one, "src/a.py", 1)
+        said, _ = self.solved(other, "src/a.py", 2, "something else")
+        self.assertIn("It changes the same lines as https://github.com/o/r/pull/1 in src/a.py.", said)
+        third = self.log("src/b.py:3 — three")
+        said, _ = self.solved(third, "src/b.py", 3, meanwhile=lambda: self.elsewhere("src/b.py", 3))
+        self.assertIn("It changes the same lines as main in src/b.py.", said)
+        self.assertNotIn("pull/1 in", said)
+
     def test_a_failure_on_the_way_loses_nothing(self):
         self.github()
         ident = self.passed()

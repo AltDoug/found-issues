@@ -126,7 +126,10 @@ runs the steps with its own subagents, on the user's normal plan.
 5. **Finish.** `fix ship` closes the entry in the same branch and opens a pull request
    with the proof. Without GitHub it shows the change and applies it after a yes.
    A private list, or one that the default branch doesn't have yet, stays out of the
-   pull request. Its entry closes when the change has arrived.
+   pull request. So does an entry whose line would collide with another open pull
+   request, because then the user could merge only one of them. Such an entry closes
+   when the change has arrived. If two fixes change the same lines of the project, the
+   session tells the user.
 
 `fix stop` ends the running work. A reservation expires, and the copy is removed at the end.
 

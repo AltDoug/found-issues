@@ -173,18 +173,18 @@ pub fn commit(
         .to_owned())
 }
 
-/// Put one file into a branch. No working folder is involved, so nothing of
-/// the user can get in. `scratch` is a free place for a file.
-pub fn put(
+/// This branch with one file as it should be. Says which commit that is. No
+/// working folder is involved, so nothing of the user can get in, and the branch
+/// itself stays where it is. `scratch` is a free place for a file.
+pub fn with(
     dir: &Path,
     branch: &str,
     file: (&str, &str),
     text: &str,
     scratch: &Path,
-) -> io::Result<()> {
+) -> io::Result<String> {
     let (path, data) = file;
-    let name = format!("refs/heads/{branch}");
-    let head = git(dir, &["rev-parse", "--verify", &name])?;
+    let head = git(dir, &["rev-parse", "--verify", branch])?;
     let blob = local(dir, &["hash-object", "-w", "--stdin"], data, USUAL)?;
     let index = |args: &[&str]| {
         let mut command = command(dir, args);
@@ -198,10 +198,24 @@ pub fn put(
     let _ = std::fs::remove_file(scratch);
     let tree = tree?.trim_end().to_owned();
     if tree == git(dir, &["rev-parse", &format!("{head}^{{tree}}")])? {
-        return Ok(());
+        return Ok(head);
     }
-    let commit = commit(dir, &tree, &[&head], text, "")?;
-    git(dir, &["update-ref", &name, &commit, &head]).map(drop)
+    commit(dir, &tree, &[&head], text, "")
+}
+
+/// The files that Git can't bring together by itself if both of these are merged.
+/// Git before 2.38 can't tell.
+pub fn collisions(dir: &Path, one: &str, other: &str) -> Vec<String> {
+    let mut args = vec!["merge-tree", "--write-tree", "--name-only", "--no-messages"];
+    args.extend([one, other]);
+    match run(command(dir, &args), "", USUAL) {
+        // Every other code is a failure. The first line is the result.
+        Ok(out) if out.status.code() == Some(1) => {
+            let said = String::from_utf8_lossy(&out.stdout);
+            said.lines().skip(1).map(str::to_owned).collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Anything that may talk to the server. It can also start the project's hooks.

@@ -50,7 +50,10 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
         Ok(repo) => repo,
         Err(e) => return show(&project, &work, &e),
     };
-    close_in_branch(&project, &work)?;
+    // Others may have merged something since the start.
+    let args = ["fetch", "--quiet", "origin", &work.target];
+    let _ = git_far(&project.root, &args, Duration::from_secs(30));
+    close_in_branch(&project, &mut work)?;
     // An agent that still runs can have added something. Exactly this goes out.
     let head = clean_messages(&project, &work)?;
     checked(&project, &mut work, &head, &next)?;
@@ -76,6 +79,15 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
         });
     } else {
         said.push("It waits for the user to merge it.".into());
+    }
+    for (branch, name) in others(&project, &work) {
+        let files = git::collisions(&project.root, &head, &branch);
+        if !files.is_empty() {
+            let files = files.join(", ");
+            said.push(format!(
+                "It changes the same lines as {name} in {files}. Tell the user: they can't merge it before somebody has brought both together."
+            ));
+        }
     }
     said.extend(leave(&project, &work, &url)?);
     work.clean(&project, true);
@@ -158,18 +170,55 @@ fn reason(work: &Work, id: &str) -> Option<String> {
     (*word == Word::Gone).then(|| more.clone())
 }
 
+/// What this change will meet: the branch that it goes to, and our other pull
+/// requests. The commit, and what people call it.
+fn others(project: &Project, work: &Work) -> Vec<(String, String)> {
+    let mut others = vec![(work.target.clone(), work.target.clone())];
+    for other in work::all(project) {
+        if let (Stage::Shipped, Some(url)) = (other.stage, other.url) {
+            others.push((other.branch, url));
+        }
+    }
+    others.retain(|(branch, _)| *branch != work.branch);
+    let known = |(branch, name)| {
+        let branch = format!("refs/remotes/origin/{branch}");
+        let there = ["rev-parse", "--verify", "--quiet", &branch];
+        let commit = git(&project.root, &there).ok()?;
+        Some((commit, name))
+    };
+    others.into_iter().filter_map(known).collect()
+}
+
 /// The entry and the fix travel together. Whatever else the branch did to the
 /// list was not checked, so this starts from the list as it was.
-fn close_in_branch(project: &Project, work: &Work) -> io::Result<()> {
-    let Some((list, mut data)) = work.travels(project) else {
+///
+/// Two pull requests that change neighbours in the list collide there, although
+/// both fixes are fine. Then the entry of the later one doesn't travel.
+fn close_in_branch(project: &Project, work: &mut Work) -> io::Result<()> {
+    let Some((list, before)) = work.travels(project) else {
         return Ok(());
     };
+    let list = list.to_owned();
+    let mut data = before.clone();
     for (id, raw) in work.ids.iter().zip(&work.lines) {
         data = commands::closed_in(&data, raw, reason(work, id).as_deref())?;
     }
-    let text = format!("Close {} in the list of issues", work.all());
-    let scratch = work.scratch(project)?;
-    git::put(&project.root, &work.branch, (list, &data), &text, &scratch)
+    let (root, scratch) = (&project.root, work.scratch(project)?);
+    let with =
+        |data: &str, text: &str| git::with(root, &work.branch, (&list, data), text, &scratch);
+    let mut last = with(
+        &data,
+        &format!("Close {} in the list of issues", work.all()),
+    )?;
+    let mut others = others(project, work).into_iter();
+    let stays = others.any(|(other, _)| git::collisions(root, &last, &other).contains(&list));
+    if stays {
+        last = with(&before, "Leave the list of issues as it was")?;
+    }
+    let name = format!("refs/heads/{}", work.branch);
+    git(root, &["update-ref", &name, &last])?;
+    work.stays = stays;
+    work.save(project)
 }
 
 /// The entry goes with the pull request. This branch doesn't need its own
