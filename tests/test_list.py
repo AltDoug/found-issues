@@ -9,7 +9,10 @@ import unittest
 
 from sandbox import BIN, LINKS, Sandbox, program
 
-TODAY = datetime.date.today().isoformat()
+
+def today():
+    """Asked each time, because a run can go past midnight."""
+    return datetime.date.today().isoformat()
 
 
 class Recording(Sandbox):
@@ -21,7 +24,7 @@ class Recording(Sandbox):
         self.assertIn("Created docs/found-issues.md", said)
         self.assertIn("settings list private", said)
         self.assertTrue(self.list.read_text(encoding="utf-8").endswith(
-            f"\n\n- [open] {TODAY} src/a.py:3 — prints nothing, should print the total\n"))
+            f"\n\n- [open] {today()} src/a.py:3 — prints nothing, should print the total\n"))
         self.assertEqual("?? docs/\n", self.git("status", "--porcelain"))
         said = self.fi("log", "src/b.py — no tests")
         self.assertNotIn("Created", said)
@@ -86,7 +89,7 @@ class Recording(Sandbox):
         self.list.parent.mkdir()
         self.list.write_bytes(old)
         self.log("src/b.py:5 — new")
-        new = f"- [open] {TODAY} src/b.py:5 — new\r\n".encode()
+        new = f"- [open] {today()} src/b.py:5 — new\r\n".encode()
         at = old.index(b"- [open]")
         self.assertEqual(old[:at] + new + old[at:], self.list.read_bytes())
 
@@ -212,7 +215,7 @@ class Reading(Sandbox):
     def test_an_entry_comes_back_on_its_day(self):
         one, two = self.log("src/a.py:3 — one"), self.log("src/a.py:4 — two")
         self.fi("later", one, "2099-01-01")
-        self.fi("later", two, TODAY)
+        self.fi("later", two, today())
         out = self.fi()
         self.assertIn("1 open · 1 for later", out)
         self.assertIn(two, out)
@@ -237,7 +240,7 @@ class Closing(Sandbox):
         self.assertIn(f"Closed {ident}: src/a.py:3 — prints nothing", said)
         self.assertIn("Commit docs/found-issues.md together with the fix", said)
         line, = [x for x in self.list.read_text(encoding="utf-8").split("\n") if "prints" in x]
-        self.assertTrue(line.endswith(f"prints nothing (verified: ai) (fixed: {TODAY})"), line)
+        self.assertTrue(line.endswith(f"prints nothing (verified: ai) (fixed: {today()})"), line)
         self.commit("fix")
         self.git("switch", "-q", "main")
         self.assertIn("2 open", self.fi())
@@ -270,7 +273,7 @@ class Closing(Sandbox):
         self.list.write_text(self.list.read_text(encoding="utf-8").replace("— one", "— shows (fixed: yes)"),
                              encoding="utf-8")
         self.fi("close", "src/a.py:3")
-        self.assertIn(f"shows (fixed: yes) (verified: ai) (fixed: {TODAY})", self.list.read_text(encoding="utf-8"))
+        self.assertIn(f"shows (fixed: yes) (verified: ai) (fixed: {today()})", self.list.read_text(encoding="utf-8"))
 
     def test_a_critical_entry_needs_the_user(self):
         ident = self.log("src/a.py:3 — deletes everything", "--critical")
