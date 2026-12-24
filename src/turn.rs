@@ -211,17 +211,15 @@ pub fn settle(project: &Project, rows: &[&Row]) {
     }
 }
 
-/// The same with answers that somebody else has got from GitHub.
+/// Merges that somebody else has learned about from GitHub. One that was turned
+/// down can be opened again, so that is not written down here.
 pub fn known(project: &Project, pulls: &Pulls) {
-    for mut work in work::all(project) {
-        let url = work.url.clone().filter(|_| work.waits_for_merge());
-        let Some(url) = url else { continue };
-        match (pulls.now(&url), pulls.commit(&url)) {
-            (Now::Closed, _) => work.stage = Stage::Failed,
-            (Now::Merged, Some(commit)) => work.merged = Some(commit.to_owned()),
-            _ => continue,
+    for work in work::all(project) {
+        let url = work.url.as_ref().filter(|_| work.waits_for_merge());
+        let merged = url.filter(|url| pulls.now(url) == Now::Merged);
+        if let Some(commit) = merged.and_then(|url| pulls.commit(url)) {
+            let _ = work.arrived_as(project, commit);
         }
-        let _ = work.save(project);
     }
 }
 

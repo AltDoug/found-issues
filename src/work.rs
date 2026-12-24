@@ -421,6 +421,17 @@ impl Work {
         store::update(&self.file(project)?, "", |_| Ok((text, ())))
     }
 
+    /// Remember the merge, unless a command has begun it anew or ended it since.
+    pub fn arrived_as(&self, project: &Project, commit: &str) -> io::Result<()> {
+        store::update(&self.file(project)?, "", |text| {
+            let mut latest: Self = serde_json::from_str(text)?;
+            if latest.waits_for_merge() && latest.url == self.url {
+                latest.merged = Some(commit.to_owned());
+            }
+            Ok((serde_json::to_string_pretty(&latest)? + "\n", ()))
+        })
+    }
+
     /// Changed files with their old and new contents, as Git names them.
     /// The list is left out: closing the entry is not part of the fix.
     pub fn change(&self, project: &Project, commit: &str) -> io::Result<String> {

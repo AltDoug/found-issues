@@ -53,7 +53,7 @@ struct Pull {
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Pulls {
-    /// When somebody last began to ask.
+    /// When somebody last asked. A minute later the next one may.
     tried: u64,
     known: BTreeMap<String, Pull>,
 }
@@ -132,6 +132,8 @@ impl Pulls {
         let wait = match (pull.now, ours) {
             (Now::Merged, _) => return false,
             (Now::Unknown, true) => 10 * MINUTE,
+            // Somebody can open it again.
+            (Now::Closed, true) => HOUR,
             (_, true) => 2 * MINUTE,
             (_, false) => HOUR,
         };
@@ -220,6 +222,8 @@ pub fn ask(project: &Project, limit: usize) -> io::Result<()> {
         };
         Pulls::change(project, |pulls| {
             pulls.known.insert(url.clone(), pull);
+            // The next question can take two minutes, and nobody else asks then.
+            pulls.tried = work::now() + MINUTE;
             Ok(())
         })?;
     }
@@ -237,11 +241,13 @@ fn question(project: &Project, url: &str, ours: bool) -> (Now, Option<String>) {
     match about["state"].as_str() {
         Some("MERGED") => {
             let commit = about["mergeCommit"]["oid"].as_str().map(str::to_owned);
-            // Ours went where the fix began. An old one can sit in some branch.
+            // Ours went where the fix began. An old one can sit in some branch,
+            // or in another project whose changes are not here yet.
             let main = || ship::default_branch(project, url);
             let there = ours
-                || main().is_some_and(|name| about["baseRefName"] == *name)
-                || commit.as_ref().is_some_and(|it| in_default(project, it));
+                || commit.as_ref().is_some_and(|it| in_default(project, it))
+                || belongs(project, url)
+                    && main().is_some_and(|name| about["baseRefName"] == *name);
             match there && commit.is_some() {
                 true => (Now::Merged, commit),
                 false => (Now::Unknown, None),
@@ -251,6 +257,24 @@ fn question(project: &Project, url: &str, ours: bool) -> (Now, Option<String>) {
         Some("OPEN") => (open(&about), None),
         _ => (Now::Unknown, None),
     }
+}
+
+/// A folder without Git can note the pull requests of any project.
+fn belongs(project: &Project, url: &str) -> bool {
+    let args = ["config", "--get-regexp", r"^remote\..*\.url$"];
+    let remotes = || git(&project.root, &args).unwrap_or_default();
+    project.shared.is_none() || remotes().lines().any(|remote| leads_to(remote, url))
+}
+
+fn leads_to(remote: &str, url: &str) -> bool {
+    let repo = url.strip_prefix("https://github.com/");
+    let Some((repo, _)) = repo.and_then(|rest| rest.split_once("/pull/")) else {
+        return false;
+    };
+    let remote = remote.trim_end().trim_end_matches('/').to_lowercase();
+    let remote = remote.strip_suffix(".git").unwrap_or(&remote);
+    let before = remote.strip_suffix(&repo.to_lowercase());
+    before.is_some_and(|before| before.ends_with(['/', ':']))
 }
 
 /// The branch it was merged into can have arrived later.
@@ -265,7 +289,15 @@ fn in_default(project: &Project, commit: &str) -> bool {
 /// What an open pull request waits for.
 fn open(about: &Value) -> Now {
     let checks = about["statusCheckRollup"].as_array();
-    let checks: BTreeSet<_> = checks.into_iter().flatten().map(result).collect();
+    let checks = checks.into_iter().flatten();
+    // Stopped, because a newer run of the same check took its place.
+    let stopped = |check: &Value| check["conclusion"] == "CANCELLED";
+    let again = |check: &Value| {
+        let mut others = checks.clone();
+        others.any(|other| other["name"] == check["name"] && !stopped(other))
+    };
+    let valid = checks.clone().filter(|it| !(stopped(it) && again(it)));
+    let checks: BTreeSet<_> = valid.map(result).collect();
     match about["mergeStateStatus"].as_str() {
         Some("DIRTY") => Now::Conflict,
         _ if checks.contains("failed") => Now::Failing,
@@ -316,6 +348,41 @@ mod tests {
             "7",
         ] {
             assert_eq!(url(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_remote_leads_to_its_pull_requests() {
+        let url = "https://github.com/Some/Tool/pull/7";
+        for remote in [
+            "remote.origin.url https://github.com/some/tool.git",
+            "remote.origin.url https://github.com/Some/Tool/",
+            "remote.up.url git@github.com:Some/Tool.git",
+        ] {
+            assert!(leads_to(remote, url), "{remote}");
+        }
+        for remote in [
+            "remote.origin.url https://github.com/awesome/tool.git",
+            "remote.origin.url https://github.com/some/tools",
+            "",
+        ] {
+            assert!(!leads_to(remote, url), "{remote}");
+        }
+    }
+
+    #[test]
+    fn a_check_that_ran_again_counts_once() {
+        let check = |name: &str, conclusion: &str| json!({"name": name, "conclusion": conclusion});
+        let (old, new) = (check("a", "CANCELLED"), check("a", "SUCCESS"));
+        for (checks, expected) in [
+            (json!([old, new]), Now::Ready),
+            (json!([new, old]), Now::Ready),
+            (json!([old, check("a", "")]), Now::Running),
+            (json!([old, check("b", "SUCCESS")]), Now::Failing),
+            (json!([old, old]), Now::Failing),
+        ] {
+            let about = json!({"mergeStateStatus": "CLEAN", "statusCheckRollup": checks});
+            assert_eq!(open(&about), expected, "{about}");
         }
     }
 

@@ -294,7 +294,7 @@ fn solved(now: bool) -> io::Result<Part> {
     let solved = open.iter().zip(arrived).filter(|(_, arrived)| *arrived);
     let (asks, ours): (Vec<&Row>, Vec<&Row>) = solved
         .map(|(row, _)| *row)
-        .partition(|row| row.entry.critical || row.entry.hold.is_some());
+        .partition(|row| !row.ends_with_merge(&today));
     let names = |rows: &[&Row]| {
         let names: Vec<_> = rows.iter().map(|row| &row.id[..4]).collect();
         names.join(", ")

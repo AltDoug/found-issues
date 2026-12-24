@@ -156,10 +156,9 @@ impl Counter {
             .filter(merged)
             .flat_map(|work| &work.ids)
             .collect();
-        // Only the user can say that something critical is solved.
         let solved = |row: &Row| {
-            let free = !row.entry.critical && row.entry.hold.is_none();
-            arrived.contains(&&row.id) || (free && pulls.arrived(row).is_some())
+            let ends = || row.ends_with_merge(&today) && pulls.arrived(row).is_some();
+            arrived.contains(&&row.id) || ends()
         };
         let open = list
             .rows
@@ -384,7 +383,12 @@ pub fn status(args: &[String]) -> io::Result<String> {
         .ok()
         .and_then(|all| all.trim().parse().ok());
     let room = room.map_or(USUAL, |all: usize| all.saturating_sub(6));
-    Ok(Counter::read(&project)?.draw(format, room))
+    match Counter::read(&project) {
+        Ok(counter) => Ok(counter.draw(format, room)),
+        Err(wrong) if format == Format::Plain => Err(wrong),
+        // The next command says what is wrong with the list.
+        Err(_) => Ok(String::new()),
+    }
 }
 
 #[cfg(test)]

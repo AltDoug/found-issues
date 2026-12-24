@@ -877,11 +877,15 @@ class Shipping(Fixing):
         number = URL.rsplit("/", 1)[1]
         for about, said in (({}, f"✓ ready to merge: #{number} · 2 open"),
                             ({"statusCheckRollup": [{"conclusion": "FAILURE"}]}, f"#{number}: checks failed · 2 open"),
+                            ({"state": "CLOSED"}, "2 open"),
+                            # Somebody has opened it again.
+                            ({"isDraft": True}, f"#{number}: draft · 2 open"),
                             ({"state": "MERGED", "mergeCommit": {"oid": "1" * 40}}, "1 open")):
             self.answer(pr_view={"state": "OPEN", "mergeStateStatus": "CLEAN", **about})
             self.known()
             self.fi("status", "--ask")
             self.assertEqual("Found Issues  " + said, self.row())
+            self.assertEqual(about.get("state") == "CLOSED", f"[turned down in {URL}]" in self.fi())
         self.assertIn(other, self.fi())
 
     def test_the_title_names_the_fix_and_not_its_test(self):

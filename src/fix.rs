@@ -6,7 +6,7 @@ use crate::kept::Branches;
 use crate::list::{List, Row};
 use crate::name::me;
 use crate::project::{slashes, Project};
-use crate::pulls::Pulls;
+use crate::pulls::{Now, Pulls};
 use crate::settings::Settings;
 use crate::work::{self, Answer, Stage, Word, Work};
 use crate::{brief, invalid, ship, store, turn};
@@ -782,8 +782,7 @@ pub fn close_arrived(project: &Project, writes: bool) {
     let _ = close_old(project, writes);
 }
 
-/// The same for a pull request that version 3 had noted. Something critical
-/// stays: a merge alone says too little about it.
+/// The same for a pull request that version 3 had noted.
 fn close_old(project: &Project, writes: bool) -> io::Result<()> {
     let pulls = Pulls::load(project);
     let data = store::read(&project.list)?;
@@ -792,10 +791,9 @@ fn close_old(project: &Project, writes: bool) -> io::Result<()> {
         let args = ["merge-base", "--is-ancestor", commit, "HEAD"];
         project.list_in_git().is_none() || git(&project.root, &args).is_ok()
     };
-    let solved = list.rows.iter().filter(|row| {
-        let free = !row.entry.critical && row.entry.hold.is_none();
-        free && pulls.arrived(row).is_some_and(here)
-    });
+    let today = commands::today();
+    let ends = list.rows.iter().filter(|row| row.ends_with_merge(&today));
+    let solved = ends.filter(|row| pulls.arrived(row).is_some_and(here));
     let ids: Vec<_> = solved.map(|row| &*row.id).collect();
     if ids.is_empty() || !(writes || changed(project)) {
         return Ok(());
@@ -807,6 +805,7 @@ fn close_old(project: &Project, writes: bool) -> io::Result<()> {
 /// closed is finished, unless they are closed only in the branch of the fix.
 pub fn states(project: &Project, list: &List) -> BTreeMap<String, String> {
     let mut states = BTreeMap::new();
+    let pulls = Pulls::load(project);
     for work in work::all(project) {
         let closed = |id: &String| {
             let mut rows = list.rows.iter();
@@ -817,8 +816,13 @@ pub fn states(project: &Project, list: &List) -> BTreeMap<String, String> {
             let _ = work.delete(project);
             continue;
         }
+        let turned_down = |url: &&String| pulls.now(url) == Now::Closed;
+        let state = match work.url.as_ref().filter(turned_down) {
+            Some(url) if work.stage == Stage::Shipped => format!("[turned down in {url}]"),
+            _ => state(&work),
+        };
         for id in &work.ids {
-            states.insert(id.clone(), state(&work));
+            states.insert(id.clone(), state.clone());
         }
     }
     states

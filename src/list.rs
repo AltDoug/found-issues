@@ -122,6 +122,12 @@ impl<'a> Row<'a> {
         self.entry.hold.is_some() || (self.entry.decide.is_some() && self.entry.decided.is_none())
     }
 
+    /// Whether it is over as soon as its pull request is merged. Something
+    /// critical, a question and what was put aside are for the user to decide.
+    pub fn ends_with_merge(&self, today: &str) -> bool {
+        self.open(today) && !self.entry.critical && !self.asks()
+    }
+
     fn strength(&self) -> (u8, usize) {
         let status = match self.entry.status {
             Status::Fixed => 2,
