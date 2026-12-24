@@ -47,7 +47,12 @@ def manifests():
             "keywords": ["bugs", "issue-tracker", "memory", "code-quality", "pull-requests"]}
     return {
         ".claude-plugin/plugin.json": base,
-        ".codex-plugin/plugin.json": {**base, "skills": "./skills", "hooks": "./hooks/codex.json"},
+        ".codex-plugin/plugin.json": {**base, "skills": "./skills", "hooks": "./hooks/codex.json", "interface": {
+            "displayName": "Found Issues", "shortDescription": "Remembers the bugs your agent notices, and fixes them",
+            "longDescription": ABOUT, "developerName": "AltDoug", "category": "Developer Tools",
+            "capabilities": ["Interactive", "Read", "Write"], "websiteURL": PAGE, "logo": "./assets/icon.png",
+            "brandColor": "#F28CB1", "defaultPrompt": ["What issues are open?", "Fix the oldest open issue.",
+                                                       "Turn on Auto-fix for this project."]}},
         ".antigravity-plugin/plugin.json": {**base, "author": "AltDoug", "displayName": "Found Issues",
                                             "logo": "assets/icon.png"},
         "hooks/hooks.json": {"hooks": claude_hooks()},
