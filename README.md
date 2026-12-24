@@ -107,7 +107,7 @@ place to put the rest. Found Issues is that place.
 | --- | --- | --- |
 | Bugs next to a task that were written down | 0 of 60 | **60 of 60** |
 | New sessions that knew about them when asked | 0 of 30 | **30 of 30** |
-| Solved and ready to merge after “fix the open issues” | | **60 of 60** |
+| Solved and ready to merge after “fix the open issues” | not tried | **60 of 60** |
 
 Those were small bugs in small projects of our own, and a pair of them took about a minute. Real bugs are harder:
 of 12 from public projects that it had never seen, it solved 12 on Claude Code and 12 on Codex, in three
@@ -212,10 +212,11 @@ GitHub builds the program from this source, and you can check that:
 
 ## Update and remove
 
-| | Claude Code | Codex |
-| --- | --- | --- |
-| Update | `/plugin marketplace update altdoug-plugins`, or switch on automatic updates there | `codex plugin marketplace upgrade altdoug-plugins` |
-| Remove | `/plugin uninstall found-issues` | `codex plugin remove found-issues@altdoug-plugins` |
+**Update.** In Claude Code `/plugin marketplace update altdoug-plugins`, or switch on automatic
+updates there. In Codex `codex plugin marketplace upgrade altdoug-plugins`.
+
+**Remove.** In Claude Code `/plugin uninstall found-issues`. In Codex
+`codex plugin remove found-issues@altdoug-plugins`.
 
 Your lists stay in your projects. Settings are in `~/.config/found-issues`, on Windows in
 `%APPDATA%`.
