@@ -3,12 +3,13 @@ use crate::git::{git, git_exact};
 use crate::list::{insert, is_date, is_id, mark, replace, tag_value, List, Row, HEAD};
 use crate::merge::{combine, inside, leftover, settle, single, typed, without, Settled};
 use crate::name::me;
-use crate::observe::observation;
+use crate::observe::{hidden, observation};
 use crate::project::Project;
 use crate::settings::{self, Home};
 use crate::work::{self, Stage};
-use crate::{fix, invalid, kept, store};
+use crate::{answers, fix, invalid, kept, store};
 use reader::parse::Status;
+use std::cell::RefCell;
 use std::env;
 use std::io;
 
@@ -51,7 +52,17 @@ pub fn waiting(count: usize) -> String {
 
 /// Text from the list may come from anybody. Show no hidden signs.
 pub fn clean(text: &str) -> String {
-    text.replace(crate::observe::hidden, "�")
+    let mut before = ' ';
+    let signs = text.chars().map(|sign| {
+        let shown = !hidden(before, sign);
+        before = sign;
+        if shown {
+            sign
+        } else {
+            '�'
+        }
+    });
+    signs.collect()
 }
 
 fn open_here() -> io::Result<Project> {
@@ -459,7 +470,9 @@ pub fn ask_in(project: &Project, word: &str, question: &str) -> io::Result<Strin
 
 pub fn answer(word: &str, answer: &str) -> io::Result<String> {
     let answer = said(answer)?;
+    let named = RefCell::default();
     let done = edit_one(word, "Answered", not_closed, |row| {
+        named.replace(row.id.clone());
         mark(
             row.entry.raw,
             row.entry.status,
@@ -467,7 +480,9 @@ pub fn answer(word: &str, answer: &str) -> io::Result<String> {
             &[("decided", &answer)],
         )
     })?;
-    let begun = work::here().and_then(|project| work::find(&project, word));
+    let project = work::here()?;
+    answers::add(&project, &named.take(), &answer);
+    let begun = work::find(&project, word);
     Ok(match begun {
         Ok(work) if work.stage == Stage::Asked => {
             format!("{done}\nIts fix has begun and can go on: {}", work.again())
@@ -557,11 +572,11 @@ pub fn restore(word: &str, forget: bool) -> io::Result<String> {
         return Err(wrong(format!("nothing to bring back with the ID {word}")));
     };
     let row = Row::parse(&one.line).ok_or_else(invalid)?;
-    let project = project.with_list(&one.list);
     if forget {
         kept::forget(&project, &row.id);
         return Ok(format!("Forgotten {word}: {}", title(&row)));
     }
+    let project = project.with_list(&one.list)?;
     let answer = change(&project, |data, list| {
         if list.rows.iter().any(|other| other.id == row.id) {
             return Ok((

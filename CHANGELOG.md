@@ -2,6 +2,30 @@
 
 What changed for people who use Found Issues, newest first.
 
+## [4.2.2] - 2026-12-25
+
+Smaller holes that a review of the whole program found. Most of them need somebody who can
+already write to your list or your project.
+
+### Fixed
+- With Auto-merge on, a change waits for you as soon as it touches an existing test, also if it only
+  adds a line there.
+- **Only your own answer counts as yours.** An answer that somebody else wrote into the list is
+  told to the agents as a part of the report. Auto-fix leaves such an issue alone until you
+  have answered it with `answer`.
+- A pull request calls nobody and closes no issue any more because of a text that only looks like code.
+- An issue with a private list closes when the fix has really arrived. That a commit names the
+  pull request is no longer enough.
+- If a pull request exists already, only one from the project itself is taken for yours.
+- The start text of a session names a waiting issue only by its ID.
+- Signs that nobody can see are refused by `log` and shown as � elsewhere. Those that belong to a
+  word or an emoji stay.
+- Links that belong to a project no longer lead a list or the copy for a fix out of it, and `fix
+  start` reads only usual files of the project.
+- A list with very many conflict markers no longer takes long to read.
+- The help said that a downloaded project can never change your settings. That is true for one that
+  you clone or unpack, but not for a folder that comes with its `.git`. It says so now.
+
 ## [4.2.1] - 2026-12-25
 
 An update for everybody who lets Found Issues fix things, above all with Auto-merge on.

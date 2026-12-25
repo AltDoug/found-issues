@@ -71,7 +71,9 @@ know links. A fix that is merged no longer counts. Codex has no place for it.
   never part of a commit. An issue there closes when its pull request is merged. Off
   means no list and no notes.
 - **Settings** are in `~/.config/found-issues` (on Windows in `%APPDATA%`) and in
-  the project's Git folder. A project you download can't change them.
+  the project's Git folder. A project you clone or download can't change them. If somebody
+  gives you a folder with its `.git` inside, that folder is theirs: it can hold settings, and
+  Git itself runs commands that it names. Open one only if you trust them.
 
 ## What it doesn't do
 

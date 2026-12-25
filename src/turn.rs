@@ -1,7 +1,7 @@
 //! Auto-fix: how many new issues are fixed by themselves today, and which one
 //! comes next. One at a time, so the others wait in line.
 
-use crate::commands::{self, title};
+use crate::commands;
 use crate::fix::refuse;
 use crate::list::{List, Row};
 use crate::name::me;
@@ -9,7 +9,7 @@ use crate::project::{slashes, Project};
 use crate::pulls::{Now, Pulls};
 use crate::settings::{unattended, Home, Settings};
 use crate::work::{self, Stage, Work};
-use crate::{fix, ship, store};
+use crate::{answers, fix, ship, store};
 use reader::parse::Status;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -227,7 +227,8 @@ pub fn known(project: &Project, pulls: &Pulls) {
 pub fn waiting(project: &Project, open: &[&Row], all: &[Work]) -> usize {
     let line = Turns::load(project).line;
     let waits = |row: &&&Row| {
-        line.contains(&row.id) && !row.asks() && !all.iter().any(|work| work.ids.contains(&row.id))
+        let free = !row.asks() && !answers::unknown(project, row);
+        line.contains(&row.id) && free && !all.iter().any(|work| work.ids.contains(&row.id))
     };
     open.iter().filter(waits).count()
 }
@@ -272,12 +273,13 @@ pub fn line<'l, 'a>(project: &Project, list: &'l List<'a>, all: &[Work]) -> Vec<
     let ids = line.iter().filter(|id| !tried(id));
     ids.filter_map(|id| list.rows.iter().find(|row| row.id == *id))
         .filter(|row| row.entry.status == Status::Open && !row.asks())
+        .filter(|row| !answers::unknown(project, row))
         .collect()
 }
 
-/// The first one in line that can begin now: its title, and how to start it. It
-/// keeps its place until somebody does.
-fn first(project: &Project) -> Option<(String, String)> {
+/// How to start the first one in line that can begin now. It keeps its place
+/// until somebody does. Only its ID, because its text may come from anybody.
+fn first(project: &Project) -> Option<String> {
     let settings = Settings::load(project.shared.as_deref()).ok()?;
     allowed(&settings).ok()?;
     let data = store::read(&project.list).ok()?;
@@ -290,8 +292,7 @@ fn first(project: &Project) -> Option<(String, String)> {
     let row = line
         .into_iter()
         .find(|row| shared(project, &all, row).is_none())?;
-    let start = format!("{} fix start {} --auto", me(), list.short(row));
-    Some((title(row), start))
+    Some(format!("{} fix start {} --auto", me(), list.short(row)))
 }
 
 /// What a session hears when a fix is over and others wait in line.
@@ -299,9 +300,9 @@ pub fn next(project: &Project) -> Option<String> {
     let data = store::read(&project.list).ok()?;
     let list = List::read(&data);
     settle(project, &line(project, &list, &work::all(project)));
-    let (title, start) = first(project)?;
+    let start = first(project)?;
     Some(format!(
-        "Auto-fix goes on with the next new issue: {title}. After telling the user about this one, start it, again in the background: {start}"
+        "Auto-fix goes on with the next new issue. After telling the user about this one, start it, again in the background: {start}"
     ))
 }
 
@@ -322,9 +323,9 @@ pub fn hint(project: &Project) -> Option<String> {
             me(),
             work.short()
         );
-    } else if let Some((title, start)) = first(project) {
+    } else if let Some(start) = first(project) {
         text += &format!(
-            "\nThis one waits now: {title}. Start it along with what the user asks for: `{start}`"
+            "\nOne of them waits now. Start it along with what the user asks for: `{start}`"
         );
     }
     Some(text)

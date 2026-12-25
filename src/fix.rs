@@ -1,18 +1,18 @@
 //! The way of a fix: start, fix agent, check agent, up to two corrections, ship.
 //! Each answer names the next step, so that nobody has to remember the order.
-use crate::commands::{self, title};
+use crate::commands::{self, clean, title};
 use crate::git::{git, git_far};
 use crate::kept::Branches;
 use crate::list::{List, Row};
 use crate::name::me;
-use crate::project::{slashes, Project};
+use crate::observe::content;
+use crate::project::{real, slashes, Project};
 use crate::pulls::{self, Now, Pulls};
 use crate::settings::Settings;
 use crate::work::{self, Answer, Stage, Word, Work};
-use crate::{brief, invalid, ship, store, turn};
+use crate::{answers, brief, invalid, ship, store, turn};
 use reader::parse::Status;
 use std::collections::BTreeMap;
-use std::fs;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -103,7 +103,10 @@ fn same_code(project: &Project, row: &Row, base: &str) -> io::Result<bool> {
         return Ok(true);
     };
     let file = project.base.join(path);
-    let Ok(here) = fs::read_to_string(&file) else {
+    // An entry can name any path, also one that leads out of the project.
+    let ours = real(&file).ok().filter(|it| it.starts_with(&project.root));
+    let here = ours.and_then(|path| String::from_utf8(content(&path)?).ok());
+    let Some(here) = here else {
         // A topic, a folder or not there any more. The agent will see.
         return Ok(true);
     };
@@ -152,7 +155,14 @@ fn pick<'l, 'a>(
             return Err(refuse(format!(
                 "{} waits for the user's word: {}",
                 list.short(row),
-                row.entry.decide.or(row.entry.hold).unwrap_or_default()
+                clean(row.entry.decide.or(row.entry.hold).unwrap_or_default())
+            )));
+        }
+        if auto && answers::unknown(project, row) {
+            return Err(refuse(format!(
+                "{0} is not fixed by itself: the list has an answer for it that the user did not give in this clone. Show it to them, and if it is right: {1} answer {0} 'the answer'",
+                list.short(row),
+                me()
             )));
         }
         if !rows.iter().any(|other| other.id == row.id) {
@@ -219,6 +229,7 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
     }
     let mut work = Work::new(&project, &rows, (target, base), auto);
     work.find_branch_name(&Branches::read(&project)?.all);
+    work::stays_inside(&work.folder)?;
     // Git throws commits without a branch away after some weeks.
     work.tried =
         tried.filter(|(commit, _)| git(&project.root, &["cat-file", "-e", commit]).is_ok());
@@ -532,6 +543,7 @@ impl Step<'_> {
     fn check(&mut self, head: &str, changed: bool) -> io::Result<()> {
         let root = &self.project.root;
         let folder = self.work.second();
+        work::stays_inside(&folder)?;
         let path = folder.to_string_lossy();
         if folder.exists() {
             git(root, &["worktree", "remove", "--force", "--force", &path])?;
@@ -782,13 +794,26 @@ fn changed(project: &Project) -> bool {
 /// and an open pull request can be checked out just to look at it. Only looking
 /// must not change a committed list, because that stops the next pull.
 pub fn close_arrived(project: &Project, writes: bool) {
-    for work in work::all(project) {
+    for mut work in work::all(project) {
         let ours = work.list == project.list_in_git();
         let open = work.stage == Stage::Shipped && ours && work.travels(project).is_none();
-        let here = || work.list.is_none() || work.is_in(project, "HEAD");
-        let there = || arrived(project, &work) && here();
-        if !open || !there() || !(writes || changed(project)) {
+        let there = |work: &Work| {
+            let here = || work.list.is_none() || work.is_in(project, "HEAD");
+            arrived(project, work) && here()
+        };
+        if !open || !(writes || changed(project)) {
             continue;
+        }
+        if !there(&work) {
+            // The look at the start of a session never waits for a server.
+            let merged = work
+                .url
+                .clone()
+                .filter(|_| writes && work.merged.is_none() && work.is_claimed(project));
+            work.merged = merged.and_then(|url| ship::merged(project, &url));
+            if work.merged.is_none() || !there(&work) {
+                continue;
+            }
         }
         // Somebody merged it, also if it is critical.
         let close =

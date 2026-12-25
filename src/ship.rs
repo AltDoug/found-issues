@@ -1,5 +1,6 @@
 //! Publish a checked change: close the entry in its branch, open the pull
 //! request, and let GitHub merge it if everything the user asked for holds.
+use crate::calm;
 use crate::careful;
 use crate::commands::{self, clean};
 use crate::fix::refuse;
@@ -212,7 +213,7 @@ fn merge_here(project: &Project, work: &Work) -> io::Result<String> {
 /// Why an entry is closed although nothing was changed for it.
 fn reason(project: &Project, work: &Work, id: &str) -> Option<String> {
     let (word, more) = work.fixer.as_ref()?.words.get(id)?;
-    (*word == Word::Gone).then(|| harmless(more, project, work, str::to_owned))
+    (*word == Word::Gone).then(|| harmless(more, project, work))
 }
 
 /// What this commit can't be merged with as it is, and in which files: the
@@ -404,18 +405,22 @@ impl Repo {
         ];
         let made = gh(&project.root, &create.concat(), &body);
         let url = made.or_else(|e| {
-            // An earlier try may have stopped right after this step.
+            // An earlier try may have stopped right after this step. Anybody can
+            // have a branch of that name in a copy of the project on GitHub. The
+            // one in the project itself is ours, and the push went there.
+            let fields = "url,isCrossRepository";
             let find = [
-                &["pr", "list", "--state", "open", "--json", "url"][..],
+                &["pr", "list", "--state", "open", "--base", &work.target][..],
                 &at,
-                &["--jq", ".[0].url"],
+                &["--json", fields],
             ];
             let known = gh(&project.root, &find.concat(), "").unwrap_or_default();
-            if known.starts_with("https://") {
-                Ok(known)
-            } else {
-                Err(e)
-            }
+            let known: Vec<Value> = serde_json::from_str(&known).unwrap_or_default();
+            let mut ours = known
+                .iter()
+                .filter(|pull| pull["isCrossRepository"] == false);
+            let url = ours.next().and_then(|pull| pull["url"].as_str());
+            url.map(str::to_owned).ok_or(e)
         })?;
         let url = url.lines().rev().find(|line| line.starts_with("https://"));
         url.map(str::to_owned)
@@ -619,18 +624,18 @@ fn body(project: &Project, work: &Work) -> String {
             place => format!("`{}`: ", place.replace('`', "")),
         };
         let line = format!("{place}{}", row.text());
-        out += &format!("- {}\n", public(&line, project, work));
+        out += &format!("- {}\n", harmless(&line, project, work));
     }
     let said = |answer: &Option<Answer>| {
         let text = answer.as_ref().map(|answer| answer.report(&work.ids));
-        public(&text.unwrap_or_default(), project, work)
+        harmless(&text.unwrap_or_default(), project, work)
     };
     let mut fix = said(&work.fixer);
     if fix.is_empty() {
         // Not every host tells us what the agent said. Its commits say it too.
         for (text, _) in commits(project, work).unwrap_or_default() {
             let subject = text.lines().next().unwrap_or_default();
-            fix += &format!("- {}\n", public(subject, project, work));
+            fix += &format!("- {}\n", harmless(subject, project, work));
         }
     }
     out += &format!("\n**The fix**\n\n{}\n\n**The check**\n\n", fix.trim_end());
@@ -638,21 +643,18 @@ fn body(project: &Project, work: &Work) -> String {
         true => "A second agent, which did not write this change, tried to break it.\n\n",
         false => "The session reports this verdict of a second agent. The program did not see that agent.\n\n",
     };
-    out + &said(&work.checker) + "\n\n<sub>Made with Found Issues.</sub>\n"
+    out += &said(&work.checker);
+    // What one part begins can change how the next one is shown.
+    calm::page(&out) + "\n\n<sub>Made with Found Issues.</sub>\n"
 }
 
-/// No folders of this computer, no keys, no mail to strangers, and no GitHub
-/// issue that closes by accident.
-fn public(text: &str, project: &Project, work: &Work) -> String {
-    harmless(text, project, work, quiet)
-}
-
-/// The same where a sign to hide behind would be seen: in a title or a commit.
+/// For a title or a commit.
 fn message(text: &str, project: &Project, work: &Work) -> String {
-    harmless(text, project, work, |line| calling(line, None))
+    calm::plain(&harmless(text, project, work))
 }
 
-fn harmless(text: &str, project: &Project, work: &Work, quiet: fn(&str) -> String) -> String {
+/// No folders of this computer and no keys.
+fn harmless(text: &str, project: &Project, work: &Work) -> String {
     let copies = [
         (work.second(), "."),
         (work.folder.clone(), "."),
@@ -660,8 +662,8 @@ fn harmless(text: &str, project: &Project, work: &Work, quiet: fn(&str) -> Strin
     ];
     let text = folders::short(&folders::shorten(&clean_lines(text), &copies), project);
     let lines = text.lines().map(|line| match secret(line) {
-        true => LEFT_OUT.to_owned(),
-        false => quiet(line),
+        true => LEFT_OUT,
+        false => line,
     });
     let mut out = String::new();
     for line in lines {
@@ -669,7 +671,7 @@ fn harmless(text: &str, project: &Project, work: &Work, quiet: fn(&str) -> Strin
             out += "…";
             break;
         }
-        out += &line;
+        out += line;
         out.push('\n');
     }
     out.trim_end().to_owned()
@@ -728,36 +730,6 @@ fn one_commit(project: &Project, work: &Work, there: Option<&str>) -> io::Result
     git::commit(root, &format!("{passed}^{{tree}}"), &below, &text)
 }
 
-/// `@name` would send somebody a message, and "fixes #12" would close an issue.
-fn quiet(line: &str) -> String {
-    calling(line, Some("<!-- -->"))
-}
-
-/// Put something behind these signs, or leave the signs out.
-fn calling(line: &str, behind: Option<&str>) -> String {
-    let mut out = String::new();
-    let mut code = false;
-    let mut before = ' ';
-    let mut signs = line.chars().peekable();
-    while let Some(sign) = signs.next() {
-        out.push(sign);
-        code ^= sign == '`';
-        let after = signs.peek().copied().unwrap_or(' ');
-        let calls = match sign {
-            '@' => after.is_alphanumeric() && !before.is_alphanumeric(),
-            '#' => after.is_ascii_digit(),
-            _ => false,
-        };
-        match behind {
-            Some(text) if calls && !code => out.push_str(text),
-            None if calls => drop(out.pop()),
-            _ => (),
-        }
-        before = sign;
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -792,15 +764,5 @@ mod tests {
         ] {
             assert_eq!(page(wrong), None, "{wrong}");
         }
-    }
-
-    #[test]
-    fn a_report_calls_nobody_and_closes_nothing() {
-        assert_eq!(
-            quiet("fixes #12 for @ann, see `@x #3`, a@b.org and C# 5"),
-            "fixes #<!-- -->12 for @<!-- -->ann, see `@x #3`, a@b.org and C# 5"
-        );
-        // A commit message shows such signs as they are.
-        assert_eq!(calling("fixes #12, `@x`", None), "fixes 12, `x`");
     }
 }

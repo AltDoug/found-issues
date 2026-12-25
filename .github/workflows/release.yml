@@ -71,17 +71,17 @@ jobs:
           pattern: program-*
           path: programs
           merge-multiple: true
+      # This job may write to the project, so it starts none of the programs. The
+      # job before has started both editions and looked at their version.
       - name: Put the plugin together
         run: |
           python3 package.py programs "$RUNNER_TEMP/ready"
           cd "$RUNNER_TEMP/ready/plugins/found-issues"
-          [[ $(bin/found-issues --version) == "found-issues $VERSION" ]]
           zip -qr "$RUNNER_TEMP/found-issues-$VERSION.zip" .
       - name: The edition for OpenAI's directory
         run: |
           python3 directory.py programs "$RUNNER_TEMP/directory"
           cd "$RUNNER_TEMP/directory"
-          [[ $(skills/found-issues/bin/found-issues --version) == "found-issues $VERSION" ]]
           zip -qr "$RUNNER_TEMP/found-issues-directory-$VERSION.zip" .
       - uses: actions/attest-build-provenance@v4
         with:

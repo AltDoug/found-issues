@@ -40,41 +40,54 @@ struct Conflict {
     end: usize,
 }
 
+/// One look at each line, however many markers there are and however long.
 fn conflicts(lines: &[&str]) -> Vec<Conflict> {
+    // For each width: where one has begun, and its other markers so far.
+    let mut begun: BTreeMap<usize, (usize, Option<usize>, Option<usize>)> = BTreeMap::new();
     let mut found = Vec::new();
-    let mut at = 0;
-    while at < lines.len() {
-        let conflict = match width(bare(lines[at]), '<') {
-            0 => None,
-            size => complete(lines, at, size),
-        };
-        at = conflict.as_ref().map_or(at, |c| c.end) + 1;
-        found.extend(conflict);
-    }
-    found
-}
-
-fn complete(lines: &[&str], start: usize, size: usize) -> Option<Conflict> {
-    let (mut old, mut middle) = (None, None);
-    for (at, line) in lines.iter().enumerate().skip(start + 1) {
+    for (at, line) in lines.iter().enumerate() {
         let line = bare(line);
-        if width(line, '<') == size {
-            // The first one was a leftover.
-            return None;
-        } else if middle.is_none() && old.is_none() && width(line, '|') == size {
-            old = Some(at);
-        } else if middle.is_none() && width(line, '=') == size {
-            middle = Some(at);
-        } else if let (Some(middle), true) = (middle, width(line, '>') == size) {
-            return Some(Conflict {
-                start,
-                old,
-                middle,
-                end: at,
-            });
+        let Some(sign) = line.chars().next().filter(|sign| "<|=>".contains(*sign)) else {
+            continue;
+        };
+        let size = width(line, sign);
+        if size == 0 {
+            continue;
+        }
+        if sign == '<' {
+            // An earlier one without an end was a leftover.
+            begun.insert(size, (at, None, None));
+            continue;
+        }
+        let Some((start, old, middle)) = begun.get_mut(&size) else {
+            continue;
+        };
+        match (sign, *middle) {
+            ('|', None) => *old = old.or(Some(at)),
+            ('=', None) => *middle = Some(at),
+            ('>', Some(middle)) => {
+                found.push(Conflict {
+                    start: *start,
+                    old: *old,
+                    middle,
+                    end: at,
+                });
+                begun.remove(&size);
+            }
+            _ => (),
         }
     }
-    None
+    // Inside of a conflict, other markers are only text.
+    found.sort_by_key(|conflict| conflict.start);
+    let mut last = None;
+    found.retain(|conflict| {
+        let free = last.is_none_or(|last| conflict.start > last);
+        if free {
+            last = Some(conflict.end);
+        }
+        free
+    });
+    found
 }
 
 /// The number of conflicts, and for each line whether it belongs to one.
@@ -514,6 +527,24 @@ mod tests {
             let left = line.starts_with(">>>") || line.starts_with("<<<");
             assert_eq!(leftover(&data), left.then_some(2), "{line}");
         }
+    }
+
+    #[test]
+    fn many_markers_take_no_longer_than_other_lines() {
+        let lines: Vec<_> = (7..3000).map(|size| "<".repeat(size)).collect();
+        let start = std::time::Instant::now();
+        assert_eq!(inside(&lines.join("\n")).0, 0);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_conflict_inside_of_another_is_text() {
+        let long = "<<<<<<<<<\n=========\n>>>>>>>>>\n";
+        let short = "<<<<<<<\n=======\n";
+        let data = format!("<<<<<<<<<\n{short}=========\n>>>>>>>\n>>>>>>>>>\nEnd\n{long}");
+        let (count, inside) = inside(&data);
+        assert_eq!(count, 2);
+        assert_eq!(inside.iter().position(|inside| !inside), Some(6));
     }
 
     #[test]

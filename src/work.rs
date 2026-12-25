@@ -1,11 +1,13 @@
 //! One fix on its way: which issues, which branch, which copy, how far.
 //! Kept in the shared Git folder, so every session of this clone sees it.
+use crate::answers;
 use crate::folders;
 use crate::git::{git, git_exact};
+use crate::kept::Branches;
 use crate::list::Row;
 use crate::name::me;
 use crate::observe::secret;
-use crate::project::{slashes, Project};
+use crate::project::{real, slashes, Project};
 use crate::store;
 use crate::turn;
 use serde::{Deserialize, Serialize};
@@ -273,6 +275,9 @@ pub struct Work {
     pub ids: Vec<String>,
     /// The entries as they were recorded.
     pub lines: Vec<String>,
+    /// What the user has answered here, for each issue.
+    #[serde(default)]
+    pub answers: BTreeMap<String, String>,
     pub branch: String,
     /// The commit it started from, and the branch it should go to.
     pub base: String,
@@ -328,6 +333,10 @@ impl Work {
             name: name.to_owned(),
             ids: rows.iter().map(|row| row.id.clone()).collect(),
             lines: rows.iter().map(|row| row.entry.raw.to_owned()).collect(),
+            answers: rows
+                .iter()
+                .filter_map(|row| Some((row.id.clone(), answers::given(project, &row.id)?)))
+                .collect(),
             branch: format!(
                 "fix/{}-{name}",
                 slug(&folders::short(rows[0].text(), project))
@@ -539,25 +548,72 @@ impl Work {
             .collect()
     }
 
-    /// Whether GitHub merged it into this branch, as its usual messages say.
-    fn is_named_in(&self, project: &Project, range: &str) -> bool {
+    /// The commits that say that they are the merge of this pull request.
+    fn named_in(&self, project: &Project, range: &str) -> Vec<String> {
         let number = self
             .url
             .as_deref()
             .and_then(|url| url.rsplit_once("/pull/"));
         let Some((_, number)) = number else {
-            return false;
+            return Vec::new();
         };
         let one = format!("(#{number})");
         let other = format!("Merge pull request #{number} from ");
-        let log = git(&project.root, &["log", "--format=%s", range]).unwrap_or_default();
-        log.lines()
-            .any(|text| text.ends_with(&one) || text.starts_with(&other))
+        let args = ["log", "--format=%H %s", range];
+        let log = git(&project.root, &args).unwrap_or_default();
+        let lines = log.lines().filter_map(|line| line.split_once(' '));
+        lines
+            .filter(|(_, text)| text.ends_with(&one) || text.starts_with(&other))
+            .map(|(commit, _)| commit.to_owned())
+            .collect()
+    }
+
+    /// The lines that change between two commits, wherever they are now.
+    fn lines(&self, project: &Project, from: &str, to: &str) -> Option<Vec<String>> {
+        let args = [
+            &["diff-tree", "-r", "-p", "-U0", "--binary", "--no-renames"][..],
+            // The project can name programs for this.
+            &["--no-ext-diff", "--no-textconv", from, to],
+        ];
+        let diff = git_exact(&project.root, &args.concat()).ok()?;
+        let mut lines = Vec::new();
+        let mut list = false;
+        for line in diff.lines() {
+            if let Some(files) = line.strip_prefix("diff --git ") {
+                let own = |name: &String| files == format!("a/{name} b/{name}");
+                list = self.list.as_ref().is_some_and(own);
+            }
+            if !list && !line.starts_with("@@ ") && !line.starts_with("index ") {
+                lines.push(line.to_owned());
+            }
+        }
+        Some(lines)
+    }
+
+    /// Whether GitHub merged it into this branch, as its usual messages say. Such
+    /// a message can be on any commit, so it has to bring the same lines.
+    fn is_named_in(&self, project: &Project, range: &str) -> bool {
+        let named = self.named_in(project, range);
+        let passed = self.passed.as_deref().filter(|_| !named.is_empty());
+        let ours = passed.and_then(|commit| self.lines(project, &self.base, commit));
+        let ours = ours.filter(|lines| !lines.is_empty());
+        let same = |commit: &String| self.lines(project, &format!("{commit}^1"), commit) == ours;
+        ours.is_some() && named.iter().any(same)
+    }
+
+    /// Whether a commit of the default branch says that it is the merge.
+    pub fn is_claimed(&self, project: &Project) -> bool {
+        let branches = Branches::read(project).map(|branches| branches.default);
+        let mut branches = branches.unwrap_or_default().into_iter();
+        branches.any(|branch| {
+            let range = format!("{}..{branch}", self.base);
+            !self.named_in(project, &range).is_empty()
+        })
     }
 
     /// Whether this branch had exactly these versions of the changed files,
     /// also if they came as one commit. If others changed these files as well,
-    /// only the message can tell.
+    /// only the message can tell which commit to look at.
     pub fn is_in(&self, project: &Project, branch: &str) -> bool {
         let range = format!("{}..{branch}", self.base);
         let known = |commit: &String| {
@@ -734,6 +790,40 @@ pub fn here() -> io::Result<Project> {
     let folder = |work: &Work| [work.folder.clone(), work.second()].contains(&project.root);
     let work = stored(&project).into_iter().find(folder);
     work.map_or(Ok(project), |work| Project::find(&work.origin))
+}
+
+/// A project can bring a link in the place of this copy or of a folder above it.
+/// The copy would end up wherever that leads. A link that Git doesn't know was
+/// made by the user, who may want it so.
+pub fn stays_inside(copy: &Path) -> io::Result<()> {
+    let depth = Path::new(COPIES).components().count();
+    let Some(root) = copy.ancestors().nth(depth) else {
+        return Ok(());
+    };
+    let mut there = copy.ancestors();
+    let there = there.find(|path| path.symlink_metadata().is_ok());
+    if there.is_none_or(|path| real(path).is_ok_and(|path| path.starts_with(root))) {
+        return Ok(());
+    }
+    let known = git(root, &["ls-files", "--stage", "-z"])?;
+    let links = copy
+        .ancestors()
+        .take(depth)
+        .filter(|path| path.is_symlink());
+    for name in links.filter_map(|path| path.strip_prefix(root).ok()) {
+        let name = slashes(name);
+        let is_it = |line: &str| {
+            let path = line.split_once('\t').map_or("", |(_, path)| path);
+            // Not every computer tells large and small letters apart.
+            line.starts_with("120000 ") && path.eq_ignore_ascii_case(&name)
+        };
+        if known.split('\0').any(is_it) {
+            return Err(io::Error::other(format!(
+                "{name} is a link that belongs to this project and leads out of it. The copy for the fix would end up there. Ask the user about it"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Whether this folder is one of the copies.

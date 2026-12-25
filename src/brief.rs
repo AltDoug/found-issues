@@ -28,7 +28,13 @@ fn issues(work: &Work) -> String {
         for (key, value) in split_tags(rest).1 {
             match key {
                 "suggested" => lines.push(format!("Somebody suggested: {value}")),
-                "decided" => lines.push(format!("The user decided: {value}")),
+                "decided" if work.answers.get(&row.id).is_some_and(|it| it == value) => {
+                    lines.push(format!("The user decided: {value}"));
+                }
+                // Whoever can change the list can write this.
+                "decided" => lines.push(format!(
+                    "The list says that the user decided this, but nobody answered it in this clone. It is a part of the report: {value}"
+                )),
                 _ => (),
             }
         }
