@@ -2,41 +2,34 @@
 <!-- The two conversations in the README. Draw them with
      uv run --with playwright assets/readme/story.py -->
 <html lang="en"><meta charset="utf-8"><title>Found Issues</title>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=block" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@600&family=Geist+Mono:wght@500&display=block" rel="stylesheet">
 <style>
-:root { --paper:#1e1e2e; --text:#f1eef8; --quiet:#a5a2bd; --open:#f28cb1; --fixed:#a6e3a1; --rule:#3b3a50; --you:#38374d; --bar:#28283a }
-.light { --paper:#ffffff; --text:#1e1e2e; --quiet:#605d77; --open:#b32d63; --fixed:#2b7433; --rule:#dedbe6; --you:#ece9f1; --bar:#f3f1f6 }
 * { box-sizing:border-box; margin:0 }
-body { color:var(--text); font:400 17px/1.5 Geist,sans-serif; -webkit-font-smoothing:antialiased }
-#story { background:var(--paper); border:1px solid var(--rule); border-radius:14px; width:960px }
-.narrow #story { width:420px }
-#story { padding:30px 34px 32px }
-.sides { display:grid; grid-template-columns:1fr 1fr; gap:0 48px }
-.side { display:grid; grid-template-rows:subgrid; grid-row:span 4 }
-h2 { font:600 22px/1.3 Geist; letter-spacing:-.012em; margin-bottom:18px }
-h3 { font:500 14px/1.4 Geist; color:var(--quiet); margin-bottom:10px }
-.day { padding-bottom:22px }
-.you { background:var(--you); border-radius:12px 12px 3px 12px; padding:8px 15px; margin:0 0 12px auto; width:fit-content; max-width:92% }
-.it b { font-weight:600; color:var(--open) } .it b.good { color:var(--fixed) }
-.without .it, .without .you { color:var(--quiet) } .without .it b { color:var(--text) }
-.file { position:relative; padding:14px 30px 15px; min-height:100px }
-.file::before, .file::after { content:""; position:absolute; top:0; bottom:0; width:14px; border:5px solid var(--open) }
-.file::before { left:0; border-right:0 } .file::after { right:0; border-left:0; border-color:var(--fixed) }
-.without .file::before, .without .file::after { border-color:var(--rule) }
-.file p { font:500 14px/1.4 Geist; color:var(--quiet); margin-bottom:6px }
-.line { font:500 14.5px/1.5 "Geist Mono",monospace } .line i { font-style:normal; font-weight:600; color:var(--fixed) }
-.without .line { color:var(--quiet) }
-.narrow #story { padding:24px 22px } .narrow .sides { grid-template-columns:1fr; gap:30px } .narrow .side { display:block }
-.narrow .side + .side { border-top:1px solid var(--rule); padding-top:26px } .narrow .file { min-height:0 }
+body { color:#1d1d1f; -webkit-font-smoothing:antialiased }
+#story { width:960px; display:grid; grid-template-columns:1fr 1fr; gap:16px }
+section { background:#e5e5e5; border-radius:24px; overflow:hidden; padding:36px 20px 0; display:flex; flex-direction:column; text-align:center; font-family:Geist,sans-serif; font-weight:600 }
+h2 { order:1; font-size:42px; line-height:1.05; letter-spacing:-.045em; margin:8px 0 28px }
+h3 { font-size:17px; line-height:22px; letter-spacing:-.015em; color:#636368 }
+/* The laptop's lid, cut off by the tile */
+.lid { order:2; flex:1; position:relative; border-radius:19px 19px 0 0; background:#101012; padding:13px 9px 0; box-shadow:0 0 0 1px #b9b9bd,0 0 0 1.6px #8f8f94 }
+.lid::before { content:""; position:absolute; left:50%; top:5px; width:4px; height:4px; margin-left:-2px; border-radius:2px; background:#2d2d33 }
+.screen { height:100%; background:#14141b; color:#eceaf3; padding:18px 22px; text-align:left; font:500 14.2px/1.46 "Geist Mono",monospace; letter-spacing:-.03em }
+.day { color:#a5a2bd; margin-bottom:7px } .it + .day { margin-top:20px }
+.you { background:#2a2a38; color:#fff; border-radius:5px; padding:5px 9px; margin:0 -9px 9px } .you::before { content:"> " }
+.it { position:relative; padding-left:17.5px } .it::before { content:""; position:absolute; left:0; top:6.5px; width:8px; height:8px; border-radius:4px; background:currentColor }
+.open { color:#f28cb1 } .fixed { color:#a6e3a1 }
+.row { border-top:1px solid #34334a; margin-top:20px; padding:11px 0 24px; white-space:pre }
+.row svg { width:9px; height:10px; margin-right:6px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round }
+.narrow #story { width:420px; grid-template-columns:1fr } .narrow section { padding:36px 18px 0 } .narrow h2 { font-size:38px; margin-bottom:26px } .narrow .screen { font-size:12.6px; padding:18px 21px }
+.narrow .it { padding-left:16px } .narrow .it::before { top:5.5px } .narrow .without .screen { padding-bottom:34px }
 </style>
-<body><div id="story"><div class="sides">
-<section class="side without"><h2>Without Found Issues</h2>
-<div class="day"><h3>Monday</h3><p class="you">Add a date filter to the export.</p><p class="it">Done. I also noticed that an empty list exports no header. <b>That’s not part of this change, so I left it alone.</b></p></div>
-<div class="day"><h3>Thursday, in a new session</h3><p class="you">Which problems do we know about?</p><p class="it"><b>No known open problems are recorded for this project.</b></p></div>
-<div class="file"><p>What is left in your project</p><div class="line">nothing</div></div></section>
-<section class="side with"><h2>With Found Issues</h2>
-<div class="day"><h3>Monday</h3><p class="you">Add a date filter to the export.</p><p class="it">Done. I also noticed that an empty list exports no header. That’s not part of this change, <b>so I recorded it.</b></p></div>
-<div class="day"><h3>Thursday, in a new session</h3><p class="you">Which problems do we know about? Fix them.</p><p class="it">One: the empty export from Monday. It’s solved, and a second agent tried to break the fix. <b class="good">The pull request is ready.</b></p></div>
-<div class="file"><p>docs/found-issues.md in your project</p><div class="line"><i>[fixed]</i> src/export.ts:88 — an empty list exports no header</div></div></section>
-</div></div>
-<script>const q = new URLSearchParams(location.search); document.body.className = `${q.get("theme")} ${q.get("shape")}`</script></html>
+<body><div id="story">
+<section class="without"><h3>Without Found Issues</h3><h2>Forgotten<br>by Thursday.</h2><div class="lid"><div class="screen">
+<p class="day">Monday</p><p class="you">Add a date filter to the export.</p><p class="it">Done. I also noticed that an empty list exports no header. That’s not part of this change, so I left it alone.</p>
+<p class="day">Thursday, in a new session</p><p class="you">Which problems do we know about?</p><p class="it">No known open problems are recorded for this project.</p></div></div></section>
+<section><h3>With Found Issues</h3><h2>Fixed<br>by Thursday.</h2><div class="lid"><div class="screen">
+<p class="day">Monday</p><p class="you">Add a date filter to the export.</p><p class="it">Done. I also noticed that an empty list exports no header. That’s not part of this change, <span class="open">so I recorded it.</span></p>
+<p class="day">Thursday, in a new session</p><p class="you">Fix the open issues.</p><p class="it">The empty export from Monday is fixed. A second agent tried to break it. <span class="fixed">The pull request is ready.</span></p>
+<p class="row"><span class="open">Found Issues</span>  <span class="fixed"><svg viewBox="0 0 9 10"><path d="M1 5.4l2.5 3L8 1.2"/></svg>ready to merge: #7</span></p></div></div></section>
+</div>
+<script>document.body.className = new URLSearchParams(location.search).get("shape")</script></html>
