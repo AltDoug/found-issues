@@ -58,6 +58,11 @@ impl Word {
             _ => return None,
         })
     }
+
+    /// What the check agent can say about a change.
+    pub fn judges(self) -> bool {
+        matches!(self, Self::Pass | Self::Fix | Self::Ask)
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -112,6 +117,30 @@ fn verdict<'i, 't>(line: &'t str, ids: &'i [String]) -> Option<(Word, &'i String
     Some((word, id, more.trim()))
 }
 
+fn first(text: &str) -> Option<&str> {
+    let mut lines = text.lines();
+    lines.find(|line| line.contains(char::is_alphanumeric))
+}
+
+/// `PASS k3fw` or `PASS for k3fw`.
+fn names(line: &str, ids: &[String]) -> bool {
+    let line = line.trim_start_matches(|c: char| !c.is_ascii_alphabetic());
+    let words = line.split(|c: char| !c.is_ascii_alphanumeric());
+    let mut near = words.filter(|word| !word.is_empty()).skip(1).take(2);
+    near.any(|word| {
+        let word = word.to_ascii_lowercase();
+        word.len() >= 4 && ids.iter().any(|id| id.starts_with(&word))
+    })
+}
+
+/// `**PASS**` or `PASS: it works`, but not `PASS src/a.test.ts`.
+fn stands_alone(line: &str) -> bool {
+    let line = line.trim_start_matches(|c: char| !c.is_ascii_alphabetic());
+    let rest = line.trim_start_matches(|c: char| c.is_ascii_uppercase());
+    let rest = rest.trim_start_matches(['*', '`', '_', ' ']);
+    rest.is_empty() || rest.starts_with([':', '.', ',', '-', '–', '—'])
+}
+
 /// Where a line begins with this heading. The same words can also stand in the
 /// middle of a sentence.
 fn heading(text: &str, name: &str) -> Option<usize> {
@@ -132,12 +161,43 @@ const HEADINGS: [&str; 2] = ["ALSO SEEN", "PERSON"];
 impl Answer {
     /// If an issue has several verdicts, the one that asks for more work counts.
     pub fn read(text: &str, ids: &[String]) -> Self {
+        Self::only(text, ids, |_, _| true)
+    }
+
+    /// The same for the check agent, which has three answers. A check that could
+    /// not be done is no pass, and it takes no objection back.
+    pub fn judge(text: &str, ids: &[String]) -> Self {
+        let first = first(text);
+        let mut judged = Self::only(text, ids, |word, line| match word {
+            // The output of a test can begin like this as well.
+            Word::Pass => names(line, ids) || (first == Some(line) && stands_alone(line)),
+            word => word.judges(),
+        });
+        let blocked = Self::blocked(text, ids);
+        judged
+            .words
+            .retain(|id, (word, _)| *word != Word::Pass || blocked.word(id).is_none());
+        judged
+    }
+
+    /// Where this agent says that it could not do its work.
+    pub fn blocked(text: &str, ids: &[String]) -> Self {
+        let first = first(text);
+        Self::only(text, ids, |word, line| {
+            word == Word::Blocked && (names(line, ids) || first == Some(line))
+        })
+    }
+
+    fn only(text: &str, ids: &[String], counts: impl Fn(Word, &str) -> bool) -> Self {
         let mut words: BTreeMap<String, (Word, String)> = BTreeMap::new();
         let lines: Vec<_> = text.lines().collect();
         for (at, line) in lines.iter().enumerate() {
             let Some((word, id, mut more)) = verdict(line, ids) else {
                 continue;
             };
+            if !counts(word, line) {
+                continue;
+            }
             if more.is_empty() {
                 // It can stand below its heading.
                 let written = |line: &&&str| line.contains(char::is_alphanumeric);
@@ -239,6 +299,9 @@ pub struct Work {
     pub tried: Option<(String, String)>,
     /// The commit that passed.
     pub passed: Option<String>,
+    /// The commits that were made to go out. The server can have one of them.
+    #[serde(default)]
+    pub sent: Vec<String>,
     pub url: Option<String>,
     /// The commit that GitHub made of it, if somebody asked.
     #[serde(default)]
@@ -288,6 +351,7 @@ impl Work {
             person: None,
             tried: None,
             passed: None,
+            sent: Vec::new(),
             url: None,
             merged: None,
             stays: false,
@@ -457,6 +521,14 @@ impl Work {
         Ok(all.lines().filter(other).collect::<Vec<_>>().join("\n"))
     }
 
+    /// What the agent that is at work says about each issue.
+    pub fn hear(&self, text: &str) -> Answer {
+        match self.stage {
+            Stage::Checking => Answer::judge(text, &self.ids),
+            _ => Answer::read(text, &self.ids),
+        }
+    }
+
     /// The files of the checked change and their new versions.
     fn versions(&self) -> Vec<(&str, &str)> {
         let change = self.checker.as_ref().and_then(|it| it.change.as_deref());
@@ -534,11 +606,12 @@ impl Work {
         Some((list, data))
     }
 
-    /// The commits of this fix, for `git log`. It can have brought in newer
-    /// ones of others.
+    /// The commits of the agent that were checked, for `git log`. Among them can
+    /// be newer ones of others.
     pub fn own(&self, project: &Project) -> Vec<String> {
         let server = format!("refs/remotes/origin/{}", self.target);
-        let mut range = vec![self.branch.clone(), format!("^{}", self.base)];
+        let last = self.passed.as_ref().unwrap_or(&self.branch);
+        let mut range = vec![last.clone(), format!("^{}", self.base)];
         if git(
             &project.root,
             &["rev-parse", "--verify", "--quiet", &server],
@@ -734,5 +807,46 @@ mod tests {
             "the-total-of-x-is-wrong"
         );
         assert_eq!(slug("—"), "issue");
+    }
+
+    #[test]
+    fn only_a_pass_is_a_pass() {
+        let ids = ["k3fw".to_owned(), "m2xd".to_owned()];
+        let word = |text| Answer::judge(text, &ids).word("k3fw");
+        for text in [
+            "BLOCKED k3fw: no database here",
+            "DONE k3fw: it works",
+            "GONE k3fw: already solved",
+            "PASS k3fw: the unit tests\nBLOCKED k3fw: the rest needs a database",
+            "FAIL k3fw: prints nothing\n\nPASS src/other.test.ts\nFAIL src/a.test.ts",
+            "UNSURE\n- PASS/FAIL table: empty\n- PASS",
+            "PASS src/other.test.ts\nFAIL src/a.test.ts",
+        ] {
+            let alone = Answer::judge(text, &ids[..1]);
+            assert_eq!(alone.word("k3fw"), None, "{text}");
+            assert_eq!(word(text), None, "{text}");
+        }
+        let only = "BLOCKED: no database\nPASS k3fw: the unit tests";
+        assert_eq!(Answer::judge(only, &ids[..1]).word("k3fw"), None);
+        assert_eq!(word("GONE k3fw is right.\nPASS k3fw: x"), Some(Word::Pass));
+        for text in [
+            "**PASS**\n\nAll good.",
+            "**PASS:** ran 9 inputs",
+            "1. PASS `k3fw`: x",
+            "PASS for K3FW",
+            // Not every line that begins like this is about the check.
+            "PASS k3fw: all states are there\n\n```\nDONE  3\nBLOCKED  2\n```",
+        ] {
+            let alone = Answer::judge(text, &ids[..1]);
+            assert_eq!(alone.word("k3fw"), Some(Word::Pass), "{text}");
+        }
+        let both = "BLOCKED k3fw: no database\nFIX k3fw: it prints nothing";
+        assert_eq!(word(both), Some(Word::Fix));
+        // One issue that was not checked is no reason to forget the other.
+        let two = Answer::judge("BLOCKED k3fw: x\nPASS m2xd: y", &ids);
+        assert_eq!(
+            (two.word("k3fw"), two.word("m2xd")),
+            (None, Some(Word::Pass))
+        );
     }
 }

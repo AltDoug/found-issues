@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 
 from sandbox import BIN, Sandbox
@@ -58,6 +59,27 @@ class Fixing(Sandbox):
         self.assertIsNone(self.ended("checker", f"PASS {ident}: ran 9 inputs"))
         self.assertIn(f"fix ship {ident}", self.fi("fix", "next", ident))
         return ident
+
+    def check(self, ident, again=False):
+        """Both agents are done with what is in the copy now, or only the second one."""
+        if not again:
+            self.ended("fixer", f"DONE {ident}: x")
+            self.fi("fix", "next", ident)
+        self.assertIsNone(self.ended("checker", f"PASS {ident}: x"))
+        self.assertIn(f"fix ship {ident}", self.fi("fix", "next", ident))
+
+    def stored(self, ident, change):
+        """As if another version had left this behind."""
+        file = self.root / f".git/found-issues/work/{ident}.json"
+        work = json.loads(file.read_text())
+        change(work)
+        file.write_text(json.dumps(work))
+
+    def published(self, ident):
+        """The branch on the server, and what it changes there."""
+        branch = f"origin/fix/prints-nothing-{ident}"
+        self.git("fetch", "-q", "origin")
+        return branch, self.git("diff", "--name-only", f"origin/main...{branch}").split()
 
     def age(self, ident):
         """As if nobody had touched it for a long time."""
@@ -184,6 +206,28 @@ class Way(Fixing):
         self.assertIn(f"verdict is missing for: {ident}", self.ended("checker", "Looks good."))
         self.assertIn("no verdict for", self.refused("fix", "next", ident))
         self.fi("fix", "next", ident, "pass", "looks good")
+
+    def test_a_check_that_was_not_done_is_no_pass(self):
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.fi("fix", "start", ident)
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        for word in ("BLOCKED", "DONE", "GONE"):
+            self.assertIn(f"verdict is missing for: {ident}", self.ended("checker", f"{word} {ident}: no database here"))
+            self.assertIn("no verdict for", self.refused("fix", "next", ident))
+            self.assertIn("use one of: pass, fix, ask", self.refused("fix", "next", ident, word.lower(), "it said so"))
+            self.assertIn("not checked yet", self.refused("fix", "ship", ident))
+        # The session can't say how it would have ended.
+        self.ended("checker", f"BLOCKED {ident}: no database here")
+        self.assertIn("said something else", self.refused("fix", "next", ident, "pass", "looks fine to me"))
+        # A line of a test is no verdict.
+        self.ended("checker", f"FAIL {ident}: prints nothing\n\nPASS src/other.test.ts\nFAIL src/a.test.ts")
+        self.assertIn("no verdict for", self.refused("fix", "next", ident))
+        # What could not be tried takes no objection back.
+        self.ended("checker", f"FIX {ident}: still prints nothing\nBLOCKED {ident}: no database for the rest")
+        self.assertIn("The check agent objected.", self.fi("fix", "next", ident))
 
     def test_already_solved_and_only_the_user_knows(self):
         gone, choice = self.log("src/a.py:3 — crashes"), self.log("src/b.py:3 — the price is old")
@@ -1186,10 +1230,208 @@ class Shipping(Fixing):
         self.fi("fix", "ship", ident)
         branch = f"origin/fix/prints-nothing-{ident}"
         self.git("merge-base", "--is-ancestor", theirs, branch)
-        self.assertEqual(f"Close {ident} in the list of issues\nBring in 41\nPrint the total for ann\n",
+        self.assertEqual(f"Close {ident} in the list of issues\nPrint the total for ann\n",
                          self.git("log", "--topo-order", "--format=%s", f"main..{branch}"))
+        self.assertEqual("docs/found-issues.md\nsrc/a.py\n", self.git("diff", "--name-only", f"main...{branch}"))
         (args, _), = self.calls("pr create")
         self.assertEqual("Print the total for ann", args[args.index("--title") + 1])
+
+    def test_what_came_and_went_is_not_published(self):
+        """The check agent saw only what is left at the end."""
+        self.github()
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        copy = self.copy(ident)
+        (copy / "notes.txt").write_text("something private\n")
+        self.work(ident, "Print the total")
+        blob = self.git("rev-parse", "HEAD:notes.txt", cwd=copy).strip()
+        (copy / "notes.txt").unlink()
+        self.commit("Remove my notes", cwd=copy)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: x")
+        self.fi("fix", "next", ident)
+        self.fi("fix", "ship", ident)
+        server = self.base / "server.git"
+        self.assertNotEqual(0, self.run_in(server, "git", "cat-file", "-e", blob).returncode)
+        self.assertEqual("", self.git("log", "--all", "--format=%h", "--", "notes.txt", cwd=server))
+        self.assertIn("line three", self.git("show", f"fix/prints-nothing-{ident}:src/a.py", cwd=server))
+
+    def test_what_was_taken_out_after_a_refusal_never_goes_out(self):
+        self.github()
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        self.work(ident, text="something private")
+        blob = self.git("rev-parse", "HEAD:src/a.py", cwd=self.copy(ident)).strip()
+        self.check(ident)
+        server = self.base / "server.git"
+        hook = server / "hooks/pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.refused("fix", "ship", ident)
+        hook.unlink()
+        self.work(ident, text="something else")
+        self.assertIn("not the change that was checked", self.refused("fix", "ship", ident))
+        self.fi("fix", "next", ident)
+        self.check(ident, again=True)
+        self.fi("fix", "ship", ident)
+        self.assertNotEqual(0, self.run_in(server, "git", "cat-file", "-e", blob).returncode)
+
+    def test_an_agent_that_starts_over_undoes_nothing(self):
+        self.github()
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        copy = self.copy(ident)
+        base = self.git("rev-parse", "HEAD", cwd=copy).strip()
+        self.work(ident)
+        (self.root / "src/b.py").write_text("theirs\n")
+        self.commit("Theirs")
+        self.push()
+        self.git("merge", "-q", "--no-edit", "main", cwd=copy)
+        self.check(ident)
+        self.answer(pr_create=None)
+        self.refused("fix", "ship", ident)
+        self.git("reset", "-q", "--hard", base, cwd=copy)
+        self.work(ident, text="another way")
+        self.assertIn("not the change that was checked", self.refused("fix", "ship", ident))
+        self.fi("fix", "next", ident)
+        self.check(ident, again=True)
+        self.refused("fix", "ship", ident)
+        branch, files = self.published(ident)
+        self.assertEqual(["docs/found-issues.md", "src/a.py"], files)
+        self.assertIn("another way", self.git("show", f"{branch}:src/a.py"))
+
+    def test_newer_work_in_a_fix_waits_for_a_person(self):
+        """The change can undo something of others there, and the check agent can't see it."""
+        self.github(**{"repos/o/r/branches/main": self.CHECKS})
+        self.fi("settings", "auto-merge", "on")
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        (self.root / "src/b.py").write_text("theirs\n")
+        self.commit("Theirs")
+        self.push()
+        self.git("merge", "-q", "--no-edit", "-s", "ours", "main", cwd=self.copy(ident))
+        self.work(ident)
+        self.check(ident)
+        self.assertIn("has brought newer work of others into it", self.fi("fix", "ship", ident))
+        self.assertEqual([], self.calls("pr merge"))
+
+    def test_a_branch_that_is_there_already(self):
+        """The project publishes every branch by itself, or an older version got this far."""
+        self.github()
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        copy, name = self.copy(ident), f"fix/prints-nothing-{ident}"
+        self.work(ident, "First", text="one")
+        self.git("push", "-q", "origin", name, cwd=copy)
+        self.work(ident, "Second", text="two")
+        self.check(ident)
+        self.answer(pr_create=None)
+        self.assertIn("404", self.refused("fix", "ship", ident))
+        branch, files = self.published(ident)
+        self.assertEqual(["docs/found-issues.md", "src/a.py"], files)
+        self.assertEqual(3, len(self.git("log", "--format=%h", f"main..{branch}").split()))
+        self.assertIn("two", self.git("show", f"{branch}:src/a.py"))
+
+    def test_the_commit_of_somebody_else_is_never_replaced(self):
+        """Also if the agent had it in its copy and went back."""
+        self.github()
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        copy, name = self.copy(ident), f"fix/prints-nothing-{ident}"
+        self.work(ident)
+        mine = self.git("rev-parse", "HEAD", cwd=copy).strip()
+        theirs = self.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Theirs", cwd=copy).strip()
+        self.git("push", "-q", "origin", f"{theirs}:refs/heads/{name}")
+        self.git("merge", "-q", "--ff-only", theirs, cwd=copy)
+        self.git("reset", "-q", "--hard", mine, cwd=copy)
+        self.check(ident)
+        for _ in range(2):
+            said = self.refused("fix", "ship", ident)
+            self.assertIn(f"The branch {name} is on the server already", said)
+            self.assertIn("Nothing is lost", said)
+            self.assertEqual(theirs, self.git("rev-parse", name, cwd=self.base / "server.git").strip())
+
+    def test_an_older_version_let_it_pass(self):
+        self.github(**{"repos/o/r/branches/main": self.CHECKS})
+        self.fi("settings", "auto-merge", "on")
+        ident = self.passed()
+
+        def blocked(work):
+            words = work["checker"]["words"]
+            work["checker"]["words"] = {key: ["blocked", "no database"] for key in words}
+        self.stored(ident, blocked)
+        self.assertIn("not the change that was checked", self.refused("fix", "ship", ident))
+        self.assertFalse((self.bin / "calls").exists())
+        self.assertIn("no verdict for", self.refused("fix", "next", ident))
+        self.assertIsNone(self.ended("checker", f"PASS {ident}: x"))
+        self.fi("fix", "next", ident)
+        self.assertIn("GitHub merges it", self.fi("fix", "ship", ident))
+
+    def test_a_long_history_fits(self):
+        self.github()
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.push()
+        self.fi("fix", "start", ident)
+        self.work(ident, "Print the total")
+        (self.base / "text").write_text("Print more\n\n" + "a long story\n" * 200_000)
+        (self.copy(ident) / "src/b.py").write_text("more\n")
+        self.git("commit", "-qaF", self.base / "text", cwd=self.copy(ident))
+        self.check(ident)
+        self.fi("fix", "ship", ident)
+        branch, _ = self.published(ident)
+        said = self.git("log", "-1", "--format=%B", f"{branch}~1")
+        self.assertTrue(said.startswith("Print the total\n\nPrint more\n"), said[:100])
+        self.assertLess(len(said), 4000)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no such names")
+    def test_an_unusual_name_is_still_a_workflow(self):
+        self.github(**{"repos/o/r/branches/main": self.CHECKS})
+        self.fi("settings", "auto-merge", "on")
+        for number, name in enumerate(('a"b.yml', "a\\b.yml", "a\tb.yml")):
+            ident = self.log(f"src/a.py:{number + 3} — prints nothing {number}")
+            self.commit("list")
+            self.push()
+            self.fi("fix", "start", ident)
+            path = self.copy(ident) / ".github/workflows" / name
+            path.parent.mkdir(parents=True)
+            path.write_text("on: push\n")
+            self.commit("Add a workflow", cwd=self.copy(ident))
+            self.check(ident)
+            self.assertIn("it changes .github/workflows/a", self.fi("fix", "ship", ident))
+        self.assertEqual([], self.calls("pr merge"))
+
+    def test_a_change_after_the_push_replaces_what_is_there(self):
+        self.github()
+        ident = self.passed()
+        self.answer(pr_create=None)
+        self.assertIn("404", self.refused("fix", "ship", ident))
+        branch = f"origin/fix/prints-nothing-{ident}"
+        first = self.git("rev-parse", branch).strip()
+        self.work(ident, "Print it twice", text="twice")
+        self.assertIn("not the change that was checked", self.refused("fix", "ship", ident))
+        self.fi("fix", "next", ident)
+        self.ended("checker", f"PASS {ident}: x")
+        self.fi("fix", "next", ident)
+        self.answer(pr_create=URL)
+        self.assertIn(URL, self.fi("fix", "ship", ident))
+        self.assertNotEqual(first, self.git("rev-parse", branch).strip())
+        self.assertEqual(2, len(self.git("log", "--format=%h", f"main..{branch}").split()))
+        self.assertIn("twice", self.git("show", f"{branch}:src/a.py"))
+        self.assertIn("- [fixed]", self.server_list(f"fix/prints-nothing-{ident}"))
 
     def test_a_list_that_is_not_there_yet_is_not_added(self):
         self.github()
@@ -1376,9 +1618,12 @@ class Shipping(Fixing):
         hook.unlink()
         self.answer(pr_create=None)
         self.assertIn("404", self.refused("fix", "ship", ident))
+        branch = f"fix/prints-nothing-{ident}"
+        before = self.git("rev-parse", f"origin/{branch}")
+        time.sleep(1.1)
         self.answer(pr_list=URL)
         self.assertIn(URL, self.fi("fix", "ship", ident))
-        branch = f"fix/prints-nothing-{ident}"
+        self.assertEqual(before, self.git("rev-parse", f"origin/{branch}"))
         self.assertEqual(2, len(self.git("log", "--format=%s", f"main..origin/{branch}").splitlines()))
 
     def test_a_look_at_the_branch_of_a_fix_does_not_end_it(self):
@@ -1478,15 +1723,15 @@ class Shipping(Fixing):
         self.fi("fix", "next", ident)
         self.ended("checker", f"PASS {ident}: x")
         self.fi("fix", "next", ident)
-        before = self.git("log", "--format=%an %ae %aI", f"fix/prints-nothing-{ident}")
         self.fi("fix", "ship", ident)
         branch = f"origin/fix/prints-nothing-{ident}"
         said = self.git("log", "--format=%B", f"origin/main..{branch}")
         for wrong in (str(self.base), key, "#12", "@ann"):
             self.assertNotIn(wrong, said)
         self.assertIn("Tried in .\n", said)
-        self.assertEqual(4, len(self.git("log", "--format=%h", f"origin/main..{branch}").split()))
-        self.assertIn(before, self.git("log", "--format=%an %ae %aI", branch))
+        for text in ("Print the total\n", "Print more\n", "Print all\n"):
+            self.assertIn(text, said)
+        self.assertEqual(2, len(self.git("log", "--format=%h", f"origin/main..{branch}").split()))
         self.assertIn("three", self.git("show", f"{branch}:src/a.py"))
 
     def test_the_list_that_goes_out_is_the_one_that_was_there(self):

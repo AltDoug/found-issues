@@ -11,9 +11,9 @@ sources:
   - src/hook.rs
   - agents/
   - skills/fix.md
-proven: 2026-12-24
-proven-hash: b497d2ca30d1
-proven-sources: 449f23f9adcb
+proven: 2026-12-25
+proven-hash: 73ba073e5655
+proven-sources: 4b271e878286
 ---
 
 ## What it is
@@ -72,6 +72,13 @@ found "fix ship $ID" || true
 $F rc "$SB" 2
 found "fix next $ID"
 $F has "$SB" 'found-issues:checker'
+# A check that was not done, or the line of a test, is no pass.
+for said in "BLOCKED $ID: no database here" "FAIL $ID: it prints nothing. PASS src/other.test.ts"; do
+  ended checker "$said"
+  $F has "$SB" 'Your verdict is missing'
+  found "fix ship $ID" || true
+  $F rc "$SB" 2
+done
 ended checker "PASS $ID: tried 3 inputs"
 found "fix next $ID"
 $F has "$SB" "fix ship $ID"

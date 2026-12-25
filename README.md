@@ -211,7 +211,7 @@ program works in any terminal.
 - **The two helper agents** belong to your session and use its plan or account.
 
 GitHub builds the program from this source, and you can check that:
-`gh attestation verify found-issues-4.2.0.zip --repo AltDoug/found-issues`.
+`gh attestation verify found-issues-4.2.1.zip --repo AltDoug/found-issues`.
 
 ## Update and remove
 

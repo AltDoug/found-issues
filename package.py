@@ -59,7 +59,8 @@ def manifests():
                                             "logo": "assets/icon.png"},
         "hooks/hooks.json": {"hooks": claude_hooks()},
         "hooks/codex.json": {"hooks": codex_hooks()},
-        # Antigravity reads this place.
+        # Antigravity reads this place, and starts the command in the folder that holds this file,
+        # never in the project (tried with 1.6.4 and a project that has its own bin/found-issues).
         "hooks.json": {"found-issues": {"SessionStart": [
             {"type": "command", "command": "./bin/found-issues hook agy", "timeout": 5}]}},
     }

@@ -13,6 +13,7 @@ use crate::pulls::Pulls;
 use crate::settings::Settings;
 use crate::work::{self, Answer, Stage, Word, Work};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 use std::process::Command;
@@ -60,13 +61,12 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
     // Others may have merged something since the start.
     let args = ["fetch", "--quiet", "origin", &work.target];
     let _ = git_far(&project.root, &args, Duration::from_secs(30));
-    close_in_branch(&project, &mut work)?;
     // An agent that still runs can have added something. Exactly this goes out.
-    let head = clean_messages(&project, &work)?;
+    let there = there(&project, &work);
+    let fix = one_commit(&project, &work, there.as_deref())?;
+    let head = close_in_branch(&project, &mut work, fix)?;
     checked(&project, &mut work, &head, &next)?;
-    let refs = format!("{head}:refs/heads/{}", work.branch);
-    let args = ["push", "--quiet", "origin", &refs];
-    git_far(&project.root, &args, PATIENCE).map_err(|e| {
+    push(&project, &mut work, &head, there.as_deref()).map_err(|e| {
         io::Error::other(format!(
             "{e}\nNothing is lost. When this is solved, run it again: {} fix ship {}",
             me(),
@@ -100,10 +100,48 @@ pub fn ship(id: &str, apply: bool) -> io::Result<String> {
     Ok(said.join("\n"))
 }
 
-/// Refuse everything but the change that was checked.
+/// The commit that the branch of this fix has on the server: from an earlier
+/// try, or because the project publishes every branch by itself.
+fn there(project: &Project, work: &Work) -> Option<String> {
+    let name = format!("refs/heads/{}", work.branch);
+    let args = ["ls-remote", "origin", &name];
+    let said = git_far(&project.root, &args, Duration::from_secs(30)).ok()?;
+    let there = said.lines().find_map(|line| line.strip_suffix(&name));
+    there.map(|there| there.trim_end().to_owned())
+}
+
+/// Only a commit that was made here is ever replaced on the server.
+fn push(project: &Project, work: &mut Work, head: &str, there: Option<&str>) -> io::Result<()> {
+    let name = format!("refs/heads/{}", work.branch);
+    let made = there.filter(|there| work.sent.iter().any(|sent| sent == there));
+    let lease = made.map(|made| format!("--force-with-lease={name}:{made}"));
+    let refs = format!("{head}:{name}");
+    let mut args = vec!["push", "--quiet"];
+    args.extend(lease.as_deref());
+    args.extend(["origin", &refs]);
+    // An interrupted push can have arrived.
+    work.sent.push(head.to_owned());
+    work.save(project)?;
+    let pushed = git_far(&project.root, &args, PATIENCE);
+    pushed.map(drop).map_err(|e| match there {
+        Some(_) => io::Error::other(format!(
+            "{e}\nThe branch {} is on the server already. If the server refuses to change it, ask the user whether it can be deleted there",
+            work.branch
+        )),
+        None => e,
+    })
+}
+
+/// Refuse everything but the change that was checked and passed.
 fn checked(project: &Project, work: &mut Work, head: &str, next: &str) -> io::Result<()> {
-    let seen = work.checker.as_ref().and_then(|c| c.change.as_deref());
-    if seen == Some(&work.change(project, head)?) {
+    let change = work.change(project, head)?;
+    let seen = work.checker.as_ref();
+    let seen = seen.filter(|seen| seen.change.as_ref() == Some(&change));
+    let passed = |seen: &Answer| {
+        let mut ids = work.ids.iter();
+        ids.all(|id| seen.word(id) == Some(Word::Pass))
+    };
+    if seen.is_some_and(passed) {
         return Ok(());
     }
     work.stage = Stage::Checking;
@@ -149,7 +187,8 @@ fn merge_here(project: &Project, work: &Work) -> io::Result<String> {
         )));
     }
     let tree = work.passed.as_deref().unwrap_or(&work.branch).to_owned() + "^{tree}";
-    let one = git::commit(root, &tree, &[&work.base], &messages(project, work)?, "")?;
+    let text = messages(project, work)?;
+    let one = git::commit(root, &tree, &[&work.base], &text)?;
     // The same change can be here already.
     let args = ["cherry-pick", "--keep-redundant-commits", &one];
     if let Err(e) = git_far(root, &args, PATIENCE) {
@@ -208,9 +247,9 @@ fn others(project: &Project, work: &Work, last: &str) -> Vec<(String, Vec<String
 ///
 /// Two pull requests that change neighbours in the list collide there, although
 /// both fixes are fine. Then the entry of the later one doesn't travel.
-fn close_in_branch(project: &Project, work: &mut Work) -> io::Result<()> {
+fn close_in_branch(project: &Project, work: &mut Work, fix: String) -> io::Result<String> {
     let Some((list, before)) = work.travels(project) else {
-        return Ok(());
+        return Ok(fix);
     };
     let list = list.to_owned();
     let mut data = before.clone();
@@ -219,20 +258,16 @@ fn close_in_branch(project: &Project, work: &mut Work) -> io::Result<()> {
     }
     let (root, scratch) = (&project.root, work.scratch(project)?);
     let with =
-        |data: &str, text: &str| git::with(root, &work.branch, (&list, data), text, &scratch);
-    let mut last = with(
-        &data,
-        &format!("Close {} in the list of issues", work.all()),
-    )?;
+        |on: &str, data: &str, text: &str| git::with(root, on, (&list, data), text, &scratch);
+    let text = format!("Close {} in the list of issues", work.all());
+    let mut last = with(&fix, &data, &text)?;
     let mut others = others(project, work, &last).into_iter();
     let stays = others.any(|(_, files)| files.contains(&list));
     if stays {
-        last = with(&before, "Leave the list of issues as it was")?;
+        last = with(&fix, &before, "Leave the list of issues as it was")?;
     }
-    let name = format!("refs/heads/{}", work.branch);
-    git(root, &["update-ref", &name, &last])?;
     work.stays = stays;
-    work.save(project)
+    Ok(last)
 }
 
 /// The entry goes with the pull request. This branch doesn't need its own
@@ -411,6 +446,10 @@ impl Repo {
         if let Some(why) = why.map_err(|e| e.to_string())? {
             return Err(why);
         }
+        // The check agent can't see if that undoes something of theirs.
+        if !below(project, work, None).is_ok_and(|below| below == [work.base.as_str()]) {
+            return Err("the agent has brought newer work of others into it".into());
+        }
         if !self.has_checks(project, &work.target) {
             return Err(format!(
                 "GitHub requires no check for changes to {}",
@@ -569,7 +608,7 @@ fn title(project: &Project, work: &Work) -> io::Result<String> {
         1 => String::new(),
         n => format!(" (and {} more)", n - 1),
     };
-    Ok(public(subject, project, work).replace('\n', " ") + &more)
+    Ok(message(subject, project, work).replace('\n', " ") + &more)
 }
 
 fn body(project: &Project, work: &Work) -> String {
@@ -606,6 +645,11 @@ fn body(project: &Project, work: &Work) -> String {
 /// issue that closes by accident.
 fn public(text: &str, project: &Project, work: &Work) -> String {
     harmless(text, project, work, quiet)
+}
+
+/// The same where a sign to hide behind would be seen: in a title or a commit.
+fn message(text: &str, project: &Project, work: &Work) -> String {
+    harmless(text, project, work, |line| calling(line, None))
 }
 
 fn harmless(text: &str, project: &Project, work: &Work, quiet: fn(&str) -> String) -> String {
@@ -645,40 +689,43 @@ fn messages(project: &Project, work: &Work) -> io::Result<String> {
     })
 }
 
-/// The messages of the commits go out as well. The change stays the same.
-/// Says which commit is the last one.
-fn clean_messages(project: &Project, work: &Work) -> io::Result<String> {
-    let mut args = vec!["rev-list", "--reverse", "--topo-order"];
+/// What the fix is based on: the commit it started from, or newer work of others
+/// that the agent has brought in.
+fn below(project: &Project, work: &Work, there: Option<&str>) -> io::Result<Vec<String>> {
+    let mut args = vec!["rev-list", "--parents"];
     let own = work.own(project);
     args.extend(own.iter().map(String::as_str));
-    let commits = git(&project.root, &args)?;
-    let mut new: Vec<(&str, String)> = Vec::new();
-    for commit in commits.lines() {
-        let show = |format| git(&project.root, &["show", "--no-patch", format, commit]);
-        let old = show("--format=%B")?;
-        let text = harmless(&old, project, work, |line| calling(line, None));
-        let parents = show("--format=%P")?;
-        let known = |parent: &str| new.iter().find(|(old, _)| *old == parent);
-        if text == clean_lines(&old).trim_end() && !parents.split(' ').any(|p| known(p).is_some()) {
-            continue;
-        }
-        let parents = parents.split_whitespace();
-        let parents: Vec<_> = parents
-            .map(|parent| known(parent).map_or(parent, |(_, new)| new))
-            .collect();
-        let who = show("--format=%an%n%ae%n%aI")?;
-        let made = git::commit(&project.root, &show("--format=%T")?, &parents, &text, &who)?;
-        new.push((commit, made));
+    let said = git(&project.root, &args)?;
+    let family: Vec<Vec<&str>> = said.lines().map(|line| line.split(' ').collect()).collect();
+    let ours: HashSet<&str> = family.iter().map(|line| line[0]).collect();
+    let parents = family.iter().flat_map(|line| &line[1..]);
+    let mut args = vec!["merge-base", "--independent", &work.base];
+    args.extend(parents.filter(|parent| !ours.contains(*parent)));
+    args.extend(there);
+    let below = git(&project.root, &args)?;
+    Ok(below.lines().map(str::to_owned).collect())
+}
+
+/// The check agent saw what changes from the start to the end. A file that came
+/// and went in between was seen by nobody, so only this goes out, as one commit
+/// on top of what others have.
+fn one_commit(project: &Project, work: &Work, there: Option<&str>) -> io::Result<String> {
+    let root = &project.root;
+    let passed = work.passed.as_deref().unwrap_or(&work.branch);
+    let change = work.change(project, passed)?;
+    let same = |sent: &&String| work.change(project, sent).is_ok_and(|it| it == change);
+    if let Some(sent) = work.sent.last().filter(same) {
+        return Ok(sent.clone());
     }
-    let Some((old, last)) = new.last() else {
-        return match commits.lines().last() {
-            Some(last) => Ok(last.into()),
-            None => work.head(project),
-        };
+    // What the agent has published itself is known there, and stays.
+    let part = |there: &&str| {
+        let args = ["merge-base", "--is-ancestor", there, &work.branch];
+        git(root, &args).is_ok()
     };
-    let name = format!("refs/heads/{}", work.branch);
-    git(&project.root, &["update-ref", &name, last, old])?;
-    Ok(last.clone())
+    let below = below(project, work, there.filter(part))?;
+    let below: Vec<_> = below.iter().map(String::as_str).collect();
+    let text = message(&messages(project, work)?, project, work);
+    git::commit(root, &format!("{passed}^{{tree}}"), &below, &text)
 }
 
 /// `@name` would send somebody a message, and "fixes #12" would close an issue.

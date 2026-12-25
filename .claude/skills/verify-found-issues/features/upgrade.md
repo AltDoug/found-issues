@@ -5,9 +5,9 @@ sources:
   - src/show.rs
   - src/main.rs
   - src/hook.rs
-proven: 2026-12-24
+proven: 2026-12-25
 proven-hash: a26fe42f88a0
-proven-sources: 4ccdb5ff144c
+proven-sources: 73d8072f5ff7
 ---
 
 ## What it is

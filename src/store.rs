@@ -125,12 +125,18 @@ fn create(path: &Path, first: &str) -> io::Result<()> {
         fs::create_dir_all(folder)?;
     }
     // Two first writers can meet here. The loser uses the winner's file.
-    let spare = spare(path);
-    let made = fs::write(&spare, first).and_then(|()| fs::hard_link(&spare, path));
-    let _ = fs::remove_file(&spare);
-    match made {
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        // No hard links here, for example on a USB stick.
+    let made = || {
+        let spare = spare(path);
+        // Whatever has this name already, also a link, belongs to somebody else.
+        let mut file = File::create_new(&spare)?;
+        let made = file.write_all(first.as_bytes());
+        drop(file);
+        let made = made.and_then(|()| fs::hard_link(&spare, path));
+        let _ = fs::remove_file(&spare);
+        made
+    };
+    match made() {
+        // No spare file, or no hard links here, for example on a USB stick.
         Err(_) => match OpenOptions::new().write(true).create_new(true).open(path) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
             file => file?.write_all(first.as_bytes()),
@@ -299,5 +305,21 @@ pub mod tests {
         fs::set_permissions(&target, fs::Permissions::from_mode(0o440)).unwrap();
         assert!(update(&target, "", |_| Ok(("x".into(), ()))).is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_is_never_written_through_a_link() {
+        let folder = Folder::new();
+        let (path, other) = (folder.0.join("list.md"), folder.0.join("other"));
+        fs::write(&other, "private").unwrap();
+        for n in 0..500 {
+            let name = format!(".list.md.{}-{n}.tmp", std::process::id());
+            std::os::unix::fs::symlink(&other, folder.0.join(name)).unwrap();
+        }
+        drop(lock(&path, "first").unwrap());
+        assert_eq!(fs::read_to_string(&other).unwrap(), "private");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "first");
+        assert_eq!(folder.names().len(), 502);
     }
 }
