@@ -1,31 +1,34 @@
 <!doctype html>
-<!-- The card that a link to this project shows, 1280 x 640. story.py takes the picture. -->
+<!-- The card that a link to this project shows, 1280 x 640. draw.py takes the picture. -->
 <html lang="en"><meta charset="utf-8"><title>Found Issues</title>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=block" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@500;600&family=Geist+Mono:wght@500&display=block" rel="stylesheet">
 <style>
 * { box-sizing:border-box; margin:0 }
-#card { width:1280px; height:640px; padding:56px 72px; background:#1e1e2e; color:#f1eef8; font:400 26px/1.4 Geist,sans-serif; -webkit-font-smoothing:antialiased;
-  display:grid; grid-template-columns:560px 1fr; gap:0 64px; align-items:center }
-img { display:block; height:62px; margin:0 0 40px -4px }
-h1 { font:600 50px/1.14 Geist; letter-spacing:-.028em }
-h1 b { display:block; margin-top:14px; font-weight:600; color:#a6e3a1 }
-p { color:#a5a2bd; margin-top:26px; font-size:24px; white-space:nowrap }
-.box { position:relative; padding:34px 46px }
-.box::before, .box::after { content:""; position:absolute; top:0; bottom:0; width:34px; border:13px solid #f28cb1 }
-.box::before { left:0; border-right:0 } .box::after { right:0; border-left:0 }
-svg { display:block; width:100%; overflow:visible }
+#card { position:relative; overflow:hidden; width:1280px; height:640px; background:#e5e5e5; color:#1d1d1f; font-family:Geist,sans-serif; -webkit-font-smoothing:antialiased }
+.say { position:absolute; left:72px; top:126px }
+.name { display:flex; align-items:center; gap:14px; font-weight:600; font-size:38px; letter-spacing:-.035em } .name img { height:50px; margin-left:-7px }
+h1 { font-weight:600; font-size:62px; line-height:1.04; letter-spacing:-.05em; margin:32px 0 30px }
+.for { font-weight:500; font-size:25px; line-height:1.35; letter-spacing:-.02em; color:#6e6e73 }
+.laptop { position:absolute; left:520px; top:92px; width:708px } .laptop img { position:relative; display:block; width:100% }
+.laptop::before { content:""; position:absolute; left:40px; right:40px; bottom:-9px; height:14px; border-radius:50%; background:#000; opacity:.34; filter:blur(8px) }
+.screen { position:absolute; left:67.3px; top:18.1px; width:574.4px; height:364.2px; background:#14141b }
+svg { display:block; width:100%; height:100% }
+.row { position:absolute; left:26px; right:26px; bottom:15px; border-top:1px solid #34334a; padding-top:12px; font:500 21px/1.3 "Geist Mono",monospace; letter-spacing:-.03em; color:#eceaf3; white-space:pre }
+.row b { font-weight:500; color:#f28cb1 } .row i { font-style:normal; color:#a6e3a1 } .row svg { display:inline; width:14px; height:15px; margin-right:9px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round }
 </style>
 <body><div id="card">
-<div><img src="logo-lockup-dark.png" alt=""><h1>Your coding agent finds bugs and forgets them. <b>Found Issues fixes them.</b></h1>
-<p>For Claude Code, Codex and Antigravity</p></div>
-<div class="box"><svg viewBox="0 0 400 380"></svg></div>
+<div class="say"><div class="name"><img src="logo-mark-ink.svg" alt="">Found Issues</div><h1>A to-do list for<br>the bugs your<br>agent finds.</h1><p class="for">For Claude Code, Codex<br>and Antigravity</p></div>
+<div class="laptop"><img src="../readme/laptop.webp" alt=""><div class="screen"><svg id="bugs"></svg><p class="row"><b>Found Issues</b>  <i><svg viewBox="0 0 9 10"><path d="M1 5.4l2.5 3L8 1.2"/></svg><span id="fixed"></span> fixed</i>  <span id="open"></span> open</p></div></div>
 </div>
 <script>
-const bug = `<path d="M45 23Q41 14 34 10M55 23Q59 14 66 10M32 49L19 42M31 60H16M33 71L20 80M68 49L81 42M69 60H84M67 71L80 80" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="50" cy="29" r="10.5" fill="currentColor"/><ellipse cx="50" cy="59" rx="19.5" ry="23.5" fill="currentColor"/><path d="M50 40V82" stroke="#1e1e2e" stroke-width="3.6"/>`;
-let all = "";
-for (let row = 0; row < 6; row++) for (let column = 0; column < 6; column++) {
-  const solved = column + row * 0.6 < 4.4;
-  all += `<g color="${solved ? "#a6e3a1" : "#f28cb1"}" transform="translate(${35 + column * 66} ${32 + row * 63}) scale(.6) translate(-50 -48)">${bug}</g>`;
+const bug = `<path d="M45 23Q41 14 34 10M55 23Q59 14 66 10M32 49L19 42M31 60H16M33 71L20 80M68 49L81 42M69 60H84M67 71L80 80" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="50" cy="29" r="10.5" fill="currentColor"/><ellipse cx="50" cy="59" rx="19.5" ry="23.5" fill="currentColor"/><path d="M50 40V82" stroke="#14141b" stroke-width="3.6"/>`;
+let all = "", fixed = 0;
+for (let row = 0; row < 6; row++) for (let column = 0; column < 10; column++) {
+  const solved = column + row * 0.6 < 8;
+  fixed += solved;
+  all += `<g color="${solved ? "#a6e3a1" : "#f28cb1"}" transform="translate(${24 + 52.64 * (column + 0.5)} ${20 + 46 * (row + 0.5)}) scale(.462) translate(-50 -48)">${bug}</g>`;
 }
-document.querySelector("svg").innerHTML = all;
+document.getElementById("bugs").innerHTML = all;
+document.getElementById("fixed").textContent = fixed;
+document.getElementById("open").textContent = 60 - fixed;
 </script></html>
