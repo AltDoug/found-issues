@@ -681,7 +681,7 @@ class OnAntigravity(Fixing):
             self.fi("settings", "fix-model", value)
             self.assertEqual(model, self.order(self.fi("fix", "start", ident))[0])
             self.fi("fix", "stop", ident)
-        for value in ("gpt-6.2-sol", "neon max", "neon 3", "inherit high", "", "high"):
+        for value in ("gpt-6.2-sol", "neon max", "neon 3", "inherit high", "auto high", "", "high"):
             self.refused("settings", "fix-model", value)
         # Each host keeps its own.
         del self.env["ANTIGRAVITY_AGENT"]
@@ -722,8 +722,8 @@ class OnAntigravity(Fixing):
         self.assertIsNone(self.report(f"fixer {ident}", f"DONE {ident}: it prints"))
         if fixer:
             self.assertIsNone(self.report(f"fixer {ident}", fixer))
-        prompt = self.order(self.fi("fix", "next", ident))[1]
-        self.start(change(prompt), f"checker {ident}", kind)
+        self.prompt = self.order(self.fi("fix", "next", ident))[1]
+        self.start(change(self.prompt), f"checker {ident}", kind)
         verdict(ident, f"checker {ident}")
         return ident
 
@@ -788,6 +788,59 @@ class OnAntigravity(Fixing):
             self.assertIsNone(self.report("another", f"PASS {ident}: fine"))
         ident = self.checked(verdict)
         self.assertIn("an empty file", self.fi("fix", "next", ident))
+
+    def test_an_objection_after_the_report_reaches_a_person(self):
+        self.github(**{"repos/o/r/branches/main": self.CHECKS})
+        self.fi("settings", "auto-merge", "on")
+
+        def passed(ident, helper):
+            self.assertIsNone(self.report(helper, f"PASS {ident}: ran 9 inputs"))
+
+        def fixer_objects(ident, helper):
+            self.assertIsNone(self.report(f"fixer {ident}", f"ASK {ident}: should a negative total print 0?"))
+            self.assertIn("no verdict", self.refused("fix", "next", ident))
+            passed(ident, helper)
+
+        def two(ident, helper):
+            """The session started a second check agent with the same order."""
+            self.start(self.prompt, "second")
+            passed(ident, "second")
+            self.assertIsNone(self.report(helper, f"FIX {ident}: an empty file breaks it"))
+
+        for name, verdict, late, why in (
+                ("fix", passed, "FIX {}: an empty file breaks it", "an empty file"),
+                ("person", passed, "PERSON: customers are billed", "customers are billed"),
+                ("the fix agent", fixer_objects, "", "a negative total"),
+                ("two of them", two, "", "an empty file"),
+                ("praise", passed, "One more thing: well done.", None)):
+            with self.subTest(name):
+                ident = self.checked(verdict)
+                self.fi("fix", "next", ident)
+                if late:
+                    self.assertIsNone(self.report(f"checker {ident}", late.format(ident)))
+                self.assertIn(why or "GitHub merges it", self.fi("fix", "ship", ident))
+        self.assertEqual(1, len(self.calls("pr merge")))
+
+    def test_the_session_can_ask_how_far_it_is(self):
+        def verdict(ident, helper):
+            self.assertIsNone(self.report("main", "How far are you?", to=helper))
+            self.assertIn("verdict is missing", self.report(helper, "Still running the tests."))
+            self.assertIsNone(self.report(helper, f"FIX {ident}: an empty file breaks it"))
+            self.assertIsNone(self.report(helper, "That was all."))
+        self.assertIn("an empty file", self.fi("fix", "next", self.checked(verdict)))
+
+    def test_a_fix_without_its_branch_does_not_stop_the_others(self):
+        # The program reads them in the order of their IDs.
+        for file in "abcde":
+            (self.root / f"src/{file}.py").write_text("one\ntwo\nthree\n")
+            one = self.log(f"src/{file}.py:3 — prints nothing")
+            self.commit("list")
+            self.fi("fix", "start", one)
+            branch, = [it for it in (self.root / ".git/refs/heads").rglob("*") if one in it.name]
+            branch.unlink()
+        ident = self.checked(lambda ident, helper: self.report(helper, f"PASS {ident}: ran 9 inputs"))
+        work = json.loads((self.root / f".git/found-issues/work/{ident}.json").read_text())
+        self.assertTrue(work["checker"]["witnessed"])
 
     def test_a_late_word_of_the_check_agent_is_no_report_on_the_fix(self):
         self.github()

@@ -105,7 +105,7 @@ def antigravity_hooks():
         return [{"type": "command", "command": command, "timeout": timeout}]
     return {
         "SessionStart": start(),
-        # A subagent answers with a message. That is the only sign of its end.
+        # A subagent reports with a message, and the session goes on before the subagent ends.
         "PreToolUse": [{"matcher": "^send_message$", "hooks": start(20)}],
         "PostToolUse": [{"matcher": "^(run_command|invoke_subagent)$", "hooks": start()}],
     }

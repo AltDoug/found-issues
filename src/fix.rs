@@ -560,7 +560,7 @@ impl Step<'_> {
         git_far(root, &args, Duration::from_secs(300))?;
         self.work.stage = Stage::Checking;
         self.work.checker = None;
-        self.work.helper = None;
+        self.work.next_helper(None);
         self.work.save(self.project)?;
         self.lines
             .push(brief::checker(&self.work, &self.settings, changed));
@@ -630,7 +630,7 @@ impl Step<'_> {
             self.work.round += 1;
             self.work.stage = Stage::Fixing;
             self.work.fixer = None;
-            self.work.helper = None;
+            self.work.next_helper(None);
             self.work.save(self.project)?;
             self.lines.push("The check agent objected.".into());
             self.lines.push(brief::fixer(&self.work, &self.settings));
@@ -952,27 +952,29 @@ pub fn ordered(prompt: &str, id: &str, starter: &str, cwd: &Path) -> io::Result<
     let mut open = work::all(&project);
     open.retain(|work| matches!(work.stage, Stage::Fixing | Stage::Checking));
     for mut work in open {
-        let changed = !work.change(&project, &work.head(&project)?)?.is_empty();
-        if brief::is_order(&work, prompt, changed) {
-            work.helper = Some(Helper {
+        let change = work.head(&project);
+        let change = change.and_then(|head| work.change(&project, &head));
+        // One whose branch is gone doesn't stop the others.
+        if change.is_ok_and(|it| brief::is_order(&work, prompt, !it.is_empty())) {
+            work.next_helper(Some(Helper {
                 id: id.to_owned(),
                 starter: starter.to_owned(),
                 asked: false,
                 told: false,
-            });
+            }));
             work.save(&project)?;
         }
     }
     Ok(())
 }
 
-/// Antigravity: somebody writes to this conversation. If it is one of our
+/// Antigravity: the session writes to this conversation. If it is one of our
 /// agents, it now knows more than our order.
-pub fn written_to(id: &str, cwd: &Path) -> io::Result<()> {
+pub fn written_to(id: &str, from: &str, root: &str, cwd: &Path) -> io::Result<()> {
     let project = Project::find(cwd)?;
     for mut work in work::all(&project) {
-        let helper = work.helper.as_mut().filter(|helper| helper.id == id);
-        if let Some(helper) = helper {
+        let ours = |it: &&mut Helper| it.id == id && [root, &it.starter].contains(&from);
+        if let Some(helper) = work.helper.as_mut().filter(ours) {
             helper.told = true;
             work.save(&project)?;
         }
@@ -997,23 +999,26 @@ pub fn sent(
 ) -> io::Result<Option<String>> {
     let project = Project::find(cwd)?;
     let mut open = work::all(&project).into_iter();
-    let ours = |work: &Work| work.helper.as_ref().is_some_and(|it| it.id == from);
+    let ours = |work: &Work| work.helpers().any(|it| it.id == from);
     let Some(mut work) = open.find(ours) else {
         // An order that somebody has changed. It counts as on a host without names.
-        return match to == root {
+        return match to == root && from != root {
             true => ended("", text, cwd).map(|_| None),
             false => Ok(None),
         };
     };
-    let Some(helper) = work.helper.clone().filter(|it| it.starter == to) else {
+    let to_starter = |it: &&Helper| it.id == from && it.starter == to;
+    let at_work = matches!(work.stage, Stage::Fixing | Stage::Checking);
+    let Some(helper) = work.helper.clone().filter(|it| at_work && to_starter(&it)) else {
+        if work.helpers().any(|it| to_starter(&it)) {
+            late(&project, &mut work, text)?;
+        }
         return Ok(None);
     };
-    if !matches!(work.stage, Stage::Fixing | Stage::Checking) {
-        return Ok(None);
-    }
     let answer = work.hear(text);
     let blocked = !Answer::blocked(text, &work.ids).words.is_empty();
-    let reported = |known: &Answer| known.witnessed && !known.words.is_empty();
+    let ours = |known: &Answer| known.witnessed || helper.told;
+    let reported = |known: &Answer| ours(known) && !known.words.is_empty();
     if work.said().is_some_and(reported) && answer.words.is_empty() && !blocked {
         // A word after the report takes nothing back.
         aside(&project, &mut work, &answer);
@@ -1027,6 +1032,22 @@ pub fn sent(
         work.save(&project)?;
     }
     Ok(more)
+}
+
+/// One of our agents says more after its step is over. The next step has begun, so
+/// this changes no verdict. But an objection has to reach a person.
+fn late(project: &Project, work: &mut Work, text: &str) -> io::Result<()> {
+    let answer = Answer::read(text, &work.ids);
+    aside(project, work, &answer);
+    let mut objects = answer
+        .words
+        .values()
+        .filter(|(word, _)| matches!(word, Word::Fix | Word::Ask | Word::Blocked));
+    if let Some((_, why)) = objects.next() {
+        let why = format!("an agent said this after its report: {why}");
+        work.person.get_or_insert(why);
+    }
+    work.save(project)
 }
 
 /// What an agent says besides its answer.

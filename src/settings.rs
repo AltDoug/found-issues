@@ -269,6 +269,7 @@ fn known(name: &str, value: &str) -> bool {
                     // Its models have one word and always an effort, as in `Gemini Neon (Medium)`.
                     Host::Antigravity => {
                         plain(model)
+                            && model != "auto"
                             && !EFFORTS.contains(&model)
                             && model.bytes().all(|b| b.is_ascii_alphabetic())
                             && effort != "max"

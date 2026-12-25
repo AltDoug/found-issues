@@ -320,6 +320,9 @@ pub struct Work {
     /// Who works on this step, where the host has no names for agents.
     #[serde(default)]
     pub helper: Option<Helper>,
+    /// Who worked on the steps before.
+    #[serde(default)]
+    pub earlier: Vec<Helper>,
 }
 
 /// The conversation of an agent that was started with exactly our order.
@@ -385,6 +388,7 @@ impl Work {
             denied: Vec::new(),
             stays: false,
             helper: None,
+            earlier: Vec::new(),
         }
     }
 
@@ -438,6 +442,17 @@ impl Work {
     pub fn note(&mut self, answer: &Answer) {
         let person = || answer.person().map(str::to_owned);
         self.person = self.person.take().or_else(person);
+    }
+
+    /// Who works on it now, and who did before.
+    pub fn helpers(&self) -> impl Iterator<Item = &Helper> {
+        self.helper.iter().chain(&self.earlier)
+    }
+
+    /// Another agent does what comes now.
+    pub fn next_helper(&mut self, next: Option<Helper>) {
+        self.earlier
+            .extend(std::mem::replace(&mut self.helper, next));
     }
 
     /// Go on without this issue.

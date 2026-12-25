@@ -289,9 +289,9 @@ fn committed(command: &str, answer: &str, cwd: &Path, name: &str) -> io::Result<
     )))
 }
 
-/// Antigravity spells its events differently and has none for the start and end
-/// of a subagent. There a subagent is a conversation of its own, and what it
-/// answers is a message to the one that started it.
+/// Antigravity spells its events differently. There a subagent is a conversation
+/// of its own, and what it answers is a message to the one that started it. That
+/// one goes on with it at once, before the event for the end of the subagent.
 fn antigravity(event: &Value) -> Option<Value> {
     let cwd = real(Path::new(event["cwd"].as_str()?)).ok()?;
     let me = event["conversationId"].as_str()?;
@@ -319,9 +319,10 @@ fn antigravity(event: &Value) -> Option<Value> {
         }
         ("PreToolUse", Some("send_message")) => {
             let to = args["Recipient"].as_str()?;
-            fix::written_to(to, &cwd).ok()?;
-            let root = event["rootConversationId"].as_str().filter(|_| helps)?;
-            let more = fix::sent(args["Message"].as_str()?, me, to, root, &cwd).ok()??;
+            let text = args["Message"].as_str()?;
+            let root = event["rootConversationId"].as_str()?;
+            fix::written_to(to, me, root, &cwd).ok()?;
+            let more = fix::sent(text, me, to, root, &cwd).ok()??;
             let more = format!("{more}\nIf you are still working, finish that first and send one report at the end.");
             Some(json!({"decision": "deny", "reason": more}))
         }

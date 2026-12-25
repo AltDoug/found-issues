@@ -242,10 +242,11 @@ no other session takes it (6 of 6).
 | One of our two agents ends | only for these | for every agent, but such a verdict never merges by itself | when a subagent sends its report | The answer or a commit is missing. Then it asks the agent once. Otherwise it saves the answer |
 | Reading, editing, end of a turn, branch deletion | no | no | no | — |
 
-**Antigravity** has no names for our agents and no event for their end, but each subagent is a
-conversation of its own. A hook sees which text started it. If that is the program's own order, word for
-word, its report counts like that of a named agent, as long as nobody writes to it in between. So
-Auto-merge works there. Codex shows a hook only an encrypted text, so there it can't.
+**Antigravity** has no names for our agents, but each subagent is a conversation of its own. A hook sees
+which text started it. If that is the program's own order, word for word, its report counts like that of a
+named agent, as long as the session doesn't write to it in between. So Auto-merge works there. Codex shows a
+hook only an encrypted text, so there it can't. The report is a message, and the session goes on before
+the subagent ends. If one of our agents objects after its step is over, the pull request waits for a person.
 
 One start takes about 8 milliseconds, also with 100 entries. An error in a hook never blocks the user's work. The filter
 for `git commit` is not exact: it can miss unusual spellings and start for a few other
