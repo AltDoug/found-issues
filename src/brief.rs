@@ -20,7 +20,7 @@ fn issues(work: &Work) -> String {
     for row in work.lines.iter().filter_map(|line| Row::parse(line)) {
         let mut lines = vec![
             format!("{} · {}", &row.id[..4], row.place()),
-            row.text().to_owned(),
+            format!("Report: {}", row.text()),
         ];
         if let Some(date) = row.entry.date {
             lines[0] += &format!(" · {date}");
@@ -31,9 +31,9 @@ fn issues(work: &Work) -> String {
                 "suggested" => lines.push(format!("Somebody suggested: {value}")),
                 "decided" => {
                     // A fix from before version 4.2.2 doesn't know it.
-                    let known = work.answers.as_ref();
-                    let here =
-                        known.is_none_or(|known| known.get(&row.id).is_some_and(|it| it == value));
+                    let known = work.answers.as_ref().map(|all| all.get(&row.id));
+                    let here = known
+                        .is_none_or(|all| all.is_some_and(|all| all.iter().any(|it| it == value)));
                     lines.push(format!("{}: {value}", answers::label(here)));
                 }
                 _ => (),

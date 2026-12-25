@@ -277,7 +277,7 @@ pub struct Work {
     pub lines: Vec<String>,
     /// What the user has answered here, for each issue.
     #[serde(default)]
-    pub answers: Option<BTreeMap<String, String>>,
+    pub answers: Option<BTreeMap<String, Vec<String>>>,
     pub branch: String,
     /// The commit it started from, and the branch it should go to.
     pub base: String,
@@ -338,7 +338,7 @@ impl Work {
             lines: rows.iter().map(|row| row.entry.raw.to_owned()).collect(),
             answers: Some(
                 rows.iter()
-                    .filter_map(|row| Some((row.id.clone(), answers::given(project, &row.id)?)))
+                    .map(|row| (row.id.clone(), answers::given(project, &row.id)))
                     .collect(),
             ),
             branch: format!(
@@ -827,16 +827,17 @@ pub fn stays_inside(copy: &Path) -> io::Result<()> {
     // The first link on the way counts. Everything behind it is where it leads.
     let way: Vec<_> = copy.ancestors().take(depth).collect();
     let link = way.into_iter().rev().find(|path| path.is_symlink());
-    let link = link.and_then(|path| Some((path, path.parent()?, path.file_name()?)));
-    let Some((link, folder, name)) = link else {
+    let Some((link, folder)) = link.and_then(|path| Some((path, path.parent()?))) else {
         return Ok(());
     };
     // Its folder can be a submodule, which has files of its own.
     let known = git(folder, &["ls-files", "--stage", "-z"])?;
+    let leads = link.read_link().ok();
     let is_it = |line: &str| {
         let path = line.split_once('\t').map_or("", |(_, path)| path);
-        // Not every computer tells large and small letters apart.
-        line.starts_with("120000 ") && name.eq_ignore_ascii_case(path)
+        // Many a computer finds the same file under several names.
+        let ours = line.starts_with("120000 ") && !path.contains('/');
+        ours && folder.join(path).read_link().ok() == leads
     };
     if !known.split('\0').any(is_it) {
         return Ok(());

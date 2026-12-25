@@ -227,7 +227,7 @@ fn whole(project: &Project, list: &List, row: &Row) -> String {
     };
     let date = row.entry.date.unwrap_or("no date");
     let mut out = format!(
-        "{} · {status}{critical} · {date} · {}\n{}",
+        "{} · {status}{critical} · {date} · {}\nReport: {}",
         list.short(row),
         row.place(),
         row.text()
@@ -240,7 +240,7 @@ fn whole(project: &Project, list: &List, row: &Row) -> String {
             "decide" => "Question for the user",
             // Without Git there is nothing to compare it with.
             "decided" if project.shared.is_none() => answers::label(true),
-            "decided" => answers::label(given.as_deref() == Some(value)),
+            "decided" => answers::label(given.iter().any(|it| it == value)),
             "until" => "Comes back",
             "reason" | "closure" => "Reason",
             "hold" => "On hold",

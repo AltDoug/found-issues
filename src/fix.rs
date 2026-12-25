@@ -806,6 +806,8 @@ fn changed(project: &Project) -> bool {
 /// and an open pull request can be checked out just to look at it. Only looking
 /// must not change a committed list, because that stops the next pull.
 pub fn close_arrived(project: &Project, writes: bool) {
+    // The look at the start of a session never waits for a server.
+    let mut asks = writes;
     for mut work in work::all(project) {
         let ours = work.list == project.list_in_git();
         let open = work.stage == Stage::Shipped && ours && work.travels(project).is_none();
@@ -816,9 +818,8 @@ pub fn close_arrived(project: &Project, writes: bool) {
         if !open || !(writes || changed(project)) {
             continue;
         }
-        // The look at the start of a session never waits for a server.
-        if writes && !arrived(project, &work) {
-            ask_github(project, &mut work);
+        if asks && !arrived(project, &work) {
+            asks = ask_github(project, &mut work);
         }
         if !there(&work) {
             continue;
@@ -836,18 +837,19 @@ pub fn close_arrived(project: &Project, writes: bool) {
 
 /// A commit says that it is the merge of this pull request, but others changed the
 /// same lines, or the message is wrong. GitHub knows. Ask once for each commit.
-fn ask_github(project: &Project, work: &mut Work) {
+/// Without an answer it is asked again, but not right now.
+fn ask_github(project: &Project, work: &mut Work) -> bool {
     let new = work.claims(project);
     let Some(url) = work.url.clone().filter(|_| !new.is_empty()) else {
-        return;
+        return true;
     };
-    work.merged = ship::merged(project, &url);
-    let _ = match &work.merged {
-        Some(commit) => work.arrived_as(project, commit),
-        // Without an answer it is asked again.
-        None if ship::state(project, &url).is_none() => return,
-        None => work.denied(project, &new),
-    };
+    match ship::state(project, &url).as_deref() {
+        Some("MERGED") => work.merged = ship::merged(project, &url),
+        Some("OPEN" | "CLOSED") => return work.denied(project, &new).is_ok(),
+        _ => (),
+    }
+    let commit = work.merged.as_ref();
+    commit.is_some_and(|commit| work.arrived_as(project, commit).is_ok())
 }
 
 /// The same for a pull request that version 3 had noted.

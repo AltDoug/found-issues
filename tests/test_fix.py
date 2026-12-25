@@ -477,6 +477,17 @@ class Starting(Fixing):
         self.assertTrue((outside / f"found-issues-{ident}/src/a.py").exists())
         self.fi("fix", "stop", ident)
         place.unlink()
+        if (self.root / "SRC").exists():
+            # The same folder for many a Mac, but another name for Git.
+            other = self.root / ".claude/wor\u212atrees"
+            other.symlink_to(outside)
+            self.git("add", "-f", other)
+            self.git("commit", "-qm", "a link")
+            if place.is_symlink():
+                self.assertIn("leads out of it", self.refused("fix", "start", ident))
+            other.unlink()
+            self.commit("no link")
+            place.parent.mkdir(exist_ok=True)
         # A link that stays in the project is in nobody's way.
         (self.root / "copies").mkdir()
         place.symlink_to(Path("../copies"))
@@ -485,7 +496,7 @@ class Starting(Fixing):
         self.fi("fix", "start", ident)
         self.assertTrue((self.root / f"copies/found-issues-{ident}/src/a.py").exists())
 
-    @unittest.skipUnless(LINKS, "this user can't make symbolic links")
+    @unittest.skipIf(os.name == "nt", "Git makes a file of such a link there")
     def test_a_link_in_a_submodule_never_gets_the_copy(self):
         (self.base / "outside").mkdir()
         part = self.base / "part"
@@ -551,6 +562,16 @@ class Starting(Fixing):
         said = self.fi("fix", "start", ident)
         self.assertIn("a part of the report: 99", said)
         self.assertIn("The user decided: 12", said)
+
+    def test_the_same_issue_in_two_lists(self):
+        for name in "pq":
+            (self.root / name / "docs").mkdir(parents=True)
+            (self.root / name / "docs/found-issues.md").write_text("# Own\n")
+        for name, answer in (("p", "10"), ("q", "12")):
+            ident = self.log("A page — the price is old", cwd=self.root / name)
+            self.fi("answer", ident, answer, cwd=self.root / name)
+        for name, answer in (("p", "10"), ("q", "12")):
+            self.assertIn(f"The user decided: {answer}", self.fi("show", ident, cwd=self.root / name))
 
     def test_an_issue_with_an_answer_from_elsewhere_keeps_its_turn(self):
         self.fi("settings", "auto-fix", "on")
@@ -1860,8 +1881,8 @@ class Shipping(Fixing):
             for more in ("", "too"):
                 self.log(f"A page — {name} {more}")
                 self.assertIn(f"{ident}  [solved in", self.fi("list"))
-            # GitHub is asked once: what it became, and whether it is still open.
-            self.assertEqual(before + 2, len(self.calls("pr view")))
+            # GitHub is asked once.
+            self.assertEqual(before + 1, len(self.calls("pr view")))
             # Another change of the same file is there before the real merge.
             self.elsewhere(f"src/{name}.py", line=30)
             self.merged(branch, number)
@@ -1869,11 +1890,12 @@ class Shipping(Fixing):
             if name == "b":
                 # The commit that was checked is gone. GitHub knows more.
                 self.stored(ident, lambda work: work.update(passed="0" * 40))
-                self.answer(pr_view=None, pr_view_mergeCommit=None)
-                self.log("A page — without a connection")
-                self.assertIn(f"{ident}  [solved in", self.fi("list"))
+                for state in (None, "MERGED"):
+                    self.answer(pr_view=state, pr_view_mergeCommit={"fails": "HTTP 502"})
+                    self.log(f"A page — without a connection, {state}")
+                    self.assertIn(f"{ident}  [solved in", self.fi("list"))
                 commit = self.git("rev-parse", "HEAD", cwd=clone).strip()
-                self.answer(pr_view="MERGED", pr_view_mergeCommit=commit)
+                self.answer(pr_view_mergeCommit=commit)
             self.log(f"A page — {name} again")
             self.assertIn(ident, self.fi("list", "--closed"))
             self.answer(pr_view="OPEN", pr_view_mergeCommit="")

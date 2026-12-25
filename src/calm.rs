@@ -42,7 +42,7 @@ pub fn page(text: &str) -> String {
             if ends(line, block) {
                 block = 0;
             }
-        } else if doubt == Doubt::None && begins > 2 && !line[begins..].contains('`') {
+        } else if doubt == Doubt::None && begins > 2 && is_code(&line[begins..]) {
             out += line;
             block = begins.min(LONGEST_BLOCK);
         } else {
@@ -104,6 +104,13 @@ fn shown(text: &str, line: Range<usize>, mut doubt: Doubt, out: &mut String) -> 
         }
         doubt = doubt.max(confuses(rest));
         let after = &rest[sign.len_utf8()..];
+        let next = after.chars().next().unwrap_or(' ');
+        if sign == '<' && (next.is_ascii_alphabetic() || "/!?".contains(next)) {
+            // GitHub leaves some of HTML out, and what was apart comes together.
+            out.push_str("&lt;");
+            at += 1;
+            continue;
+        }
         out.push(sign);
         if sign == '&' && after.starts_with(|c: char| c == '#' || c.is_ascii_alphabetic()) {
             // `&#64;` is another way to write `@`, and HTML knows it without its end.
@@ -118,6 +125,16 @@ fn shown(text: &str, line: Range<usize>, mut doubt: Doubt, out: &mut String) -> 
 
 fn ticks(text: &str) -> usize {
     text.len() - text.trim_start_matches('`').len()
+}
+
+/// What stands behind the signs that begin a block. GitHub shows a formula as text.
+fn is_code(language: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || " +-_.#\n".contains(c);
+    let formula = language
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with("math");
+    language.chars().all(plain) && !formula
 }
 
 /// Whether this line ends a code block.
@@ -159,13 +176,11 @@ fn word(text: &str) -> &str {
     &text[start.len()..]
 }
 
-/// What begins here can take in the signs that begin or end code: HTML, a link,
-/// a formula, a block of the other kind, or a sign that counts as a letter.
+/// What begins here can take in the signs that begin or end code: a link, a formula, a block of the other kind, or a sign that counts as a letter.
 fn confuses(text: &str) -> Doubt {
     let mut signs = text.chars();
     let (first, next) = (signs.next(), signs.next().unwrap_or(' '));
     match first {
-        Some('<') if next.is_ascii_alphabetic() || "/!?".contains(next) => Doubt::All,
         Some('$') if next == '$' => Doubt::All,
         Some('$') => Doubt::Paragraph,
         Some(']') if "(:".contains(next) => Doubt::Paragraph,
@@ -259,6 +274,10 @@ mod tests {
         assert_eq!(plain("fixes ###12, #@13, @@@ann"), "fixes 12, 13, ann");
         let name = "closes https://github.com/a/httpx/issues/3";
         assert_eq!(page(name), name.replace("s/3", "s/<!-- -->3"));
+        assert_eq!(
+            page("closes #</b>1, @<tr>x, 1 < 2"),
+            "closes #&lt;/b>1, @&lt;tr>x, 1 < 2"
+        );
         for text in ["<div>&#x40ann</div>", "<div>&amp@ann #&#x31;2</div>"] {
             assert!(!page(text).contains("&#") && !page(text).contains("&amp@"));
         }
@@ -303,6 +322,9 @@ mod tests {
             "```\na\n```\n",
             "```\na\n    ```\n```\n",
             "```a`\n",
+            "```math\n",
+            "``` Math x\n",
+            "```&#109;ath\n",
             "https://a.b/` `",
             "https://a.b/\u{a0}` ` `",
             "a ``` b\n\n` `",

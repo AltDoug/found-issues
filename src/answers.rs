@@ -9,8 +9,9 @@ use std::path::PathBuf;
 
 const LIMIT: usize = 200;
 
-/// The issue and its answer, the oldest first.
-type Answers = Vec<(String, String)>;
+/// The issue, its answer and the list, the oldest first. The same issue can be in
+/// two lists of a large project.
+type Answers = Vec<(String, String, String)>;
 
 fn file(project: &Project) -> Option<PathBuf> {
     Some(project.shared.as_ref()?.join("found-issues/answers.json"))
@@ -26,10 +27,11 @@ fn load(project: &Project) -> Answers {
 /// list then, but nothing here can vouch for it.
 pub fn add(project: &Project, id: &str, answer: &str) -> io::Result<()> {
     let path = file(project).ok_or_else(|| io::Error::other("no Git folder"))?;
+    let list = project.list_in_git().unwrap_or_default();
     store::update(&path, "[]", |old| {
         let mut all: Answers = serde_json::from_str(old).unwrap_or_default();
-        all.retain(|(known, _)| known != id);
-        all.push((id.to_owned(), answer.to_owned()));
+        all.retain(|(known, _, place)| known != id || *place != list);
+        all.push((id.to_owned(), answer.to_owned(), list));
         let extra = all.len().saturating_sub(LIMIT);
         all.drain(..extra);
         Ok((serde_json::to_string_pretty(&all)?, ()))
@@ -46,10 +48,12 @@ pub fn label(known: bool) -> &'static str {
     }
 }
 
-/// What the user has answered here for this issue.
-pub fn given(project: &Project, id: &str) -> Option<String> {
-    let mut all = load(project).into_iter();
-    all.find(|(known, _)| known == id).map(|(_, answer)| answer)
+/// What the user has answered here for this issue. A list can move, so its place
+/// doesn't matter.
+pub fn given(project: &Project, id: &str) -> Vec<String> {
+    let all = load(project).into_iter();
+    let ours = all.filter(|(known, ..)| known == id);
+    ours.map(|(_, answer, _)| answer).collect()
 }
 
 /// The list holds an answer that nobody has given here.
@@ -61,5 +65,5 @@ pub fn unknown(project: &Project, row: &Row) -> bool {
     let (_, rest) = Status::prefix(row.entry.raw).unwrap_or((Status::Open, ""));
     let tags = split_tags(rest).1;
     let mut answers = tags.iter().filter(|(key, _)| *key == "decided");
-    answers.any(|(_, answer)| known.as_deref() != Some(*answer))
+    answers.any(|(_, answer)| !known.iter().any(|it| it == answer))
 }
