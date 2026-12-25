@@ -5,8 +5,8 @@ use crate::commands::clean;
 use crate::list::Row;
 use crate::name::{me, quoted};
 use crate::project::slashes;
-use crate::settings::{host, Host, Settings};
-use crate::work::{Word, Work};
+use crate::settings::{host, Host, Settings, SHORT};
+use crate::work::{Stage, Word, Work};
 use reader::parse::{split_tags, Status};
 use std::path::Path;
 
@@ -57,7 +57,33 @@ fn place(work: &Work, copy: &Path) -> (String, String) {
     (shell(&inside), whole)
 }
 
-/// The sentence for the session that starts the agent.
+/// The text for an agent that can't come with a plugin and reads its guide itself.
+fn with_guide(name: &str, text: &str) -> String {
+    let guide = crate::name::own().and_then(|own| {
+        let root = own.parent()?.parent()?;
+        Some(shell(&root.join(format!("agents/{name}.md"))))
+    });
+    let guide = guide.unwrap_or_default();
+    format!("Read {guide} and follow it.\n{}", text.trim_end())
+}
+
+/// How Antigravity writes a model: `neon medium` is `Gemini Neon (Medium)`.
+fn gemini(model: &str, effort: &str) -> String {
+    if SHORT.contains(&model) {
+        return model.to_owned();
+    }
+    let capital = |word: &str| {
+        let (first, rest) = word.split_at(word.len().min(1));
+        first.to_uppercase() + rest
+    };
+    let effort = match effort {
+        "xhigh" => "XHigh".to_owned(),
+        effort => capital(effort),
+    };
+    format!("Gemini {} ({effort})", capital(model))
+}
+
+/// The sentence for the session that starts the agent, and the agent's text.
 fn agent(name: &str, usual: &str, settings: &Settings, work: &Work, text: &str) -> String {
     let setting = if name == "fixer" {
         "fix-model"
@@ -76,28 +102,56 @@ fn agent(name: &str, usual: &str, settings: &Settings, work: &Work, text: &str) 
             format!("Start the agent `found-issues:{name}`{when} with the model `{model}`{effort} and give it exactly this text:\n")
         }
         Host::Codex => {
-            // Agents can't come with a plugin there.
-            let guide = crate::name::own().and_then(|own| {
-                let root = own.parent()?.parent()?;
-                Some(shell(&root.join(format!("agents/{name}.md"))))
-            });
             let model = chosen.map(|(model, _)| format!(" with the model `{model}`{effort}"));
             format!(
-                "Start a new subagent{when}{}, without the history of this conversation, and give it exactly this text:\n\nRead {} and follow it.",
+                "Start a new subagent{when}{}, without the history of this conversation, and give it exactly this text:\n",
                 model.unwrap_or_default(),
-                guide.unwrap_or_default()
             )
         }
+        Host::Antigravity => {
+            let (model, usual) = match name {
+                "fixer" => ("neon", "medium"),
+                _ => ("carbon", "high"),
+            };
+            let (model, effort) = chosen.unwrap_or((model, None));
+            let model = gemini(model, effort.unwrap_or(usual));
+            format!("Start a subagent{when} with `invoke_subagent`, the TypeName `self`, the Model `{model}` and exactly this Prompt:\n")
+        }
+    };
+    let text = match host() {
+        Host::Claude => text.trim_end().to_owned(),
+        _ => with_guide(name, text),
+    };
+    let end = match host() {
+        Host::Antigravity => "When its report has arrived",
+        _ => "When it has ended",
     };
     format!(
-        "{start}\n{}\n\nWhen it has ended, run: {} fix next {}",
-        text.trim_end(),
+        "{start}\n{text}\n\n{end}, run: {} fix next {}",
         me(),
         work.short()
     )
 }
 
+/// Whether an agent on Antigravity got exactly the text for the step that comes
+/// now. Then its answer counts as that of our own agent.
+pub fn is_order(work: &Work, prompt: &str) -> bool {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let same = |name: &str, text: String| words(prompt) == words(&with_guide(name, &text));
+    match work.stage {
+        Stage::Fixing => same("fixer", fixer_text(work)),
+        Stage::Checking => [true, false]
+            .iter()
+            .any(|changed| same("checker", checker_text(work, *changed))),
+        _ => false,
+    }
+}
+
 pub fn fixer(work: &Work, settings: &Settings) -> String {
+    agent("fixer", "sonnet", settings, work, &fixer_text(work))
+}
+
+fn fixer_text(work: &Work) -> String {
     let (folder, whole) = place(work, &work.folder);
     let mut text = format!(
         "Your copy of the project: {folder}{whole}\nIt is on the branch {}, made from {} at {}.\nRead, change and run things only there. Begin each shell command with: cd {folder} &&\n\n{}",
@@ -117,10 +171,15 @@ pub fn fixer(work: &Work, settings: &Settings) -> String {
             "\nThere is an earlier try, which did not pass or needed the user's answer first. Take over what is right in it, all of it if it fits that answer: git diff HEAD...{commit}\nWhat the check said about it:\n\n{said}\n",
         );
     }
-    agent("fixer", "sonnet", settings, work, &text)
+    text
 }
 
 pub fn checker(work: &Work, settings: &Settings, changed: bool) -> String {
+    let text = checker_text(work, changed);
+    agent("checker", "opus", settings, work, &text)
+}
+
+fn checker_text(work: &Work, changed: bool) -> String {
     let (folder, whole) = place(work, &work.second());
     let mut text = format!(
         "Your copy of the project: {folder}{whole}\nIt is yours alone. Begin each shell command with: cd {folder} &&\n"
@@ -147,5 +206,5 @@ pub fn checker(work: &Work, settings: &Settings, changed: bool) -> String {
         issues(work),
         words.join(", ")
     );
-    agent("checker", "opus", settings, work, &text)
+    text
 }

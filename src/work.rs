@@ -317,6 +317,10 @@ pub struct Work {
     /// Closing the entry in the pull request would collide with another one.
     #[serde(default)]
     pub stays: bool,
+    /// The conversation of the agent that has the order of this step, where the
+    /// host has no names for agents, and whether it was asked to complete its report.
+    #[serde(default)]
+    pub helper: Option<(String, bool)>,
 }
 
 pub fn now() -> u64 {
@@ -369,6 +373,7 @@ impl Work {
             merged: None,
             denied: Vec::new(),
             stays: false,
+            helper: None,
         }
     }
 

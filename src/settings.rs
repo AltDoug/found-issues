@@ -1,6 +1,6 @@
 //! The user's choices. One file for all projects and one per clone, which wins.
 //! Neither is part of a project's files, so a download can't switch anything on.
-use crate::name::me;
+use crate::name::{self, me};
 use crate::store;
 use serde_json::{Map, Value};
 use std::env;
@@ -39,16 +39,22 @@ impl Home {
 pub enum Host {
     Claude,
     Codex,
+    Antigravity,
 }
 
 pub fn host() -> Host {
     let has = |name| env::var_os(name).is_some();
-    if has("CLAUDECODE") || has("CLAUDE_CODE_ENTRYPOINT") {
+    let claude = has("CLAUDECODE") || has("CLAUDE_CODE_ENTRYPOINT");
+    let codex = has("CODEX_THREAD_ID") || has("CODEX_SANDBOX") || has("CODEX_CI");
+    // An agent that starts another one passes its variables on. Then the place of
+    // this copy tells them apart.
+    let other = claude && name::installed_by(".claude") || codex && name::installed_by(".codex");
+    if has("ANTIGRAVITY_AGENT") && !other {
+        Host::Antigravity
+    } else if claude {
         Host::Claude
-    } else if has("CODEX_THREAD_ID") || has("CODEX_SANDBOX") || has("CODEX_CI") {
-        Host::Codex
-    } else if crate::name::in_a_skill() {
-        // The edition for the directory of ChatGPT and Codex.
+    } else if codex || name::in_a_skill() {
+        // The second is the edition for the directory of ChatGPT and Codex.
         Host::Codex
     } else {
         Host::Claude
@@ -117,6 +123,9 @@ pub fn help() -> String {
 }
 
 const FAMILIES: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
+/// What Antigravity takes besides the names of models. The first is the model of
+/// the session.
+pub const SHORT: [&str; 4] = ["inherit", "flash_lite", "flash", "pro"];
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 pub struct Settings {
@@ -154,6 +163,7 @@ fn parse(path: &Path, text: &str) -> io::Result<Map<String, Value>> {
 fn key(name: &str) -> String {
     match (name, host()) {
         ("fix-model" | "check-model", Host::Codex) => format!("{name} on codex"),
+        ("fix-model" | "check-model", Host::Antigravity) => format!("{name} on antigravity"),
         _ => name.to_owned(),
     }
 }
@@ -213,6 +223,8 @@ impl Settings {
         let usual = |name: &str| match (name, host()) {
             ("fix-model", Host::Claude) => "auto (now Sonnet with medium effort)",
             ("check-model", Host::Claude) => "auto (now Opus with high effort)",
+            ("fix-model", Host::Antigravity) => "auto (now Gemini Neon with medium effort)",
+            ("check-model", Host::Antigravity) => "auto (now Gemini Carbon with high effort)",
             ("fix-model" | "check-model", _) => "auto (the model you use for subagents)",
             ("daily-limit", _) => "3",
             ("wait-for-me", _) => "nothing more than usual",
@@ -253,6 +265,11 @@ fn known(name: &str, value: &str) -> bool {
                 || (match host() {
                     Host::Claude => FAMILIES.contains(&model),
                     Host::Codex => plain(model),
+                    Host::Antigravity if SHORT.contains(&model) => effort.is_empty(),
+                    // Its models have one word and always an effort, as in `Gemini Neon (Medium)`.
+                    Host::Antigravity => {
+                        model.bytes().all(|b| b.is_ascii_alphabetic()) && effort != "max"
+                    }
                 } && (effort.is_empty() || EFFORTS.contains(&effort)))
         }
         _ => false,

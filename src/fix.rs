@@ -560,6 +560,7 @@ impl Step<'_> {
         git_far(root, &args, Duration::from_secs(300))?;
         self.work.stage = Stage::Checking;
         self.work.checker = None;
+        self.work.helper = None;
         self.work.save(self.project)?;
         self.lines
             .push(brief::checker(&self.work, &self.settings, changed));
@@ -629,6 +630,7 @@ impl Step<'_> {
             self.work.round += 1;
             self.work.stage = Stage::Fixing;
             self.work.fixer = None;
+            self.work.helper = None;
             self.work.save(self.project)?;
             self.lines.push("The check agent objected.".into());
             self.lines.push(brief::fixer(&self.work, &self.settings));
@@ -929,11 +931,77 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
                 .any(|word| word.len() > 3 && id.starts_with(word))
         })
     };
-    let mut work = match (open.iter().find(named), open.as_slice()) {
+    let work = match (open.iter().find(named), open.as_slice()) {
         (Some(work), _) => work.clone(),
         (None, [only]) => only.clone(),
         _ => return Ok(None),
     };
+    // Without a name it could be any agent that writes these words.
+    heard(&project, work, text, !kind.is_empty())
+}
+
+/// Antigravity: this conversation has got an order. If it is ours, remember who
+/// works on it.
+pub fn ordered(prompt: &str, conversation: &str, cwd: &Path) -> io::Result<()> {
+    let project = Project::find(cwd)?;
+    for mut work in work::all(&project) {
+        if brief::is_order(&work, prompt) {
+            work.helper = Some((conversation.to_owned(), false));
+            work.save(&project)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether this conversation is one of our agents.
+pub fn is_helper(conversation: &str, cwd: &Path) -> bool {
+    let known = |work: &Work| {
+        work.helper
+            .as_ref()
+            .is_some_and(|(id, _)| id == conversation)
+    };
+    Project::find(cwd).is_ok_and(|project| work::all(&project).iter().any(known))
+}
+
+/// Antigravity: an agent sends its report. Asking for more once is help, asking
+/// for ever is not.
+pub fn sent(text: &str, conversation: &str, cwd: &Path) -> io::Result<Option<String>> {
+    let project = Project::find(cwd)?;
+    let ours = |work: &Work| {
+        let helper = work.helper.as_ref();
+        helper.is_some_and(|(id, _)| id == conversation)
+    };
+    let Some(work) = work::all(&project).into_iter().find(ours) else {
+        // An order that somebody has changed. It counts as on a host without names.
+        return ended("", text, cwd).map(|_| None);
+    };
+    let known = match work.stage {
+        Stage::Checking => &work.checker,
+        _ => &work.fixer,
+    };
+    // A word after the report takes nothing back.
+    let reported = |known: &Answer| known.witnessed && !known.words.is_empty();
+    if known.as_ref().is_some_and(reported) && work.hear(text).words.is_empty() {
+        return Ok(None);
+    }
+    let asked = work.helper.as_ref().is_some_and(|(_, asked)| *asked);
+    let short = work.short().to_owned();
+    let more = heard(&project, work, text, true)?.filter(|_| !asked);
+    if more.is_some() {
+        let mut work = work::find(&project, &short)?;
+        work.helper = Some((conversation.to_owned(), true));
+        work.save(&project)?;
+    }
+    Ok(more)
+}
+
+/// Save what an agent said, and answer what is missing in it.
+fn heard(
+    project: &Project,
+    mut work: Work,
+    text: &str,
+    witnessed: bool,
+) -> io::Result<Option<String>> {
     let copy = match work.stage {
         Stage::Checking => work.second(),
         _ => work.folder.clone(),
@@ -942,12 +1010,11 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
         return Ok(None);
     }
     let mut answer = work.hear(text);
-    // Without a name it could be any agent that writes these words.
-    answer.witnessed = !kind.is_empty();
+    answer.witnessed = witnessed;
     work.note(&answer);
     // The session can read the report and record this before it asks what is next.
     if let Some(seen) = answer.also_seen() {
-        turn::notice(&project, &[seen.to_owned()]);
+        turn::notice(project, &[seen.to_owned()]);
     }
     let missing: Vec<_> = work
         .ids
@@ -965,7 +1032,7 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
         }
         // What this agent saw is the commit in its own copy.
         let seen = git(&copy, &["rev-parse", "HEAD"])?;
-        answer.change = Some(work.change(&project, &seen)?);
+        answer.change = Some(work.change(project, &seen)?);
         work.checker = Some(answer);
     } else {
         let left = dirty(&copy, true)?;
@@ -973,7 +1040,7 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
             more = Some(format!(
                 "Your copy still has changes without a commit:\n{left}\nCommit what belongs to the fix, undo or delete the rest, and repeat your report."
             ));
-        } else if !missing.is_empty() && work.head(&project)? == work.base {
+        } else if !missing.is_empty() && work.head(project)? == work.base {
             more = Some(format!(
                 "There is no commit and no answer for: {}. Commit your change, or begin your last message with GONE, ASK or BLOCKED, then the ID and the reason.",
                 missing.join(", ")
@@ -981,6 +1048,6 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
         }
         work.fixer = Some(answer);
     }
-    work.save(&project)?;
+    work.save(project)?;
     Ok(more)
 }

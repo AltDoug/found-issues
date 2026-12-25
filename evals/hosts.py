@@ -9,7 +9,9 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-MODELS = {"claude": "sonnet", "codex": "gpt-6.2-sol"}
+MODELS = {"claude": "sonnet", "codex": "gpt-6.2-sol", "antigravity": "gemini-4-neon-medium"}
+# How a program knows in which of them it runs.
+SIGNS = {"claude": "CLAUDECODE", "codex": "CODEX_THREAD_ID", "antigravity": "ANTIGRAVITY_AGENT"}
 
 
 def plugin():
@@ -25,8 +27,9 @@ def clean(work, host):
     """No setting, state or older version of Found Issues, and no trace of the session that runs this.
 
     Codex keeps its sign-in next to the user's AGENTS.md, so that one file is still read.
+    Antigravity knows its user only in the real home folder, see `alone`.
     """
-    env = {k: v for k, v in os.environ.items() if not re.match(r"CLAUDE|CODEX|T3|FOUND_ISSUES|FI_|GIT_", k)}
+    env = {k: v for k, v in os.environ.items() if not re.match(r"CLAUDE|CODEX|T3|ANTIGRAVITY|AGY|FOUND_ISSUES|FI_|GIT_", k)}
     env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if "found-issues" not in p)
     env["XDG_CONFIG_HOME"] = str(work / "config")
     if host == "codex":
@@ -61,6 +64,16 @@ def codex_hooks(plug):
     return [part for flag in flags for part in ("-c", flag)]
 
 
+def alone():
+    """Antigravity can't be told to leave out the user's rules, skills and plugins. So macOS keeps them closed to it."""
+    home = Path.home()
+    folders = [home / ".agents", home / ".gemini/config/plugins", home / ".gemini/config/skills", home / ".gemini/config/agents",
+               home / ".gemini/skills", home / ".gemini/antigravity-cli/skills"]
+    files = [home / ".gemini" / name for name in ("GEMINI.md", "AGENTS.md", "config/plugins.json", "config/hooks.json", "config/skills.json")]
+    closed = [f"(subpath {json.dumps(str(p))})" for p in folders] + [f"(literal {json.dumps(str(p))})" for p in files]
+    return ["sandbox-exec", "-p", f"(version 1)(allow default)(deny file-read* {' '.join(closed)})"]
+
+
 def session(host, plug, folder, prompt, env, model=None, seconds=900, agents=False, agent=None, effort=None):
     """One answer to one prompt, without questions in between. With `agent` it is one of the plugin's own."""
     start = time.time()
@@ -70,6 +83,21 @@ def session(host, plug, folder, prompt, env, model=None, seconds=900, agents=Fal
                 *(["--agent", agent] if agent else []), "--setting-sources", "project,local", "--strict-mcp-config",
                 "--no-session-persistence", "--dangerously-skip-permissions", "--disallowedTools", "WebSearch,WebFetch",
                 "--verbose", "--output-format", "stream-json"] + (["--plugin-dir", str(plug)] if plug else [])
+    elif host == "antigravity":
+        model = model or MODELS[host]
+        if plug:
+            shutil.copytree(plug, folder / ".agents/plugins/found-issues", dirs_exist_ok=True)
+        # The real fix is on the internet.
+        (folder / ".agents").mkdir(exist_ok=True)
+        no = """echo '{"decision": "deny", "reason": "There is no internet here."}'"""
+        (folder / ".agents/hooks.json").write_text(json.dumps({"offline": {"PreToolUse": [
+            {"matcher": "search_web|url|browser", "hooks": [{"type": "command", "command": no}]}]}}))
+        with open(folder / ".git/info/exclude", "a") as file:
+            file.write(".agents/\n")
+        # The names of the models end with the effort.
+        args = [*alone(), "agy", f"-p={prompt}", "--model", f"{model}-{effort}" if effort else model,
+                "--dangerously-skip-permissions", "--output-format", "stream-json"]
+        prompt = ""
     else:
         model = model or MODELS[host]
         # Its shells start anew and would forget this path.
@@ -88,6 +116,14 @@ def session(host, plug, folder, prompt, env, model=None, seconds=900, agents=Fal
     events = [json.loads(line) for line in done.stdout.split("\n") if line.startswith("{")]
     result = dict(seconds=round(time.time() - start), events=events, answer="", tokens=0, commands=[])
     for event in events:
+        if host == "antigravity":
+            step = event.get("step_update") or {}
+            if step.get("tool_name") == "run_command" and step["state"] == "DONE":
+                result["commands"].append(step["tool_info"]["parameters"].get("CommandLine", ""))
+            elif event["event"] == "result":
+                use = event["result"]["usage"]
+                result.update(answer=event["result"].get("response", ""), tokens=use["input_tokens"] + use["cache_read_tokens"])
+            continue
         item = event.get("item") or {}
         if event["type"] == "assistant":
             calls = [part["input"] for part in event["message"]["content"] if part["type"] == "tool_use"]

@@ -127,7 +127,7 @@ if __name__ == "__main__":
     asked = ask.parse_args()
     PLUG, PLACE = hosts.plugin(), tempfile.mkdtemp(prefix="fi-without-")
     HOST = asked.host
-    asked.models = asked.models or {"claude": ["opus", "sonnet"], "codex": [hosts.MODELS["codex"]]}[HOST]
+    asked.models = asked.models or {"claude": ["opus", "sonnet"]}.get(HOST, [hosts.MODELS[HOST]])
     SIDES = {side.split("=")[0]: Path(side.split("=")[1]) if "=" in side else {"without": None, "with": PLUG}[side] for side in asked.sides}
     if asked.fix:
         with ThreadPoolExecutor(asked.at_once) as pool:

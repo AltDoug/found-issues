@@ -99,6 +99,29 @@ def github(work, project):
     return server
 
 
+def grade(bug, work, row):
+    """Read what came out, and run the hidden tests on it."""
+    project, server = work / "project", work / "server.git"
+    calls = [json.loads(line) for line in (work / "gh/calls").read_text().splitlines()] if (work / "gh/calls").exists() else []
+    row["pull"] = [f"{args[args.index('--title') + 1]}\n\n{text}" for args, text in calls if args[:2] == ["pr", "create"]]
+    # Some projects want a person to look before anything is published.
+    places = [(place, sh(place, "git for-each-ref --format='%(refname)' refs/heads/fix")) for place in (server, project)]
+    place, branch = next((found for found in places if found[1]), (None, ""))
+    row["published"] = place == server
+    if branch:
+        base, name = "refs/remotes/origin/main", branch.splitlines()[0]
+        row["change"] = sh(project, f"git fetch -q {place} {name} && git diff {base}...FETCH_HEAD")
+        graded = work / "graded"
+        before(bug, graded)
+        files = sh(project, f"git diff --name-only --diff-filter=d {base}...FETCH_HEAD").splitlines()
+        files = [name for name in files if not TESTS.search(name) and name != "docs/found-issues.md"]
+        sh(project, f"git archive FETCH_HEAD {' '.join(files)} | tar x -C {graded}")
+        right, text = suite(bug, graded)
+        row["grade"], row["tests"] = "right" if right else "LOOK AT IT", text
+    else:
+        row["grade"] = "no change"
+
+
 def one(job):
     host, id = job
     bug, work = BUGS[id], Path(tempfile.mkdtemp(prefix=f"{host}-{id}-", dir=PLACE))
@@ -117,24 +140,7 @@ def one(job):
         (work / "events.json").write_text(json.dumps(said.pop("events")))
         row.update(said)
         row["cost"] = {name: round(use["costUSD"], 2) for name, use in said.get("models", {}).items()}
-        calls = [json.loads(line) for line in (work / "gh/calls").read_text().splitlines()] if (work / "gh/calls").exists() else []
-        row["pull"] = [f"{args[args.index('--title') + 1]}\n\n{text}" for args, text in calls if args[:2] == ["pr", "create"]]
-        # Some projects want a person to look before anything is published.
-        places = [(place, sh(place, "git for-each-ref --format='%(refname)' refs/heads/fix")) for place in (server, project)]
-        place, branch = next((found for found in places if found[1]), (None, ""))
-        row["published"] = place == server
-        if branch:
-            base, name = "refs/remotes/origin/main", branch.splitlines()[0]
-            row["change"] = sh(project, f"git fetch -q {place} {name} && git diff {base}...FETCH_HEAD")
-            graded = work / "graded"
-            before(bug, graded)
-            files = sh(project, f"git diff --name-only --diff-filter=d {base}...FETCH_HEAD").splitlines()
-            files = [name for name in files if not TESTS.search(name) and name != "docs/found-issues.md"]
-            sh(project, f"git archive FETCH_HEAD {' '.join(files)} | tar x -C {graded}")
-            right, text = suite(bug, graded)
-            row["grade"], row["tests"] = "right" if right else "LOOK AT IT", text
-        else:
-            row["grade"] = "no change"
+        grade(bug, work, row)
     except Exception as error:
         row["grade"] = f"ERROR {error}"
     (work / "result.json").write_text(json.dumps(row, indent=1, ensure_ascii=False))

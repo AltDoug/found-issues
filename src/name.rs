@@ -34,6 +34,12 @@ pub fn own() -> Option<PathBuf> {
     }
 }
 
+/// Whether another agent installed this copy, such as `.claude`.
+pub fn installed_by(agent: &str) -> bool {
+    let place = format!("/{agent}/plugins/");
+    own().is_some_and(|own| slashes(&own).contains(&place))
+}
+
 /// Whether this copy stands inside a skill and not in the plugin's own folder.
 pub fn in_a_skill() -> bool {
     let root = own().and_then(|own| Some(own.parent()?.parent()?.to_owned()));

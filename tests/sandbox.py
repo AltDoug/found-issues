@@ -98,6 +98,14 @@ class Sandbox(unittest.TestCase):
             return None
         return json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
 
+    def antigravity(self, event, me="main", cwd=None, **more):
+        """Its events have other names. A subagent is a conversation below the main one."""
+        data = {"hookEventName": event, "conversationId": me, "rootConversationId": "main",
+                "cwd": str(cwd or self.root), "lastUserInput": "", **more}
+        done = self.run_in(self.base, BIN, "hook", "agy", input=json.dumps(data))
+        self.assertEqual((0, ""), (done.returncode, done.stderr))
+        return json.loads(done.stdout) if done.stdout else None
+
     def committed(self, command="git commit -m x", said="", cwd=None):
         return self.hook("PostToolUse", cwd=cwd, tool_name="Bash", tool_input={"command": command},
                          tool_response={"stdout": said})

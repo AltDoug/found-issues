@@ -64,7 +64,11 @@ you: show it [AGENTS.md](AGENTS.md).
 | Reminds after a commit | ✓ | ✓ | – |
 | Status line | ✓ | – | ✓ |
 | Fixes and checks | ✓ | ✓ | not yet |
-| Auto-fix, Auto-merge | ✓ | ✓ | not yet |
+| Auto-fix | ✓ | ✓ | not yet |
+| Auto-merge | ✓ | – | not yet |
+
+In Codex you merge yourself. It doesn't show the program which agent gave the verdict, and without
+that nothing merges alone.
 
 ## Why?
 

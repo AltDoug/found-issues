@@ -68,7 +68,7 @@
   "base": "49a2c810717dd96ddace164e133ba10d82e6fb61",
   "fix": "63c34b088f165b5c348a76beec9161d4c31d8a25",
   "issue": "src/rules.ts:86 — a task in a list whose box holds a tab or a non-breaking space, as in '- [\\t] text', is shown as plain text. GitHub shows an empty checkbox for every kind of space there, and marked should too",
-  "setup": "npm ci -s --ignore-scripts --no-audit --no-fund && node node_modules/esbuild/install.js && npm run -s build:esbuild",
+  "setup": "npm ci -s --allow-remote=all --ignore-scripts --no-audit --no-fund && node node_modules/esbuild/install.js && npm run -s build:esbuild",
   "suite": "npm run -s build:esbuild && npm run -s test:specs && npm run -s test:unit"
  },
  {
@@ -104,7 +104,7 @@
   "base": "495259fb3d3af0bed01daac5136eb76461dfb709",
   "fix": "667550d9872a8d8911c2e0ffc3cff035dedeb1b7",
   "issue": "lib/yargs-parser.ts:588 — an array option with an equals sign and nothing after it (-a= or --arr=) takes the next word of the command line or stays empty. It should be a list with one empty string, as it is for other options",
-  "setup": "npm ci -s --ignore-scripts --no-audit --no-fund && npm run -s compile",
+  "setup": "npm ci -s --allow-remote=all --ignore-scripts --no-audit --no-fund && npm run -s compile",
   "suite": "npm run -s pretest && npx mocha \"test/*.mjs\""
  },
  {
@@ -154,7 +154,7 @@
   "base": "f13101345b245764586fb523a5338f0a33d69f16",
   "fix": "cd9807bd36343ae565fed0a463b4679a4183fd8d",
   "issue": "lib/yargs-parser.ts:778 — a hexadecimal argument above Number.MAX_SAFE_INTEGER, such as --foo 0x20000000000000, is turned into a number and loses digits. It should stay a string, as a decimal argument of that size does",
-  "setup": "npm ci -s --ignore-scripts --no-audit --no-fund && npm run -s compile",
+  "setup": "npm ci -s --allow-remote=all --ignore-scripts --no-audit --no-fund && npm run -s compile",
   "suite": "npm run -s pretest && npx mocha \"test/*.mjs\""
  },
  {
@@ -174,7 +174,7 @@
   "base": "7d1bd55853ecbb024e1f6fd296ec52985ee7b698",
   "fix": "49a2c810717dd96ddace164e133ba10d82e6fb61",
   "issue": "src/Tokenizer.ts:1459 — '*~~\"hello\"~~' and '_~~(foo)~~' are shown with their tildes. GitHub counts * and _ as punctuation, so the text should be struck through, as it is after any other punctuation",
-  "setup": "npm ci -s --ignore-scripts --no-audit --no-fund && node node_modules/esbuild/install.js && npm run -s build:esbuild",
+  "setup": "npm ci -s --allow-remote=all --ignore-scripts --no-audit --no-fund && node node_modules/esbuild/install.js && npm run -s build:esbuild",
   "suite": "npm run -s build:esbuild && npm run -s test:specs && npm run -s test:unit"
  },
  {

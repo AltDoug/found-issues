@@ -15,7 +15,7 @@ sources:
   - skills/fix.md
 proven: 2026-12-25
 proven-hash: e6c6857869eb
-proven-sources: 1cf9bf129ef2
+proven-sources: db342971506a
 ---
 
 ## What it is
@@ -32,7 +32,7 @@ GitHub the user sees the change first.
 
 ## How to get to it
 
-Like [core-4](core-4.md): build it and call it by its full path. The drive below plays both
+Like [list](list.md): build it and call it by its full path. The drive below plays both
 agents itself, so it needs no model and no account. The way through GitHub is covered with a
 stand-in for `gh` in `tests/test_fix.py`.
 
@@ -125,6 +125,31 @@ found "answer $ID 'two'"
 found "fix start $ID --auto"
 $F has "$SB" 'The user decided: two'
 $F lacks "$SB" 'nine'
+found "fix stop $ID"
+
+# Antigravity has no names for the agents. The program knows one by the order it was started with.
+agy() { # EVENT CONVERSATION TOOL ARGS RESULT
+  python3 -c 'import json, sys
+e, who, tool, args, result, cwd = sys.argv[1:]
+print(json.dumps({"hookEventName": e, "conversationId": who, "rootConversationId": "main", "cwd": cwd,
+                  "toolCall": {"name": tool, "args": json.loads(args)}, "result": result}))' \
+    "$@" "$SB/repo" > "$SB/tmp/event"
+  found 'hook agy < ../tmp/event'
+}
+$F run "$SB" "ANTIGRAVITY_AGENT=1 found-issues fix start $ID"
+$F has "$SB" 'the Model `Gemini Neon (Medium)`'
+ORDER=$(python3 -c 'import json, sys
+text = sys.stdin.read().split("exactly this Prompt:\n\n")[1].split("\n\nWhen its report")[0]
+print(json.dumps({"TypeName": "self", "Prompt": text}))' < "$SB/tmp/.last")
+agy PostToolUse main invoke_subagent "$ORDER" '{"conversationId":  "helper"}'
+$F silent "$SB"
+agy PreToolUse another send_message '{"Message": "I looked around."}' ''
+$F silent "$SB"
+agy PreToolUse helper send_message '{"Message": "I looked around."}' ''
+$F has "$SB" '"decision":"deny"'
+$F has "$SB" 'no commit and no answer'
+agy PreToolUse helper send_message "{\"Message\": \"BLOCKED $ID: no database here\"}" ''
+$F silent "$SB"
 found "fix stop $ID"
 
 # A link that the project brings never gets the copy.
