@@ -18,8 +18,10 @@ Fixes go into the newest version. Version 3 and older get none.
   run something, or write outside of the list and its own folders.
 - An entry that gets into a session as an instruction, without anybody reading the list. Hooks
   never repeat text from the list.
-- A project that you only downloaded and that changes your settings, switches on Auto-fix or
-  Auto-merge, or publishes something.
+- A project that you only cloned or downloaded and that changes your settings, switches on
+  Auto-fix or Auto-merge, or publishes something. A folder that somebody gives you with its
+  `.git` inside is another matter. Git itself already runs commands that such a folder names,
+  so open one only if you trust them.
 - A pull request that merges itself although one of the conditions in the
   [help](README.md#settings) isn't met.
 - Secrets or private folder names in a pull request, a log or the program.
