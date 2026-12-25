@@ -277,7 +277,7 @@ pub struct Work {
     pub lines: Vec<String>,
     /// What the user has answered here, for each issue.
     #[serde(default)]
-    pub answers: BTreeMap<String, String>,
+    pub answers: Option<BTreeMap<String, String>>,
     pub branch: String,
     /// The commit it started from, and the branch it should go to.
     pub base: String,
@@ -311,6 +311,9 @@ pub struct Work {
     /// The commit that GitHub made of it, if somebody asked.
     #[serde(default)]
     pub merged: Option<String>,
+    /// Commits that say so, and GitHub said no.
+    #[serde(default)]
+    denied: Vec<String>,
     /// Closing the entry in the pull request would collide with another one.
     #[serde(default)]
     pub stays: bool,
@@ -333,10 +336,11 @@ impl Work {
             name: name.to_owned(),
             ids: rows.iter().map(|row| row.id.clone()).collect(),
             lines: rows.iter().map(|row| row.entry.raw.to_owned()).collect(),
-            answers: rows
-                .iter()
-                .filter_map(|row| Some((row.id.clone(), answers::given(project, &row.id)?)))
-                .collect(),
+            answers: Some(
+                rows.iter()
+                    .filter_map(|row| Some((row.id.clone(), answers::given(project, &row.id)?)))
+                    .collect(),
+            ),
             branch: format!(
                 "fix/{}-{name}",
                 slug(&folders::short(rows[0].text(), project))
@@ -363,6 +367,7 @@ impl Work {
             sent: Vec::new(),
             url: None,
             merged: None,
+            denied: Vec::new(),
             stays: false,
         }
     }
@@ -505,10 +510,19 @@ impl Work {
 
     /// Remember the merge, unless a command has begun it anew or ended it since.
     pub fn arrived_as(&self, project: &Project, commit: &str) -> io::Result<()> {
+        self.learn(project, |latest| latest.merged = Some(commit.to_owned()))
+    }
+
+    /// Remember that these commits are not the merge.
+    pub fn denied(&self, project: &Project, commits: &[String]) -> io::Result<()> {
+        self.learn(project, |latest| latest.denied.extend_from_slice(commits))
+    }
+
+    fn learn(&self, project: &Project, edit: impl FnOnce(&mut Self)) -> io::Result<()> {
         store::update(&self.file(project)?, "", |text| {
             let mut latest: Self = serde_json::from_str(text)?;
             if latest.waits_for_merge() && latest.url == self.url {
-                latest.merged = Some(commit.to_owned());
+                edit(&mut latest);
             }
             Ok((serde_json::to_string_pretty(&latest)? + "\n", ()))
         })
@@ -568,10 +582,11 @@ impl Work {
             .collect()
     }
 
-    /// The lines that change between two commits, wherever they are now.
+    /// The lines that change between two commits and those around them, wherever
+    /// they are now.
     fn lines(&self, project: &Project, from: &str, to: &str) -> Option<Vec<String>> {
         let args = [
-            &["diff-tree", "-r", "-p", "-U0", "--binary", "--no-renames"][..],
+            &["diff-tree", "-r", "-p", "-U3", "--binary", "--no-renames"][..],
             // The project can name programs for this.
             &["--no-ext-diff", "--no-textconv", from, to],
         ];
@@ -601,14 +616,18 @@ impl Work {
         ours.is_some() && named.iter().any(same)
     }
 
-    /// Whether a commit of the default branch says that it is the merge.
-    pub fn is_claimed(&self, project: &Project) -> bool {
+    /// Commits of the default branch that say that they are the merge, without
+    /// those that GitHub knows nothing of.
+    pub fn claims(&self, project: &Project) -> Vec<String> {
         let branches = Branches::read(project).map(|branches| branches.default);
-        let mut branches = branches.unwrap_or_default().into_iter();
-        branches.any(|branch| {
-            let range = format!("{}..{branch}", self.base);
-            !self.named_in(project, &range).is_empty()
-        })
+        let branches = branches.unwrap_or_default().into_iter();
+        let mut all: Vec<_> = branches
+            .flat_map(|branch| self.named_in(project, &format!("{}..{branch}", self.base)))
+            .filter(|commit| !self.denied.contains(commit))
+            .collect();
+        all.sort();
+        all.dedup();
+        all
     }
 
     /// Whether this branch had exactly these versions of the changed files,
@@ -805,25 +824,27 @@ pub fn stays_inside(copy: &Path) -> io::Result<()> {
     if there.is_none_or(|path| real(path).is_ok_and(|path| path.starts_with(root))) {
         return Ok(());
     }
-    let known = git(root, &["ls-files", "--stage", "-z"])?;
-    let links = copy
-        .ancestors()
-        .take(depth)
-        .filter(|path| path.is_symlink());
-    for name in links.filter_map(|path| path.strip_prefix(root).ok()) {
-        let name = slashes(name);
-        let is_it = |line: &str| {
-            let path = line.split_once('\t').map_or("", |(_, path)| path);
-            // Not every computer tells large and small letters apart.
-            line.starts_with("120000 ") && path.eq_ignore_ascii_case(&name)
-        };
-        if known.split('\0').any(is_it) {
-            return Err(io::Error::other(format!(
-                "{name} is a link that belongs to this project and leads out of it. The copy for the fix would end up there. Ask the user about it"
-            )));
-        }
+    // The first link on the way counts. Everything behind it is where it leads.
+    let way: Vec<_> = copy.ancestors().take(depth).collect();
+    let link = way.into_iter().rev().find(|path| path.is_symlink());
+    let link = link.and_then(|path| Some((path, path.parent()?, path.file_name()?)));
+    let Some((link, folder, name)) = link else {
+        return Ok(());
+    };
+    // Its folder can be a submodule, which has files of its own.
+    let known = git(folder, &["ls-files", "--stage", "-z"])?;
+    let is_it = |line: &str| {
+        let path = line.split_once('\t').map_or("", |(_, path)| path);
+        // Not every computer tells large and small letters apart.
+        line.starts_with("120000 ") && name.eq_ignore_ascii_case(path)
+    };
+    if !known.split('\0').any(is_it) {
+        return Ok(());
     }
-    Ok(())
+    let name = link.strip_prefix(root).map(slashes).unwrap_or_default();
+    Err(io::Error::other(format!(
+        "{name} is a link that belongs to this project and leads out of it. The copy for the fix would end up there. Ask the user about it"
+    )))
 }
 
 /// Whether this folder is one of the copies.

@@ -158,13 +158,6 @@ fn pick<'l, 'a>(
                 clean(row.entry.decide.or(row.entry.hold).unwrap_or_default())
             )));
         }
-        if auto && answers::unknown(project, row) {
-            return Err(refuse(format!(
-                "{0} is not fixed by itself: the list has an answer for it that the user did not give in this clone. Show it to them, and if it is right: {1} answer {0} 'the answer'",
-                list.short(row),
-                me()
-            )));
-        }
         if !rows.iter().any(|other| other.id == row.id) {
             rows.push(row);
         }
@@ -192,6 +185,21 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
     // Whatever comes of it, these have had their turn.
     turn::leave(&project, ids);
     let (rows, tried) = picked?;
+    if let Some(row) = rows
+        .iter()
+        .find(|row| auto && answers::unknown(&project, row))
+    {
+        // It goes on when they have.
+        turn::wait(
+            &project,
+            &rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
+        );
+        return Err(refuse(format!(
+            "{0} is not fixed by itself yet: the list has an answer for it that the user did not give in this clone. Show it to them, and if it is right: {1} answer {0} 'the answer'",
+            list.short(row),
+            me()
+        )));
+    }
     let later = |why: String| {
         turn::wait(
             &project,
@@ -758,9 +766,13 @@ fn status() -> io::Result<String> {
         let rows = work.lines.iter().filter_map(|line| Row::parse(line));
         rows.map(|row| format!("{}  {} {}", &row.id[..4], state(work, &pulls), title(&row)))
     });
-    let next = next
-        .iter()
-        .map(|row| format!("{}  [waits in line] {}", list.short(row), title(row)));
+    let next = next.iter().map(|row| {
+        let state = match answers::unknown(&project, row) {
+            true => "waits, because the user gave its answer somewhere else or not at all",
+            false => "waits in line",
+        };
+        format!("{}  [{state}] {}", list.short(row), title(row))
+    });
     Ok(lines.chain(next).collect::<Vec<_>>().join("\n"))
 }
 
@@ -804,16 +816,12 @@ pub fn close_arrived(project: &Project, writes: bool) {
         if !open || !(writes || changed(project)) {
             continue;
         }
+        // The look at the start of a session never waits for a server.
+        if writes && !arrived(project, &work) {
+            ask_github(project, &mut work);
+        }
         if !there(&work) {
-            // The look at the start of a session never waits for a server.
-            let merged = work
-                .url
-                .clone()
-                .filter(|_| writes && work.merged.is_none() && work.is_claimed(project));
-            work.merged = merged.and_then(|url| ship::merged(project, &url));
-            if work.merged.is_none() || !there(&work) {
-                continue;
-            }
+            continue;
         }
         // Somebody merged it, also if it is critical.
         let close =
@@ -824,6 +832,22 @@ pub fn close_arrived(project: &Project, writes: bool) {
         }
     }
     let _ = close_old(project, writes);
+}
+
+/// A commit says that it is the merge of this pull request, but others changed the
+/// same lines, or the message is wrong. GitHub knows. Ask once for each commit.
+fn ask_github(project: &Project, work: &mut Work) {
+    let new = work.claims(project);
+    let Some(url) = work.url.clone().filter(|_| !new.is_empty()) else {
+        return;
+    };
+    work.merged = ship::merged(project, &url);
+    let _ = match &work.merged {
+        Some(commit) => work.arrived_as(project, commit),
+        // Without an answer it is asked again.
+        None if ship::state(project, &url).is_none() => return,
+        None => work.denied(project, &new),
+    };
 }
 
 /// The same for a pull request that version 3 had noted.

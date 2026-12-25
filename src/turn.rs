@@ -273,7 +273,6 @@ pub fn line<'l, 'a>(project: &Project, list: &'l List<'a>, all: &[Work]) -> Vec<
     let ids = line.iter().filter(|id| !tried(id));
     ids.filter_map(|id| list.rows.iter().find(|row| row.id == *id))
         .filter(|row| row.entry.status == Status::Open && !row.asks())
-        .filter(|row| !answers::unknown(project, row))
         .collect()
 }
 
@@ -291,6 +290,7 @@ fn first(project: &Project) -> Option<String> {
     let line = line(project, &list, &all);
     let row = line
         .into_iter()
+        .filter(|row| !answers::unknown(project, row))
         .find(|row| shared(project, &all, row).is_none())?;
     Some(format!("{} fix start {} --auto", me(), list.short(row)))
 }

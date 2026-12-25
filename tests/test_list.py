@@ -153,7 +153,7 @@ class Recording(Sandbox):
         (self.base / "other/found-issues.md").write_text("- [open] 2026-12-01 a.py:1 — private\n", encoding="utf-8")
         notes = self.base / "notes"
         notes.mkdir()
-        (notes / "docs").symlink_to("../other")
+        (notes / "docs").symlink_to(Path("../other"))
         for command in (("log", "A page — x"), ("list",)):
             self.assertIn("outside this project", self.refused(*command, cwd=notes))
         self.assertIsNone(self.hook("SessionStart", cwd=notes))
@@ -241,7 +241,7 @@ class Reading(Sandbox):
         self.assertIn("0 open for a.py", self.fi("list", "a.py"))
         self.fi("answer", asks, "Remove it")
         self.assertNotIn("wait for", self.fi())
-        self.assertIn("The user's answer: Remove it", self.fi("show", asks))
+        self.assertIn("The user decided: Remove it", self.fi("show", asks))
 
     def test_a_long_list_stays_short(self):
         self.list.parent.mkdir()
@@ -280,10 +280,11 @@ class Reading(Sandbox):
             self.assertNotRegex(out, "[\x1b\u202e]")
         # Letters and spaces that only a model can read.
         for signs in ("\U000e0072\U000e006d", "\u200b", "\u2063\u2064", "a\u200d", "é\u200c\u200d", "\U000e0101", "a\ufe0f"):
-            self.assertIn("invisible signs", self.refused("log", f"src/a.py:3 — all is {signs} well"))
+            said = self.refused("log", f"src/a.py:3 — all is {signs} well")
+            self.assertRegex(said, r"a sign that nobody sees \(U\+[0-9A-F]{4,5}\)")
             self.list.write_text(f"- [open] 2026-12-01 src/a.py:1 — a{signs} b\n", encoding="utf-8")
             self.assertIn("�", self.fi())
-        for text in ("می\u200cخواهم", "👩\u200d❤\ufe0f\u200d👨 and 1\ufe0f\u20e3", "ク\ufe0e"):
+        for text in ("می\u200cخواهم", "API\u200cها", "👩\u200d❤\ufe0f\u200d👨 and 1\ufe0f\u20e3", "ク\ufe0e"):
             self.log(f"src/a.py:3 — it prints {text}")
             self.assertIn(f"it prints {text}", self.fi())
 

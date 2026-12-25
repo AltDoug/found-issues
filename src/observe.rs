@@ -1,6 +1,5 @@
 //! Turn what an agent typed into a place and a description.
 //! Be generous with the spelling and strict with what ends up in the list.
-use crate::commands::clean;
 use crate::name::me;
 use crate::project::{real, slashes, Project};
 use crate::work::COPIES;
@@ -30,11 +29,15 @@ fn unclear() -> io::Error {
 }
 
 /// Signs that nobody sees, or that change how the rest of a line is shown.
-pub fn hidden(before: char, sign: char) -> bool {
+fn hidden(before: char, sign: char, after: char) -> bool {
     match sign {
-        // Persian and Indian words and joined pictures need them. A row of them
-        // or one in an English word would be a message that only a model reads.
-        '\u{200c}' | '\u{200d}' => before.is_ascii() || matches!(before, '\u{200c}' | '\u{200d}'),
+        // Persian and Indian words and joined pictures need them, also between a
+        // name like API and its ending. A row of them or one in an English word
+        // would be a message that only a model reads.
+        '\u{200c}' | '\u{200d}' => {
+            let word = !before.is_ascii() || (!after.is_ascii() && after.is_alphabetic());
+            !word || matches!(before, '\u{200c}' | '\u{200d}')
+        }
         // The same for how a picture is drawn, which can begin with a number.
         '\u{fe0e}' | '\u{fe0f}' => {
             let picture = !before.is_ascii() || matches!(before, '#' | '*' | '0'..='9');
@@ -64,6 +67,23 @@ pub fn hidden(before: char, sign: char) -> bool {
                     | '\u{e0000}'..='\u{e0fff}')
         }
     }
+}
+
+/// Text may come from anybody. Show no hidden signs.
+pub fn clean(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut before = ' ';
+    let mut signs = text.chars().peekable();
+    while let Some(sign) = signs.next() {
+        let after = signs.peek().copied().unwrap_or(' ');
+        out.push(if hidden(before, sign, after) {
+            '�'
+        } else {
+            sign
+        });
+        before = sign;
+    }
+    out
 }
 
 /// Keys and tokens with a well-known shape. The list is part of the project.
@@ -207,8 +227,13 @@ fn inside(project: &Project, found: &Path) -> io::Result<Option<String>> {
 
 pub fn observation(project: &Project, cwd: &Path, text: &str) -> io::Result<Observation> {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if clean(&flat) != flat {
-        return Err(wrong("the text contains invisible signs"));
+    let shown = clean(&flat);
+    let mut signs = flat.chars().zip(shown.chars());
+    if let Some((sign, _)) = signs.find(|(sign, shown)| sign != shown) {
+        return Err(wrong(&format!(
+            "the text contains a sign that nobody sees (U+{:04X}). Leave it out",
+            u32::from(sign)
+        )));
     }
     if flat.len() > LONGEST {
         return Err(wrong("too long. Keep it under 2,000 characters"));
@@ -359,7 +384,7 @@ mod tests {
             ("something is off", "write it like this"),
             ("src/a.py:2 — ", "write it like this"),
             ("../..:1 — x", "outside"),
-            ("src/a.py:2 — use \u{202e}this", "invisible"),
+            ("src/a.py:2 — use \u{202e}this", "nobody sees (U+202E)"),
         ] {
             let error = observation(&project, &folder.0, text).unwrap_err();
             assert!(error.to_string().contains(why), "{text}: {error}");

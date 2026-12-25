@@ -340,6 +340,10 @@ pub fn reason(
         if is_test(path) && old != "000000" {
             return Ok(Some(format!("it changes existing tests in {path}")));
         }
+        // Python loads this one before the tests that are there already.
+        if is_test(path) && path.ends_with("/__init__.py") {
+            return Ok(Some(format!("the existing tests would load {path}")));
+        }
     }
     // `added<tab>removed<tab>path<zero>`, and `-` for a file that isn't text.
     for line in ask(&["--numstat"])?.split_terminator('\0') {

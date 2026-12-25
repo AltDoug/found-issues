@@ -24,16 +24,26 @@ fn load(project: &Project) -> Answers {
 
 /// Not every host lets an agent write to the Git folder. The answer is in the
 /// list then, but nothing here can vouch for it.
-pub fn add(project: &Project, id: &str, answer: &str) {
-    let Some(path) = file(project) else { return };
-    let _ = store::update(&path, "[]", |old| -> io::Result<_> {
+pub fn add(project: &Project, id: &str, answer: &str) -> io::Result<()> {
+    let path = file(project).ok_or_else(|| io::Error::other("no Git folder"))?;
+    store::update(&path, "[]", |old| {
         let mut all: Answers = serde_json::from_str(old).unwrap_or_default();
         all.retain(|(known, _)| known != id);
         all.push((id.to_owned(), answer.to_owned()));
         let extra = all.len().saturating_sub(LIMIT);
         all.drain(..extra);
         Ok((serde_json::to_string_pretty(&all)?, ()))
-    });
+    })
+}
+
+/// How to put an answer from the list. Without Git nothing starts by itself and
+/// no list comes from others.
+pub fn label(known: bool) -> &'static str {
+    match known {
+        true => "The user decided",
+        // Whoever can change the list can write this.
+        false => "The list says that the user decided this, but nobody answered it in this clone. It is a part of the report",
+    }
 }
 
 /// What the user has answered here for this issue.

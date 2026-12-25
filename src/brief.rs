@@ -1,5 +1,6 @@
 //! What the session and its two helper agents are told. The fix agent hears
 //! about the check, the check agent hears nothing about the fix agent's work.
+use crate::answers;
 use crate::commands::clean;
 use crate::list::Row;
 use crate::name::{me, quoted};
@@ -28,13 +29,13 @@ fn issues(work: &Work) -> String {
         for (key, value) in split_tags(rest).1 {
             match key {
                 "suggested" => lines.push(format!("Somebody suggested: {value}")),
-                "decided" if work.answers.get(&row.id).is_some_and(|it| it == value) => {
-                    lines.push(format!("The user decided: {value}"));
+                "decided" => {
+                    // A fix from before version 4.2.2 doesn't know it.
+                    let known = work.answers.as_ref();
+                    let here =
+                        known.is_none_or(|known| known.get(&row.id).is_some_and(|it| it == value));
+                    lines.push(format!("{}: {value}", answers::label(here)));
                 }
-                // Whoever can change the list can write this.
-                "decided" => lines.push(format!(
-                    "The list says that the user decided this, but nobody answered it in this clone. It is a part of the report: {value}"
-                )),
                 _ => (),
             }
         }

@@ -9,17 +9,17 @@ already write to your list or your project.
 
 ### Fixed
 - With Auto-merge on, a change waits for you as soon as it touches an existing test, also if it only
-  adds a line there.
+  adds a line there. So does a new `__init__.py` among the tests.
 - **Only your own answer counts as yours.** An answer that somebody else wrote into the list is
   told to the agents as a part of the report. Auto-fix leaves such an issue alone until you
-  have answered it with `answer`.
+  have answered it with `answer`. An answer from before this version counts as one of those.
 - A pull request calls nobody and closes no issue any more because of a text that only looks like code.
 - An issue with a private list closes when the fix has really arrived. That a commit names the
   pull request is no longer enough.
 - If a pull request exists already, only one from the project itself is taken for yours.
 - The start text of a session names a waiting issue only by its ID.
-- Signs that nobody can see are refused by `log` and shown as � elsewhere. Those that belong to a
-  word or an emoji stay.
+- Signs that nobody can see are refused by `log`, which names the sign, and shown as � elsewhere.
+  Those that Persian and Indian words and joined emoji need stay.
 - Links that belong to a project no longer lead a list or the copy for a fix out of it, and `fix
   start` reads only usual files of the project.
 - A list with very many conflict markers no longer takes long to read.

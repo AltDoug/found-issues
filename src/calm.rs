@@ -3,7 +3,10 @@
 //!
 //! Code stays as it is, because GitHub looks for neither there. But a report can
 //! hold something that ends the code elsewhere than it seems. So code counts only
-//! up to the first thing that could: after that, everything is treated as text.
+//! up to the first thing that could. What comes after it is treated as text, to
+//! the end of the paragraph or, if it can go on behind that, to the end of all.
+
+use std::ops::Range;
 
 /// GitHub shows nothing of this, and it separates what is around it.
 const BREAK: &str = "<!-- -->";
@@ -11,10 +14,22 @@ const CLOSING: [&str; 9] = [
     "close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved",
 ];
 
+/// How far something reaches that can end code elsewhere.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Doubt {
+    None,
+    Paragraph,
+    All,
+}
+
+/// Longer ones are no code for GitHub, or count as this long.
+const LONGEST_CODE: usize = 80;
+const LONGEST_BLOCK: usize = 255;
+
 /// For a page in Markdown.
 pub fn page(text: &str) -> String {
     let mut out = String::new();
-    let mut sure = true;
+    let mut doubt = Doubt::None;
     // How many signs the open code block began with.
     let mut block = 0;
     let mut at = 0;
@@ -27,11 +42,14 @@ pub fn page(text: &str) -> String {
             if ends(line, block) {
                 block = 0;
             }
-        } else if sure && begins > 2 && !line[begins..].contains('`') {
+        } else if doubt == Doubt::None && begins > 2 && !line[begins..].contains('`') {
             out += line;
-            block = begins;
+            block = begins.min(LONGEST_BLOCK);
         } else {
-            sure = shown(text, start..at, sure, &mut out);
+            if doubt == Doubt::Paragraph && blank(line) {
+                doubt = Doubt::None;
+            }
+            doubt = shown(text, start..at, doubt, &mut out);
         }
     }
     out
@@ -47,35 +65,55 @@ pub fn plain(text: &str) -> String {
             false => Some(sign),
         }
     });
-    signs.collect()
+    let out: String = signs.collect();
+    // `##12` was `#12` after that.
+    if out == text {
+        return out;
+    }
+    plain(&out)
 }
 
-/// One line outside of a code block. Says whether code can still be told apart.
-fn shown(text: &str, line: std::ops::Range<usize>, mut sure: bool, out: &mut String) -> bool {
+fn blank(text: &str) -> bool {
+    text.trim_matches([' ', '\t', '\n']).is_empty()
+}
+
+/// One line outside of a code block.
+fn shown(text: &str, line: Range<usize>, mut doubt: Doubt, out: &mut String) -> Doubt {
     let mut at = line.start;
     while let Some(sign) = text[at..line.end].chars().next() {
         let rest = &text[at..line.end];
         if sign == '`' {
-            sure = sure && !address(&text[..at]);
-            let code = sure.then(|| code(rest)).flatten();
-            sure = code.is_some();
-            let end = code.unwrap_or(ticks(rest));
+            if address(&text[..at]) {
+                doubt = doubt.max(Doubt::Paragraph);
+            }
+            let size = ticks(rest);
+            let code = (doubt == Doubt::None).then(|| code(rest)).flatten();
+            if code.is_none() {
+                // Three can also begin a block inside of a list or a quote.
+                let reach = if size > 2 {
+                    Doubt::All
+                } else {
+                    Doubt::Paragraph
+                };
+                doubt = doubt.max(reach);
+            }
+            let end = code.unwrap_or(size);
             out.push_str(&rest[..end]);
             at += end;
             continue;
         }
-        sure = sure && !confuses(rest);
+        doubt = doubt.max(confuses(rest));
         let after = &rest[sign.len_utf8()..];
         out.push(sign);
-        if sign == '&' && is_name(after) {
-            // `&#64;` is another way to write `@`.
+        if sign == '&' && after.starts_with(|c: char| c == '#' || c.is_ascii_alphabetic()) {
+            // `&#64;` is another way to write `@`, and HTML knows it without its end.
             out.push_str("amp;");
         } else if calls(&text[..at], sign, after) {
             out.push_str(BREAK);
         }
         at += sign.len_utf8();
     }
-    sure
+    doubt
 }
 
 fn ticks(text: &str) -> usize {
@@ -86,8 +124,7 @@ fn ticks(text: &str) -> usize {
 fn ends(line: &str, block: usize) -> bool {
     let rest = line.trim_start_matches(' ');
     let after = rest.trim_start_matches('`');
-    let blank = after.trim_matches([' ', '\t', '\n']).is_empty();
-    line.len() - rest.len() < 4 && rest.len() - after.len() >= block && blank
+    line.len() - rest.len() < 4 && rest.len() - after.len() >= block && blank(after)
 }
 
 /// How long the code is that begins here. It ends with as many signs as it began
@@ -96,6 +133,9 @@ fn ends(line: &str, block: usize) -> bool {
 fn code(text: &str) -> Option<usize> {
     let size = ticks(text);
     let mut at = size;
+    if size > LONGEST_CODE {
+        return None;
+    }
     loop {
         at += text[at..].find('`')?;
         let end = ticks(&text[at..]);
@@ -109,29 +149,30 @@ fn code(text: &str) -> Option<usize> {
 /// Whether this ends in an address. GitHub makes a link of it, and a sign right
 /// behind it becomes a part of that link.
 fn address(text: &str) -> bool {
-    let start = text.trim_end_matches(|c: char| !c.is_whitespace()).len();
-    let word = text[start..].to_ascii_lowercase();
+    let word = word(text).to_ascii_lowercase();
     word.contains("://") || word.contains("www.")
+}
+
+/// What stands at the end since the last space. Only the usual ones end a link.
+fn word(text: &str) -> &str {
+    let start = text.trim_end_matches(|c: char| !c.is_ascii_whitespace());
+    &text[start.len()..]
 }
 
 /// What begins here can take in the signs that begin or end code: HTML, a link,
 /// a formula, a block of the other kind, or a sign that counts as a letter.
-fn confuses(text: &str) -> bool {
+fn confuses(text: &str) -> Doubt {
     let mut signs = text.chars();
     let (first, next) = (signs.next(), signs.next().unwrap_or(' '));
     match first {
-        Some('<') => next.is_ascii_alphabetic() || "/!?".contains(next),
-        Some(']') => "(:".contains(next),
-        Some('\\') => next == '`',
-        Some('$') => true,
-        _ => text.starts_with("~~~"),
+        Some('<') if next.is_ascii_alphabetic() || "/!?".contains(next) => Doubt::All,
+        Some('$') if next == '$' => Doubt::All,
+        Some('$') => Doubt::Paragraph,
+        Some(']') if "(:".contains(next) => Doubt::Paragraph,
+        Some('\\') if next == '`' => Doubt::Paragraph,
+        _ if text.starts_with("~~~") => Doubt::All,
+        _ => Doubt::None,
     }
-}
-
-/// The rest of `&amp;`, `&#64;` or `&#x40;`.
-fn is_name(text: &str) -> bool {
-    let end = text.find(|c: char| c != '#' && !c.is_ascii_alphanumeric());
-    end.is_some_and(|end| end > 0 && text[end..].starts_with(';'))
 }
 
 /// Whether GitHub would send a message or close an issue because of this sign.
@@ -162,10 +203,14 @@ fn closes(text: &str) -> bool {
     {
         return false;
     }
-    let start = text.trim_end_matches(|c: char| !c.is_whitespace()).len();
-    let start = text[start..].rfind("http").map_or(start, |at| start + at);
-    let before = text[..start].trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
-    CLOSING.contains(&&*last(before).to_ascii_lowercase())
+    let word = word(text).to_ascii_lowercase();
+    let first = text.len() - word.len();
+    let behind = |at: usize| {
+        let before = text[..first + at].trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        CLOSING.contains(&&*last(before).to_ascii_lowercase())
+    };
+    let mut kinds = ["http://", "https://"].into_iter();
+    behind(0) || kinds.any(|start| word.match_indices(start).any(|(at, _)| behind(at)))
 }
 
 #[cfg(test)]
@@ -210,6 +255,13 @@ mod tests {
             "closes\nhttps://x.org/a/b/issues/<!-- -->3"
         );
         assert_eq!(page("é@ann"), "é@<!-- -->ann");
+        // What is left after one sign is gone can be a call of its own.
+        assert_eq!(plain("fixes ###12, #@13, @@@ann"), "fixes 12, 13, ann");
+        let name = "closes https://github.com/a/httpx/issues/3";
+        assert_eq!(page(name), name.replace("s/3", "s/<!-- -->3"));
+        for text in ["<div>&#x40ann</div>", "<div>&amp@ann #&#x31;2</div>"] {
+            assert!(!page(text).contains("&#") && !page(text).contains("&amp@"));
+        }
     }
 
     #[test]
@@ -221,6 +273,8 @@ mod tests {
             format!("````\n```\n{CALLS}\n```\n````\n"),
             format!("```\n{CALLS}"),
             format!("`a < b`, 1 < 2, `{CALLS}`"),
+            // What is unclear ends with its paragraph.
+            format!("[a](b), `c | d`, https://a.b/`, $1, \\` ` \n \n`{CALLS}`"),
         ] {
             assert_eq!(page(&text), text);
         }
@@ -250,11 +304,18 @@ mod tests {
             "```\na\n    ```\n```\n",
             "```a`\n",
             "https://a.b/` `",
+            "https://a.b/\u{a0}` ` `",
+            "a ``` b\n\n` `",
+            "$$\n\n$$ ` `",
             "(www.a.b/` `",
             "```\na\n```\u{a0}\n```\n",
         ] {
             let text = format!("{start}{CALLS}");
             assert!(safe(&text), "{text}\n{}", page(&text));
         }
+        // GitHub has a limit for both kinds.
+        let (long, longer) = ("`".repeat(81), "`".repeat(300));
+        assert!(safe(&format!("{long}{CALLS}{long}")));
+        assert!(safe(&format!("{longer}\n{}\n{CALLS}", &longer[..255])));
     }
 }

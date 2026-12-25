@@ -10,7 +10,8 @@ from version 4.2.2 on. Last changed on 25 December 2026.
 | Your settings | `~/.config/found-issues`, on Windows `%APPDATA%`, and the Git folder of the project | Until you delete them |
 | Copies of the project during a fix | `.claude/worktrees` in the project | Until the fix is done or given up |
 | What became of the pull requests that the list names | The Git folder of the project. Without Git beside your settings | Until you delete it. What is older than 30 days goes with the next change |
-| What the two agents said about a fix, and a safety copy of the newest 200 issues and of your newest 200 answers | The Git folder of the project | Until they are merged or no longer needed, at the latest when you delete that folder |
+| Your newest 200 answers to questions about an issue | The Git folder of the project | Until you delete that folder |
+| What the two agents said about a fix, and a safety copy of the newest 200 issues | The Git folder of the project | Until they are merged or no longer needed, at the latest when you delete that folder |
 
 **Who gets it.** We get none of it. The program contacts only the Git server of your project and GitHub,
 through your own `git` and `gh` and with your own login:

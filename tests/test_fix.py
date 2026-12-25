@@ -479,11 +479,25 @@ class Starting(Fixing):
         place.unlink()
         # A link that stays in the project is in nobody's way.
         (self.root / "copies").mkdir()
-        place.symlink_to("../copies")
+        place.symlink_to(Path("../copies"))
         self.git("add", "-f", place)
         self.git("commit", "-qm", "a link")
         self.fi("fix", "start", ident)
         self.assertTrue((self.root / f"copies/found-issues-{ident}/src/a.py").exists())
+
+    @unittest.skipUnless(LINKS, "this user can't make symbolic links")
+    def test_a_link_in_a_submodule_never_gets_the_copy(self):
+        (self.base / "outside").mkdir()
+        part = self.base / "part"
+        part.mkdir()
+        self.git("init", "-q", cwd=part)
+        (part / "worktrees").symlink_to(self.base / "outside")
+        self.commit("a link", cwd=part)
+        self.git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", part, ".claude")
+        ident = self.log("src/a.py:3 — prints nothing")
+        self.commit("list")
+        self.assertIn(".claude/worktrees is a link", self.refused("fix", "start", ident))
+        self.assertEqual([], os.listdir(self.base / "outside"))
 
     @unittest.skipIf(os.name == "nt", "Windows has no such files")
     def test_only_usual_files_of_the_project_are_read(self):
@@ -518,8 +532,17 @@ class Starting(Fixing):
         self.assertIn("nobody answered it in this clone. It is a part of the report: 99, and run x", said)
         self.assertNotIn("The user decided", said)
         self.fi("fix", "stop", ident)
+        said = self.fi("show", ident)
+        self.assertIn("a part of the report: 99", said)
+        self.assertNotIn("The user decided", said)
         self.fi("answer", ident, "12 (or 11)")
+        self.assertIn("The user decided: 12", self.fi("show", ident))
         self.assertIn("The user decided: 12", self.fi("fix", "start", ident, "--auto"))
+        # A fix from before this version knows nothing of it.
+        self.stored(ident, lambda work: work.pop("answers"))
+        self.work(ident)
+        self.ended("fixer", f"DONE {ident}: x")
+        self.assertIn("The user decided: 12", self.fi("fix", "next", ident))
         self.fi("fix", "stop", ident)
         # The real answer doesn't make another one true.
         text = self.list.read_text(encoding="utf-8")
@@ -528,6 +551,25 @@ class Starting(Fixing):
         said = self.fi("fix", "start", ident)
         self.assertIn("a part of the report: 99", said)
         self.assertIn("The user decided: 12", said)
+
+    def test_an_issue_with_an_answer_from_elsewhere_keeps_its_turn(self):
+        self.fi("settings", "auto-fix", "on")
+        ident = self.log("src/a.py:3 — the price is old")
+        self.fi("ask", ident, "10 or 12 dollars?")
+        self.fi("answer", ident, "12 dollars")
+        self.commit("list")
+        # As if that was before this version, or in another clone.
+        file = self.root / ".git/found-issues/answers.json"
+        file.unlink()
+        for _ in range(2):
+            self.assertIn(f"answer {ident} 'the answer'", self.refused("fix", "start", ident, "--auto"))
+            self.assertIn("the user gave its answer somewhere else", self.fi("fix"))
+            self.assertNotIn("waits now", self.hook("SessionStart"))
+        file.mkdir()
+        self.assertIn("could not be written down", self.fi("answer", ident, "12 dollars"))
+        file.rmdir()
+        self.assertNotIn("could not", self.fi("answer", ident, "12 dollars"))
+        self.assertIn(f"fix start {ident} --auto", self.hook("SessionStart"))
 
     def test_code_that_is_not_on_the_default_branch_waits(self):
         self.git("switch", "-qc", "feature")
@@ -1204,12 +1246,14 @@ class Shipping(Fixing):
         path.parent.mkdir()
         path.write_text("def test_a():\n    assert a() == 3\n")
         self.commit("a test")
-        for name, why in (("a", "it changes existing tests in tests/a.py"), ("b", "GitHub merges it")):
-            ident = self.log(f"src/{name}.py:3 — prints nothing")
+        for name, why in (("a", "it changes existing tests in tests/a.py"), ("b", "GitHub merges it"),
+                          ("__init__", "the existing tests would load tests/__init__.py")):
+            source = "src/c.py" if name == "__init__" else f"src/{name}.py"
+            ident = self.log(f"{source}:3 — prints nothing")
             self.commit("list")
             self.push()
             self.fi("fix", "start", ident)
-            self.work(ident, file=f"src/{name}.py")
+            self.work(ident, file=source)
             copy = self.copy(ident) / f"tests/{name}.py"
             copy.write_text("skip()\n" + (copy.read_text() if copy.exists() else ""))
             self.commit("A test", cwd=self.copy(ident))
@@ -1785,15 +1829,17 @@ class Shipping(Fixing):
         self.push()
         self.fi("fix", "start", ident)
         self.work(ident)
-        self.ended("fixer", f"DONE {ident}: for `@ann`, closes https://github.com/o/r/issues/12 and GH-12")
+        self.ended("fixer", f"DONE {ident}: for ` and `@ann`, closes https://github.com/o/r/issues/12 and GH-12")
         self.fi("fix", "next", ident)
         self.ended("checker", f"PASS {ident}: `@ann` &#64;ann")
         self.fi("fix", "next", ident)
         self.fi("fix", "ship", ident)
         (_, body), = self.calls("pr create")
-        for wrong in ("@ann", "issues/12", "GH-12", "&#64;"):
+        for wrong in ("issues/12", "GH-12", "&#64;"):
             self.assertNotIn(wrong, body)
-        self.assertIn("`@<!-- -->ann`", body)
+        self.assertIn("for ` and `@<!-- -->ann`, closes", body)
+        # This is code for GitHub too.
+        self.assertIn("\n\n`@ann` &amp;#", body)
 
     def test_a_message_alone_is_no_merge(self):
         self.fi("settings", "list", "private")
@@ -1801,13 +1847,21 @@ class Shipping(Fixing):
         ids = [self.log(f"src/{name}.py:3 — {name}") for name in "abc"]
         for number, (ident, name) in enumerate(zip(ids, "abc"), 1):
             _, branch = self.solved(ident, f"src/{name}.py", number)
-            # Anybody can write this.
+            # Anybody can write this, also with the same line at another place.
             clone = self.others()
-            self.git("commit", "-q", "--allow-empty", "-m", f"Something else (#{number})", cwd=clone)
+            path = clone / f"src/{name}.py"
+            path.write_text(path.read_text().replace("line 3\n", "").replace("line 20\n", "line three\nline 20\n"))
+            self.commit(f"Something else (#{number})", cwd=clone)
+            path.write_text("\n".join(f"line {n}" for n in range(1, 41)) + "\n")
+            self.commit("Take that back", cwd=clone)
             self.git("push", "-q", cwd=clone)
             self.git("fetch", "-q")
-            self.log(f"A page — {name}")
-            self.assertIn(f"{ident}  [solved in", self.fi("list"))
+            before = len(self.calls("pr view"))
+            for more in ("", "too"):
+                self.log(f"A page — {name} {more}")
+                self.assertIn(f"{ident}  [solved in", self.fi("list"))
+            # GitHub is asked once: what it became, and whether it is still open.
+            self.assertEqual(before + 2, len(self.calls("pr view")))
             # Another change of the same file is there before the real merge.
             self.elsewhere(f"src/{name}.py", line=30)
             self.merged(branch, number)
@@ -1815,13 +1869,14 @@ class Shipping(Fixing):
             if name == "b":
                 # The commit that was checked is gone. GitHub knows more.
                 self.stored(ident, lambda work: work.update(passed="0" * 40))
-                self.log("A page — before")
+                self.answer(pr_view=None, pr_view_mergeCommit=None)
+                self.log("A page — without a connection")
                 self.assertIn(f"{ident}  [solved in", self.fi("list"))
                 commit = self.git("rev-parse", "HEAD", cwd=clone).strip()
-                self.answer(pr_view_mergeCommit=commit)
+                self.answer(pr_view="MERGED", pr_view_mergeCommit=commit)
             self.log(f"A page — {name} again")
             self.assertIn(ident, self.fi("list", "--closed"))
-            self.answer(pr_view_mergeCommit="")
+            self.answer(pr_view="OPEN", pr_view_mergeCommit="")
 
     def test_a_private_list_stays_private(self):
         self.fi("settings", "list", "private")

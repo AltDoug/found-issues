@@ -3,7 +3,8 @@ use crate::git::{git, git_exact};
 use crate::list::{insert, is_date, is_id, mark, replace, tag_value, List, Row, HEAD};
 use crate::merge::{combine, inside, leftover, settle, single, typed, without, Settled};
 use crate::name::me;
-use crate::observe::{hidden, observation};
+pub use crate::observe::clean;
+use crate::observe::observation;
 use crate::project::Project;
 use crate::settings::{self, Home};
 use crate::work::{self, Stage};
@@ -48,21 +49,6 @@ pub fn waiting(count: usize) -> String {
         "waits for the user's answer",
         "wait for the user's answer",
     )
-}
-
-/// Text from the list may come from anybody. Show no hidden signs.
-pub fn clean(text: &str) -> String {
-    let mut before = ' ';
-    let signs = text.chars().map(|sign| {
-        let shown = !hidden(before, sign);
-        before = sign;
-        if shown {
-            sign
-        } else {
-            '�'
-        }
-    });
-    signs.collect()
 }
 
 fn open_here() -> io::Result<Project> {
@@ -481,7 +467,11 @@ pub fn answer(word: &str, answer: &str) -> io::Result<String> {
         )
     })?;
     let project = work::here()?;
-    answers::add(&project, &named.take(), &answer);
+    let kept = answers::add(&project, &named.take(), &answer);
+    let done = match kept.is_ok() || project.shared.is_none() {
+        true => done,
+        false => format!("{done}\nIt stands in the list, but could not be written down in the Git folder. So a fix does not know that it comes from the user, and Auto-fix leaves this issue alone."),
+    };
     let begun = work::find(&project, word);
     Ok(match begun {
         Ok(work) if work.stage == Stage::Asked => {

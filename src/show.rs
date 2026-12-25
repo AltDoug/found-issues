@@ -1,7 +1,9 @@
 //! The list for reading. An agent gets short lines with IDs, a script JSON.
+use crate::answers;
 use crate::commands::{clean, title, today, waiting};
 use crate::list::{is_id, List, Row};
 use crate::name::me;
+use crate::project::Project;
 use crate::pulls::{Now, Pulls};
 use crate::settings::Home;
 use crate::{fix, invalid, ship, store, work};
@@ -206,13 +208,13 @@ pub fn show(words: &[String]) -> io::Result<String> {
         }
         out.extend(found.into_iter().map(|row| {
             let state = states.get(&row.id).map(|state| format!("\n{state}"));
-            whole(&list, row) + &state.unwrap_or_default()
+            whole(&project, &list, row) + &state.unwrap_or_default()
         }));
     }
     Ok(out.join("\n\n"))
 }
 
-fn whole(list: &List, row: &Row) -> String {
+fn whole(project: &Project, list: &List, row: &Row) -> String {
     let status = match row.entry.status {
         Status::Open => "open",
         Status::Deferred => "for later",
@@ -231,11 +233,14 @@ fn whole(list: &List, row: &Row) -> String {
         row.text()
     );
     let (_, rest) = Status::prefix(row.entry.raw).unwrap_or((Status::Open, ""));
+    let given = answers::given(project, &row.id);
     for (key, value) in split_tags(rest).1 {
         let name = match key {
             "suggested" => "Suggested",
             "decide" => "Question for the user",
-            "decided" => "The user's answer",
+            // Without Git there is nothing to compare it with.
+            "decided" if project.shared.is_none() => answers::label(true),
+            "decided" => answers::label(given.as_deref() == Some(value)),
             "until" => "Comes back",
             "reason" | "closure" => "Reason",
             "hold" => "On hold",
