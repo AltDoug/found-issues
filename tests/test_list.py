@@ -718,6 +718,31 @@ class Hooks(Sandbox):
         self.assertNotIn("close", text)
         self.assertIsNone(self.hook("SubagentStart", agent_type="Explore"))
 
+    def test_antigravity_hears_the_same_in_its_own_words(self):
+        def told(me):
+            said = self.antigravity("SessionStart", me)
+            return said["injectSteps"][0]["systemMessage"]["systemMessage"]
+        near = self.log("src/a.py:10 — wrong total")
+        self.commit("list")
+        self.assertIn("1 open", told("main"))
+        self.assertIn("close ID", told("main"))
+        self.assertIn(" log '", told("a helper"))
+        self.assertNotIn("close ID", told("a helper"))
+
+        def ran(command, said):
+            return self.antigravity("PostToolUse", toolCall={"name": "run_command", "args": {"CommandLine": command}},
+                                    result=f"Command exited with code 0.\n\nCommand output:\n{said}")
+        self.assertIsNone(ran("git status", "clean"))
+        self.change("a.py", 11)
+        said = self.commit("work")
+        # The answer of the command stays, with ours below it.
+        answer = ran("git commit -m work", said)["overwriteResult"]
+        self.assertTrue(answer.startswith("Command exited with code 0."), answer)
+        self.assertIn(said.strip(), answer)
+        self.assertIn(f"\n{near}  src/a.py:10\n", answer)
+        for event in ("Stop", "PreInvocation", "PreToolUse"):
+            self.assertIsNone(self.antigravity(event))
+
     def test_the_whole_path_where_the_name_means_another_program(self):
         full = BIN.as_posix()
         text = self.hook("SessionStart", host="codex")

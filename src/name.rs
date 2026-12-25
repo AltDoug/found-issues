@@ -34,6 +34,12 @@ pub fn own() -> Option<PathBuf> {
     }
 }
 
+/// Whether Claude Code or Codex installed this copy. Both keep their plugins in
+/// such a folder, and Antigravity doesn't.
+pub fn from_a_cache() -> bool {
+    own().is_some_and(|own| slashes(&own).contains("/plugins/cache/"))
+}
+
 /// Whether this copy stands inside a skill and not in the plugin's own folder.
 pub fn in_a_skill() -> bool {
     let root = own().and_then(|own| Some(own.parent()?.parent()?.to_owned()));

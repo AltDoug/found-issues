@@ -156,6 +156,25 @@ class Package(unittest.TestCase):
                 self.assertEqual(host == "claude", "if" in hook)
                 self.assertTrue(all("commit" in hook[key] for key in hook if key == "if"))
 
+    def test_antigravity_gets_hooks_for_its_own_tools(self):
+        hooks, = json.loads((self.stage() / "hooks.json").read_text()).values()
+        self.assertEqual({"SessionStart", "PreToolUse", "PostToolUse"}, set(hooks))
+        rules = [group["matcher"] for event in ("PreToolUse", "PostToolUse") for group in hooks[event]]
+        for tool, count in (("send_message", 1), ("run_command", 1), ("invoke_subagent", 1), ("read_file", 0)):
+            self.assertEqual(count, sum(bool(re.search(rule, tool)) for rule in rules), tool)
+
+    def test_antigravity_starts_the_hook_on_each_system(self):
+        root = self.stage()
+        command = json.loads((root / "hooks.json").read_text())["found-issues"]["SessionStart"][0]["command"]
+        project = self.base / "project"
+        (project / "docs").mkdir(parents=True)
+        (project / "docs/found-issues.md").write_text("- [open] 2026-12-01 a.py:1 — x\n", encoding="utf-8")
+        event = {"hookEventName": "SessionStart", "conversationId": "a", "rootConversationId": "a", "cwd": str(project)}
+        # Python takes cmd on Windows and sh elsewhere, like Antigravity.
+        done = subprocess.run(command, shell=True, cwd=root, input=json.dumps(event), capture_output=True, text=True, encoding="utf-8")
+        self.assertIn("1 open", json.loads(done.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"])
+        self.assertEqual(1, len(done.stdout.splitlines()))
+
     def test_every_command_in_the_texts_exists(self):
         known = subprocess.check_output([BIN, "--help"], text=True)
         texts = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "skills").glob("*.md"))

@@ -61,8 +61,7 @@ def manifests():
         "hooks/codex.json": {"hooks": codex_hooks()},
         # Antigravity reads this place, and starts the command in the folder that holds this file,
         # never in the project (tried with 1.6.4 and a project that has its own bin/found-issues).
-        "hooks.json": {"found-issues": {"SessionStart": [
-            {"type": "command", "command": "./bin/found-issues hook agy", "timeout": 5}]}},
+        "hooks.json": {"found-issues": antigravity_hooks()},
     }
 
 
@@ -96,6 +95,19 @@ def codex_hooks():
         # Codex has no names for our agents.
         "SubagentStop": [{"hooks": [start(20)]}],
         "PostToolUse": [{"matcher": "Bash", "hooks": [start()]}],
+    }
+
+
+def antigravity_hooks():
+    def start(timeout=5):
+        # Windows starts it with cmd, which wants the first spelling. A shell doesn't find that one.
+        command = r"bin\found-issues hook agy || ./bin/found-issues hook agy"
+        return [{"type": "command", "command": command, "timeout": timeout}]
+    return {
+        "SessionStart": start(),
+        # A subagent reports with a message, and the session goes on before the subagent ends.
+        "PreToolUse": [{"matcher": "^send_message$", "hooks": start(20)}],
+        "PostToolUse": [{"matcher": "^(run_command|invoke_subagent)$", "hooks": start()}],
     }
 
 

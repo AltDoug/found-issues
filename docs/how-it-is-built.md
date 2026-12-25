@@ -52,7 +52,8 @@ its own system and then starts the plugin with all of them inside. In the plugin
 `bin/found-issues` is a small script that picks the program for the computer. Windows
 finds `bin/found-issues.exe` next to it under the same name, so the hooks and the texts
 are the same everywhere. One folder also serves all hosts: Claude Code, Codex and
-Antigravity each read their own manifest and hook file.
+Antigravity each read their own manifest and hook file. Only Claude Code takes the two agents from
+the plugin. In the others a new subagent gets the order to read its guide in `agents/`.
 
 ## A release
 

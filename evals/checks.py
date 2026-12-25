@@ -30,7 +30,7 @@ def one(number):
         (project / "docs").mkdir(exist_ok=True)
         (project / "docs/found-issues.md").write_text(f"# Found issues\n\n- [open] 2026-12-01 {bug['issue']}\n")
         sh(project, "git add -f docs/found-issues.md && git commit -q --no-verify -m 'Record an issue'")
-        env = {**hosts.clean(work, asked.host), ("CLAUDECODE" if asked.host == "claude" else "CODEX_THREAD_ID"): "1"}
+        env = {**hosts.clean(work, asked.host), hosts.SIGNS[asked.host]: "1"}
         fi = lambda *args, text=None: subprocess.run([PLUG / "bin/found-issues", *args], cwd=project, env=env, input=text,
                                                      capture_output=True, text=True, check=True).stdout
         ident = json.loads(fi("list", "--json"))[0]["id"][:4]
@@ -41,9 +41,9 @@ def one(number):
         # The program hears of the fix agent the way a session would tell it.
         fi("hook", text=json.dumps({"hook_event_name": "SubagentStop", "cwd": str(project), "agent_type": "found-issues:fixer",
                                     "last_assistant_message": f"DONE {ident}: {fix['title']}"}))
-        order = fi("fix", "next", ident).split("exactly this text:\n", 1)[1].rsplit("\nWhen it has ended", 1)[0]
-        env.pop("CLAUDECODE", None)
-        env.pop("CODEX_THREAD_ID", None)
+        order = re.split(r"exactly this (?:text|Prompt):\n", fi("fix", "next", ident), maxsplit=1)[1]
+        order = re.split(r"\nWhen (?:it has ended|its report)", order)[0]
+        env.pop(hosts.SIGNS[asked.host])
         said = hosts.session(asked.host, PLUG, project, order, env, model=asked.model, seconds=2400,
                              agent="found-issues:checker", effort=asked.effort)
         (work / "events.json").write_text(json.dumps(said.pop("events")))

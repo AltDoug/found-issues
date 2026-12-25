@@ -185,10 +185,8 @@ fn fresh(project: &Project, answer: &str) -> io::Result<Vec<String>> {
     Ok(found)
 }
 
-fn committed(event: &Value, cwd: &Path, name: &str) -> io::Result<Option<String>> {
-    let Some(command) = event["tool_input"]["command"].as_str() else {
-        return Ok(None);
-    };
+/// What to say about a command and what it answered.
+fn committed(command: &str, answer: &str, cwd: &Path, name: &str) -> io::Result<Option<String>> {
     if !command.contains("commit") {
         return Ok(None);
     }
@@ -226,7 +224,7 @@ fn committed(event: &Value, cwd: &Path, name: &str) -> io::Result<Option<String>
     if paths.is_empty() {
         return Ok(None);
     }
-    let commits = fresh(&project, &event["tool_response"].to_string())?;
+    let commits = fresh(&project, answer)?;
     let Some(first) = commits.last() else {
         return Ok(None);
     };
@@ -291,15 +289,57 @@ fn committed(event: &Value, cwd: &Path, name: &str) -> io::Result<Option<String>
     )))
 }
 
+/// Antigravity spells its events differently. There a subagent is a conversation
+/// of its own, and what it answers is a message to the one that started it. That
+/// one goes on with it at once, before the event for the end of the subagent.
+fn antigravity(event: &Value) -> Option<Value> {
+    let cwd = real(Path::new(event["cwd"].as_str()?)).ok()?;
+    let me = event["conversationId"].as_str()?;
+    let helps = event["rootConversationId"]
+        .as_str()
+        .is_some_and(|root| root != me);
+    let name = || crate::name::for_shell(Some("agy"));
+    let call = &event["toolCall"];
+    let args = &call["args"];
+    match (event["hookEventName"].as_str()?, call["name"].as_str()) {
+        ("SessionStart", _) => {
+            if helps && fix::is_helper(me, &cwd) {
+                return None;
+            }
+            let text = start(&Project::find(&cwd).ok()?, &name(), !helps).ok()??;
+            Some(json!({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}))
+        }
+        // Another type of agent can have instructions of its own.
+        ("PostToolUse", Some("invoke_subagent")) if args["TypeName"] == "self" => {
+            // `"conversationId":  "291ca06b-…"` in a text for people.
+            let said = event["result"].as_str()?;
+            let id = said.split("\"conversationId\"").nth(1)?.split('"').nth(1)?;
+            fix::ordered(args["Prompt"].as_str()?, id, me, &cwd).ok()?;
+            None
+        }
+        ("PreToolUse", Some("send_message")) => {
+            let to = args["Recipient"].as_str()?;
+            let text = args["Message"].as_str()?;
+            let root = event["rootConversationId"].as_str()?;
+            fix::written_to(to, me, root, &cwd).ok()?;
+            let more = fix::sent(text, me, to, root, &cwd).ok()??;
+            let more = format!("{more}\nIf you are still working, finish that first and send one report at the end.");
+            Some(json!({"decision": "deny", "reason": more}))
+        }
+        ("PostToolUse", Some("run_command")) => {
+            let said = event["result"].as_str()?;
+            let text = committed(args["CommandLine"].as_str()?, said, &cwd, &name()).ok()??;
+            Some(json!({"overwriteResult": format!("{}\n\n{text}", said.trim_end())}))
+        }
+        _ => None,
+    }
+}
+
 fn reply(event: &Value, host: Option<&str>) -> Option<Value> {
-    // Antigravity spells the same events differently.
-    let other = event.get("hookEventName").is_some();
-    let kind = event[if other {
-        "hookEventName"
-    } else {
-        "hook_event_name"
-    }]
-    .as_str()?;
+    if event.get("hookEventName").is_some() {
+        return antigravity(event);
+    }
+    let kind = event["hook_event_name"].as_str()?;
     let cwd = real(Path::new(event["cwd"].as_str()?)).ok()?;
     let agent = event["agent_type"].as_str().unwrap_or_default();
     let ours = agent.strip_prefix("found-issues:");
@@ -328,14 +368,13 @@ fn reply(event: &Value, host: Option<&str>) -> Option<Value> {
             None
         }
         "SubagentStart" => start(&Project::find(&cwd).ok()?, &name, false).ok()?,
-        "PostToolUse" => committed(event, &cwd, &name).ok()?,
+        "PostToolUse" => {
+            let command = event["tool_input"]["command"].as_str()?;
+            committed(command, &event["tool_response"].to_string(), &cwd, &name).ok()?
+        }
         _ => None,
     }?;
-    Some(if other {
-        json!({"injectSteps": [{"systemMessage": {"systemMessage": text}}]})
-    } else {
-        json!({"hookSpecificOutput": {"hookEventName": kind, "additionalContext": text}})
-    })
+    Some(json!({"hookSpecificOutput": {"hookEventName": kind, "additionalContext": text}}))
 }
 
 /// Never hold up the user's work, whatever arrives here.

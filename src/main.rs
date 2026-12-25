@@ -161,6 +161,9 @@ fn main() -> ExitCode {
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("found-issues: {e}");
+            if e.kind() == io::ErrorKind::PermissionDenied {
+                eprintln!("This command needs Git's folder or the user's settings. A sandbox can keep both closed.");
+            }
             ExitCode::from(if e.kind() == io::ErrorKind::InvalidInput {
                 2
             } else {

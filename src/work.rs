@@ -317,6 +317,24 @@ pub struct Work {
     /// Closing the entry in the pull request would collide with another one.
     #[serde(default)]
     pub stays: bool,
+    /// Who works on this step, where the host has no names for agents.
+    #[serde(default)]
+    pub helper: Option<Helper>,
+    /// Who worked on the steps before.
+    #[serde(default)]
+    pub earlier: Vec<Helper>,
+}
+
+/// The conversation of an agent that was started with exactly our order.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Helper {
+    pub id: String,
+    /// Who started it. Only a message to this one is a report.
+    pub starter: String,
+    /// It was asked to complete its report. Once is enough.
+    pub asked: bool,
+    /// Somebody wrote to it after the order. Then its verdict isn't only its own.
+    pub told: bool,
 }
 
 pub fn now() -> u64 {
@@ -369,6 +387,8 @@ impl Work {
             merged: None,
             denied: Vec::new(),
             stays: false,
+            helper: None,
+            earlier: Vec::new(),
         }
     }
 
@@ -422,6 +442,17 @@ impl Work {
     pub fn note(&mut self, answer: &Answer) {
         let person = || answer.person().map(str::to_owned);
         self.person = self.person.take().or_else(person);
+    }
+
+    /// Who works on it now, and who did before.
+    pub fn helpers(&self) -> impl Iterator<Item = &Helper> {
+        self.helper.iter().chain(&self.earlier)
+    }
+
+    /// Another agent does what comes now.
+    pub fn next_helper(&mut self, next: Option<Helper>) {
+        self.earlier
+            .extend(std::mem::replace(&mut self.helper, next));
     }
 
     /// Go on without this issue.
@@ -542,6 +573,14 @@ impl Work {
         let all = git(&project.root, &args)?;
         let other = |line: &&str| line.split('\t').nth(1) != self.list.as_deref();
         Ok(all.lines().filter(other).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// What the agent of this step has said so far.
+    pub fn said(&self) -> Option<&Answer> {
+        match self.stage {
+            Stage::Checking => self.checker.as_ref(),
+            _ => self.fixer.as_ref(),
+        }
     }
 
     /// What the agent that is at work says about each issue.

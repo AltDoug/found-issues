@@ -9,7 +9,7 @@ use crate::observe::content;
 use crate::project::{real, slashes, Project};
 use crate::pulls::{self, Now, Pulls};
 use crate::settings::Settings;
-use crate::work::{self, Answer, Stage, Word, Work};
+use crate::work::{self, Answer, Helper, Stage, Word, Work};
 use crate::{answers, brief, invalid, ship, store, turn};
 use reader::parse::Status;
 use std::collections::BTreeMap;
@@ -560,6 +560,7 @@ impl Step<'_> {
         git_far(root, &args, Duration::from_secs(300))?;
         self.work.stage = Stage::Checking;
         self.work.checker = None;
+        self.work.next_helper(None);
         self.work.save(self.project)?;
         self.lines
             .push(brief::checker(&self.work, &self.settings, changed));
@@ -629,6 +630,7 @@ impl Step<'_> {
             self.work.round += 1;
             self.work.stage = Stage::Fixing;
             self.work.fixer = None;
+            self.work.next_helper(None);
             self.work.save(self.project)?;
             self.lines.push("The check agent objected.".into());
             self.lines.push(brief::fixer(&self.work, &self.settings));
@@ -934,6 +936,136 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
         (None, [only]) => only.clone(),
         _ => return Ok(None),
     };
+    // Without a name it could be any agent that writes these words. It takes
+    // back nothing that our own agent said.
+    let named = !kind.is_empty();
+    if !named && work.said().is_some_and(|known| known.witnessed) {
+        return Ok(None);
+    }
+    heard(&project, &mut work, text, named)
+}
+
+/// Antigravity: a new conversation has got an order. If it is ours, remember who
+/// works on it.
+pub fn ordered(prompt: &str, id: &str, starter: &str, cwd: &Path) -> io::Result<()> {
+    let project = Project::find(cwd)?;
+    let mut open = work::all(&project);
+    open.retain(|work| matches!(work.stage, Stage::Fixing | Stage::Checking));
+    for mut work in open {
+        let change = work.head(&project);
+        let change = change.and_then(|head| work.change(&project, &head));
+        // One whose branch is gone doesn't stop the others.
+        if change.is_ok_and(|it| brief::is_order(&work, prompt, !it.is_empty())) {
+            work.next_helper(Some(Helper {
+                id: id.to_owned(),
+                starter: starter.to_owned(),
+                asked: false,
+                told: false,
+            }));
+            work.save(&project)?;
+        }
+    }
+    Ok(())
+}
+
+/// Antigravity: the session writes to this conversation. If it is one of our
+/// agents, it now knows more than our order.
+pub fn written_to(id: &str, from: &str, root: &str, cwd: &Path) -> io::Result<()> {
+    let project = Project::find(cwd)?;
+    for mut work in work::all(&project) {
+        let ours = |it: &&mut Helper| it.id == id && [root, &it.starter].contains(&from);
+        if let Some(helper) = work.helper.as_mut().filter(ours) {
+            helper.told = true;
+            work.save(&project)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether this conversation is one of our agents.
+pub fn is_helper(conversation: &str, cwd: &Path) -> bool {
+    let ours = |work: &Work| work.helper.as_ref().is_some_and(|it| it.id == conversation);
+    Project::find(cwd).is_ok_and(|project| work::all(&project).iter().any(ours))
+}
+
+/// Antigravity: an agent sends a message. If it is a report, asking for more once
+/// is help, asking for ever is not.
+pub fn sent(
+    text: &str,
+    from: &str,
+    to: &str,
+    root: &str,
+    cwd: &Path,
+) -> io::Result<Option<String>> {
+    let project = Project::find(cwd)?;
+    let mut open = work::all(&project).into_iter();
+    let ours = |work: &Work| work.helpers().any(|it| it.id == from);
+    let Some(mut work) = open.find(ours) else {
+        // An order that somebody has changed. It counts as on a host without names.
+        return match to == root && from != root {
+            true => ended("", text, cwd).map(|_| None),
+            false => Ok(None),
+        };
+    };
+    let to_starter = |it: &&Helper| it.id == from && it.starter == to;
+    let at_work = matches!(work.stage, Stage::Fixing | Stage::Checking);
+    let Some(helper) = work.helper.clone().filter(|it| at_work && to_starter(&it)) else {
+        if work.helpers().any(|it| to_starter(&it)) {
+            late(&project, &mut work, text)?;
+        }
+        return Ok(None);
+    };
+    let answer = work.hear(text);
+    let blocked = !Answer::blocked(text, &work.ids).words.is_empty();
+    let ours = |known: &Answer| known.witnessed || helper.told;
+    let reported = |known: &Answer| ours(known) && !known.words.is_empty();
+    if work.said().is_some_and(reported) && answer.words.is_empty() && !blocked {
+        // A word after the report takes nothing back.
+        aside(&project, &mut work, &answer);
+        work.save(&project)?;
+        return Ok(None);
+    }
+    let more = heard(&project, &mut work, text, !helper.told)?.filter(|_| !helper.asked);
+    if more.is_some() {
+        let asked = true;
+        work.helper = Some(Helper { asked, ..helper });
+        work.save(&project)?;
+    }
+    Ok(more)
+}
+
+/// One of our agents says more after its step is over. The next step has begun, so
+/// this changes no verdict. But an objection has to reach a person.
+fn late(project: &Project, work: &mut Work, text: &str) -> io::Result<()> {
+    let answer = Answer::read(text, &work.ids);
+    aside(project, work, &answer);
+    let mut objects = answer
+        .words
+        .values()
+        .filter(|(word, _)| matches!(word, Word::Fix | Word::Ask | Word::Blocked));
+    if let Some((_, why)) = objects.next() {
+        let why = format!("an agent said this after its report: {why}");
+        work.person.get_or_insert(why);
+    }
+    work.save(project)
+}
+
+/// What an agent says besides its answer.
+fn aside(project: &Project, work: &mut Work, answer: &Answer) {
+    work.note(answer);
+    // The session can read the report and record this before it asks what is next.
+    if let Some(seen) = answer.also_seen() {
+        turn::notice(project, &[seen.to_owned()]);
+    }
+}
+
+/// Save what an agent said, and answer what is missing in it.
+fn heard(
+    project: &Project,
+    work: &mut Work,
+    text: &str,
+    witnessed: bool,
+) -> io::Result<Option<String>> {
     let copy = match work.stage {
         Stage::Checking => work.second(),
         _ => work.folder.clone(),
@@ -942,13 +1074,8 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
         return Ok(None);
     }
     let mut answer = work.hear(text);
-    // Without a name it could be any agent that writes these words.
-    answer.witnessed = !kind.is_empty();
-    work.note(&answer);
-    // The session can read the report and record this before it asks what is next.
-    if let Some(seen) = answer.also_seen() {
-        turn::notice(&project, &[seen.to_owned()]);
-    }
+    answer.witnessed = witnessed;
+    aside(project, work, &answer);
     let missing: Vec<_> = work
         .ids
         .iter()
@@ -965,7 +1092,7 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
         }
         // What this agent saw is the commit in its own copy.
         let seen = git(&copy, &["rev-parse", "HEAD"])?;
-        answer.change = Some(work.change(&project, &seen)?);
+        answer.change = Some(work.change(project, &seen)?);
         work.checker = Some(answer);
     } else {
         let left = dirty(&copy, true)?;
@@ -973,7 +1100,7 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
             more = Some(format!(
                 "Your copy still has changes without a commit:\n{left}\nCommit what belongs to the fix, undo or delete the rest, and repeat your report."
             ));
-        } else if !missing.is_empty() && work.head(&project)? == work.base {
+        } else if !missing.is_empty() && work.head(project)? == work.base {
             more = Some(format!(
                 "There is no commit and no answer for: {}. Commit your change, or begin your last message with GONE, ASK or BLOCKED, then the ID and the reason.",
                 missing.join(", ")
@@ -981,6 +1108,6 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
         }
         work.fixer = Some(answer);
     }
-    work.save(&project)?;
+    work.save(project)?;
     Ok(more)
 }

@@ -48,7 +48,8 @@ Each setting counts for one project, or for all if you say so.
 
 **Auto-merge is careful.** GitHub must require at least one check. Changes to existing
 tests, logins, payments, dependencies, database migrations and build files always wait
-for you. So does everything that one of the agents wants a person to see.
+for you. So does everything that one of the agents wants a person to see. In Codex every
+pull request waits: Codex doesn't show the program which agent gave the verdict.
 
 **What it costs.** The two agents use the plan or the account of your session. Without
 Auto-fix they start only when you ask.

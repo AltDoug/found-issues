@@ -14,18 +14,19 @@ guides. Run the matching one before you change such a text, and again after it.
 
 ```bash
 bash build.bash --bins --example gh
-python3 evals/sessions.py claude        # or codex
+python3 evals/sessions.py claude        # or codex or antigravity
 python3 evals/bugs.py ready             # no model: can every bug be graded here?
 python3 evals/bugs.py claude qs chi
 python3 evals/without.py --times 5      # then again with --fix and the folder that its last line names
 ```
 
-You need a signed-in `claude` or `codex`. `bugs.py` and `checks.py` also need `uv`, `npm`
+You need a signed-in `claude`, `codex` or `agy`. `bugs.py` and `checks.py` also need `uv`, `npm`
 and `go`, and they download the projects. The costs are list prices, a subscription covers
 them.
 
 **Nothing of yours is touched.** Every session starts in a new small project in a temporary
-folder, without your settings, plugins and hooks. GitHub is played by a stand-in. The agents
+folder, without your settings, plugins and hooks. For Antigravity that takes a Mac, because it can't
+be told to leave them out: there macOS hides them. GitHub is played by a stand-in. The agents
 do run commands without asking, and those of the public projects too. Use a computer where
 you would build such projects anyway.
 
