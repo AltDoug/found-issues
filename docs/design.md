@@ -244,8 +244,8 @@ no other session takes it (6 of 6).
 
 **Antigravity** has no names for our agents and no event for their end, but each subagent is a
 conversation of its own. A hook sees which text started it. If that is the program's own order, word for
-word, its report counts like that of a named agent. So Auto-merge works there. Codex shows a
-hook only an encrypted text, so there it can't.
+word, its report counts like that of a named agent, as long as nobody writes to it in between. So
+Auto-merge works there. Codex shows a hook only an encrypted text, so there it can't.
 
 One start takes about 8 milliseconds, also with 100 entries. An error in a hook never blocks the user's work. The filter
 for `git commit` is not exact: it can miss unusual spellings and start for a few other

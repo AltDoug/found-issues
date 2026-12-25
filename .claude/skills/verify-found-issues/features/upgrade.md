@@ -7,7 +7,7 @@ sources:
   - src/hook.rs
 proven: 2026-12-25
 proven-hash: a26fe42f88a0
-proven-sources: 49d6617018a7
+proven-sources: cb0e103b6a79
 ---
 
 ## What it is

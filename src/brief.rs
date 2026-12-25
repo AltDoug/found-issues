@@ -134,17 +134,21 @@ fn agent(name: &str, usual: &str, settings: &Settings, work: &Work, text: &str) 
 }
 
 /// Whether an agent on Antigravity got exactly the text for the step that comes
-/// now. Then its answer counts as that of our own agent.
-pub fn is_order(work: &Work, prompt: &str) -> bool {
-    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let same = |name: &str, text: String| words(prompt) == words(&with_guide(name, &text));
-    match work.stage {
-        Stage::Fixing => same("fixer", fixer_text(work)),
-        Stage::Checking => [true, false]
-            .iter()
-            .any(|changed| same("checker", checker_text(work, *changed))),
-        _ => false,
-    }
+/// now. Then its answer counts as that of our own agent. Only empty lines and
+/// the ends of lines may differ.
+pub fn is_order(work: &Work, prompt: &str, changed: bool) -> bool {
+    let order = match work.stage {
+        Stage::Fixing => with_guide("fixer", &fixer_text(work)),
+        Stage::Checking => with_guide("checker", &checker_text(work, changed)),
+        _ => return false,
+    };
+    written(prompt).eq(written(&order))
+}
+
+fn written(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
 }
 
 pub fn fixer(work: &Work, settings: &Settings) -> String {

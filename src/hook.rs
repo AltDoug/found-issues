@@ -309,15 +309,19 @@ fn antigravity(event: &Value) -> Option<Value> {
             let text = start(&Project::find(&cwd).ok()?, &name(), !helps).ok()??;
             Some(json!({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}))
         }
-        ("PostToolUse", Some("invoke_subagent")) => {
+        // Another type of agent can have instructions of its own.
+        ("PostToolUse", Some("invoke_subagent")) if args["TypeName"] == "self" => {
             // `"conversationId":  "291ca06b-…"` in a text for people.
             let said = event["result"].as_str()?;
             let id = said.split("\"conversationId\"").nth(1)?.split('"').nth(1)?;
-            fix::ordered(args["Prompt"].as_str()?, id, &cwd).ok()?;
+            fix::ordered(args["Prompt"].as_str()?, id, me, &cwd).ok()?;
             None
         }
-        ("PreToolUse", Some("send_message")) if helps => {
-            let more = fix::sent(args["Message"].as_str()?, me, &cwd).ok()??;
+        ("PreToolUse", Some("send_message")) => {
+            let to = args["Recipient"].as_str()?;
+            fix::written_to(to, &cwd).ok()?;
+            let root = event["rootConversationId"].as_str().filter(|_| helps)?;
+            let more = fix::sent(args["Message"].as_str()?, me, to, root, &cwd).ok()??;
             let more = format!("{more}\nIf you are still working, finish that first and send one report at the end.");
             Some(json!({"decision": "deny", "reason": more}))
         }

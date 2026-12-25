@@ -9,7 +9,7 @@ use crate::observe::content;
 use crate::project::{real, slashes, Project};
 use crate::pulls::{self, Now, Pulls};
 use crate::settings::Settings;
-use crate::work::{self, Answer, Stage, Word, Work};
+use crate::work::{self, Answer, Helper, Stage, Word, Work};
 use crate::{answers, brief, invalid, ship, store, turn};
 use reader::parse::Status;
 use std::collections::BTreeMap;
@@ -931,22 +931,49 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
                 .any(|word| word.len() > 3 && id.starts_with(word))
         })
     };
-    let work = match (open.iter().find(named), open.as_slice()) {
+    let mut work = match (open.iter().find(named), open.as_slice()) {
         (Some(work), _) => work.clone(),
         (None, [only]) => only.clone(),
         _ => return Ok(None),
     };
-    // Without a name it could be any agent that writes these words.
-    heard(&project, work, text, !kind.is_empty())
+    // Without a name it could be any agent that writes these words. It takes
+    // back nothing that our own agent said.
+    let named = !kind.is_empty();
+    if !named && work.said().is_some_and(|known| known.witnessed) {
+        return Ok(None);
+    }
+    heard(&project, &mut work, text, named)
 }
 
-/// Antigravity: this conversation has got an order. If it is ours, remember who
+/// Antigravity: a new conversation has got an order. If it is ours, remember who
 /// works on it.
-pub fn ordered(prompt: &str, conversation: &str, cwd: &Path) -> io::Result<()> {
+pub fn ordered(prompt: &str, id: &str, starter: &str, cwd: &Path) -> io::Result<()> {
+    let project = Project::find(cwd)?;
+    let mut open = work::all(&project);
+    open.retain(|work| matches!(work.stage, Stage::Fixing | Stage::Checking));
+    for mut work in open {
+        let changed = !work.change(&project, &work.head(&project)?)?.is_empty();
+        if brief::is_order(&work, prompt, changed) {
+            work.helper = Some(Helper {
+                id: id.to_owned(),
+                starter: starter.to_owned(),
+                asked: false,
+                told: false,
+            });
+            work.save(&project)?;
+        }
+    }
+    Ok(())
+}
+
+/// Antigravity: somebody writes to this conversation. If it is one of our
+/// agents, it now knows more than our order.
+pub fn written_to(id: &str, cwd: &Path) -> io::Result<()> {
     let project = Project::find(cwd)?;
     for mut work in work::all(&project) {
-        if brief::is_order(&work, prompt) {
-            work.helper = Some((conversation.to_owned(), false));
+        let helper = work.helper.as_mut().filter(|helper| helper.id == id);
+        if let Some(helper) = helper {
+            helper.told = true;
             work.save(&project)?;
         }
     }
@@ -955,50 +982,66 @@ pub fn ordered(prompt: &str, conversation: &str, cwd: &Path) -> io::Result<()> {
 
 /// Whether this conversation is one of our agents.
 pub fn is_helper(conversation: &str, cwd: &Path) -> bool {
-    let known = |work: &Work| {
-        work.helper
-            .as_ref()
-            .is_some_and(|(id, _)| id == conversation)
-    };
-    Project::find(cwd).is_ok_and(|project| work::all(&project).iter().any(known))
+    let ours = |work: &Work| work.helper.as_ref().is_some_and(|it| it.id == conversation);
+    Project::find(cwd).is_ok_and(|project| work::all(&project).iter().any(ours))
 }
 
-/// Antigravity: an agent sends its report. Asking for more once is help, asking
-/// for ever is not.
-pub fn sent(text: &str, conversation: &str, cwd: &Path) -> io::Result<Option<String>> {
+/// Antigravity: an agent sends a message. If it is a report, asking for more once
+/// is help, asking for ever is not.
+pub fn sent(
+    text: &str,
+    from: &str,
+    to: &str,
+    root: &str,
+    cwd: &Path,
+) -> io::Result<Option<String>> {
     let project = Project::find(cwd)?;
-    let ours = |work: &Work| {
-        let helper = work.helper.as_ref();
-        helper.is_some_and(|(id, _)| id == conversation)
-    };
-    let Some(work) = work::all(&project).into_iter().find(ours) else {
+    let mut open = work::all(&project).into_iter();
+    let ours = |work: &Work| work.helper.as_ref().is_some_and(|it| it.id == from);
+    let Some(mut work) = open.find(ours) else {
         // An order that somebody has changed. It counts as on a host without names.
-        return ended("", text, cwd).map(|_| None);
+        return match to == root {
+            true => ended("", text, cwd).map(|_| None),
+            false => Ok(None),
+        };
     };
-    let known = match work.stage {
-        Stage::Checking => &work.checker,
-        _ => &work.fixer,
+    let Some(helper) = work.helper.clone().filter(|it| it.starter == to) else {
+        return Ok(None);
     };
-    // A word after the report takes nothing back.
-    let reported = |known: &Answer| known.witnessed && !known.words.is_empty();
-    if known.as_ref().is_some_and(reported) && work.hear(text).words.is_empty() {
+    if !matches!(work.stage, Stage::Fixing | Stage::Checking) {
         return Ok(None);
     }
-    let asked = work.helper.as_ref().is_some_and(|(_, asked)| *asked);
-    let short = work.short().to_owned();
-    let more = heard(&project, work, text, true)?.filter(|_| !asked);
+    let answer = work.hear(text);
+    let blocked = !Answer::blocked(text, &work.ids).words.is_empty();
+    let reported = |known: &Answer| known.witnessed && !known.words.is_empty();
+    if work.said().is_some_and(reported) && answer.words.is_empty() && !blocked {
+        // A word after the report takes nothing back.
+        aside(&project, &mut work, &answer);
+        work.save(&project)?;
+        return Ok(None);
+    }
+    let more = heard(&project, &mut work, text, !helper.told)?.filter(|_| !helper.asked);
     if more.is_some() {
-        let mut work = work::find(&project, &short)?;
-        work.helper = Some((conversation.to_owned(), true));
+        let asked = true;
+        work.helper = Some(Helper { asked, ..helper });
         work.save(&project)?;
     }
     Ok(more)
 }
 
+/// What an agent says besides its answer.
+fn aside(project: &Project, work: &mut Work, answer: &Answer) {
+    work.note(answer);
+    // The session can read the report and record this before it asks what is next.
+    if let Some(seen) = answer.also_seen() {
+        turn::notice(project, &[seen.to_owned()]);
+    }
+}
+
 /// Save what an agent said, and answer what is missing in it.
 fn heard(
     project: &Project,
-    mut work: Work,
+    work: &mut Work,
     text: &str,
     witnessed: bool,
 ) -> io::Result<Option<String>> {
@@ -1011,11 +1054,7 @@ fn heard(
     }
     let mut answer = work.hear(text);
     answer.witnessed = witnessed;
-    work.note(&answer);
-    // The session can read the report and record this before it asks what is next.
-    if let Some(seen) = answer.also_seen() {
-        turn::notice(project, &[seen.to_owned()]);
-    }
+    aside(project, work, &answer);
     let missing: Vec<_> = work
         .ids
         .iter()

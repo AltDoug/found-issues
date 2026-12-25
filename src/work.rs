@@ -317,10 +317,21 @@ pub struct Work {
     /// Closing the entry in the pull request would collide with another one.
     #[serde(default)]
     pub stays: bool,
-    /// The conversation of the agent that has the order of this step, where the
-    /// host has no names for agents, and whether it was asked to complete its report.
+    /// Who works on this step, where the host has no names for agents.
     #[serde(default)]
-    pub helper: Option<(String, bool)>,
+    pub helper: Option<Helper>,
+}
+
+/// The conversation of an agent that was started with exactly our order.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Helper {
+    pub id: String,
+    /// Who started it. Only a message to this one is a report.
+    pub starter: String,
+    /// It was asked to complete its report. Once is enough.
+    pub asked: bool,
+    /// Somebody wrote to it after the order. Then its verdict isn't only its own.
+    pub told: bool,
 }
 
 pub fn now() -> u64 {
@@ -547,6 +558,14 @@ impl Work {
         let all = git(&project.root, &args)?;
         let other = |line: &&str| line.split('\t').nth(1) != self.list.as_deref();
         Ok(all.lines().filter(other).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// What the agent of this step has said so far.
+    pub fn said(&self) -> Option<&Answer> {
+        match self.stage {
+            Stage::Checking => self.checker.as_ref(),
+            _ => self.fixer.as_ref(),
+        }
     }
 
     /// What the agent that is at work says about each issue.

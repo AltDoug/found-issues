@@ -14,8 +14,8 @@ sources:
   - agents/
   - skills/fix.md
 proven: 2026-12-25
-proven-hash: e6c6857869eb
-proven-sources: db342971506a
+proven-hash: 0e8af176a64a
+proven-sources: 2428f3b0509c
 ---
 
 ## What it is
@@ -143,12 +143,12 @@ text = sys.stdin.read().split("exactly this Prompt:\n\n")[1].split("\n\nWhen its
 print(json.dumps({"TypeName": "self", "Prompt": text}))' < "$SB/tmp/.last")
 agy PostToolUse main invoke_subagent "$ORDER" '{"conversationId":  "helper"}'
 $F silent "$SB"
-agy PreToolUse another send_message '{"Message": "I looked around."}' ''
+agy PreToolUse another send_message '{"Recipient": "main", "Message": "I looked around."}' ''
 $F silent "$SB"
-agy PreToolUse helper send_message '{"Message": "I looked around."}' ''
+agy PreToolUse helper send_message '{"Recipient": "main", "Message": "I looked around."}' ''
 $F has "$SB" '"decision":"deny"'
 $F has "$SB" 'no commit and no answer'
-agy PreToolUse helper send_message "{\"Message\": \"BLOCKED $ID: no database here\"}" ''
+agy PreToolUse helper send_message "{\"Recipient\": \"main\", \"Message\": \"BLOCKED $ID: no database here\"}" ''
 $F silent "$SB"
 found "fix stop $ID"
 

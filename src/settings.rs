@@ -48,7 +48,7 @@ pub fn host() -> Host {
     let codex = has("CODEX_THREAD_ID") || has("CODEX_SANDBOX") || has("CODEX_CI");
     // An agent that starts another one passes its variables on. Then the place of
     // this copy tells them apart.
-    let other = claude && name::installed_by(".claude") || codex && name::installed_by(".codex");
+    let other = (claude || codex) && name::from_a_cache();
     if has("ANTIGRAVITY_AGENT") && !other {
         Host::Antigravity
     } else if claude {
@@ -268,7 +268,10 @@ fn known(name: &str, value: &str) -> bool {
                     Host::Antigravity if SHORT.contains(&model) => effort.is_empty(),
                     // Its models have one word and always an effort, as in `Gemini Neon (Medium)`.
                     Host::Antigravity => {
-                        model.bytes().all(|b| b.is_ascii_alphabetic()) && effort != "max"
+                        plain(model)
+                            && !EFFORTS.contains(&model)
+                            && model.bytes().all(|b| b.is_ascii_alphabetic())
+                            && effort != "max"
                     }
                 } && (effort.is_empty() || EFFORTS.contains(&effort)))
         }
