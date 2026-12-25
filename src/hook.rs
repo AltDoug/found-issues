@@ -238,6 +238,8 @@ fn committed(event: &Value, cwd: &Path, name: &str) -> io::Result<Option<String>
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
+        // Otherwise Git can start itself in a submodule, without the two above.
+        "--submodule=short",
         "--src-prefix=a/",
         "--dst-prefix=b/",
     ];

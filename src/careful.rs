@@ -1,37 +1,93 @@
 //! Which changes always wait for a person, even if everything else would let
 //! them merge by themselves. A wrong yes costs more than a wrong no.
-use crate::git::git;
+use crate::git::git_exact;
 use crate::project::Project;
 use std::io;
 
 /// Names of files and folders that decide what is installed, built or run.
-const NAMES: [&str; 62] = [
+const NAMES: [&str; 127] = [
     ".github",
     ".gitlab",
     ".gitlab-ci.yml",
     ".circleci",
     ".buildkite",
+    ".drone.yml",
+    ".travis.yml",
+    ".cirrus.yml",
+    "appveyor.yml",
+    ".appveyor.yml",
+    "azure-pipelines.yml",
+    "bitbucket-pipelines.yml",
+    "cloudbuild.yaml",
+    "buildspec.yml",
     ".husky",
+    ".githooks",
     ".claude",
+    ".claude-plugin",
     ".codex",
+    ".codex-plugin",
+    ".agents",
+    ".gemini",
+    ".antigravity",
     ".cursor",
+    ".cursorrules",
+    ".windsurf",
+    ".clinerules",
+    ".roo",
+    ".kiro",
+    ".opencode",
+    ".mcp.json",
+    "mcp.json",
+    "hooks.json",
     ".vscode",
+    ".idea",
+    ".zed",
     ".devcontainer",
     ".gitmodules",
     ".gitattributes",
     ".npmrc",
     ".yarnrc",
     ".yarnrc.yml",
+    ".yarn",
+    ".pnpmfile.cjs",
+    ".pnpmfile.mjs",
+    "bunfig.toml",
     ".nvmrc",
     ".tool-versions",
+    "mise.toml",
+    ".mise.toml",
+    ".cargo",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+    ".mvn",
+    "mvnw",
+    "mvnw.cmd",
+    "gradlew",
+    "gradlew.bat",
+    "gradle.properties",
+    "gradle-wrapper.properties",
+    ".bazelrc",
+    "turbo.json",
+    "nx.json",
+    "lerna.json",
     ".pre-commit-config.yaml",
     "agents.md",
     "claude.md",
     "gemini.md",
     "codeowners",
     "jenkinsfile",
-    "dockerfile",
-    "makefile",
+    "containerfile",
+    "compose.yml",
+    "compose.yaml",
+    "gnumakefile",
+    "cmakelists.txt",
+    "cmakepresets.json",
+    "meson.build",
+    "configure",
+    "configure.ac",
+    "sconstruct",
+    "taskfile.yml",
+    "taskfile.yaml",
     "justfile",
     "rakefile",
     "procfile",
@@ -52,6 +108,13 @@ const NAMES: [&str; 62] = [
     "cargo.toml",
     "go.mod",
     "go.sum",
+    "go.work",
+    "go.work.sum",
+    "global.json",
+    "nuget.config",
+    "directory.packages.props",
+    "libs.versions.toml",
+    "environment.yml",
     "gemfile",
     "composer.json",
     "pom.xml",
@@ -61,6 +124,8 @@ const NAMES: [&str; 62] = [
     "podfile",
     "package.swift",
     "wrangler.toml",
+    "wrangler.json",
+    "wrangler.jsonc",
     "vercel.json",
     "netlify.toml",
     "fly.toml",
@@ -71,14 +136,27 @@ const NAMES: [&str; 62] = [
 ];
 
 /// The same by the end of a name. Pictures and styles change how it looks.
-const ENDS: [&str; 26] = [
+const ENDS: [&str; 39] = [
     ".lock",
     ".lockb",
     "-lock.yaml",
     ".resolved",
     ".gradle",
     ".gradle.kts",
+    ".bazel",
+    ".bzl",
+    ".mk",
+    ".cmake",
+    ".nix",
+    ".gemspec",
+    ".podspec",
+    ".pbxproj",
     ".csproj",
+    ".fsproj",
+    ".vbproj",
+    ".vcxproj",
+    ".props",
+    ".targets",
     ".sln",
     ".tf",
     ".tfvars",
@@ -210,6 +288,11 @@ fn waits(path: &str, own: &[String]) -> bool {
             || part.starts_with(".env")
             || part.starts_with("requirements")
             || part.starts_with("docker-compose")
+            || part.starts_with("dockerfile")
+            || part.starts_with("makefile")
+            || part.starts_with(".woodpecker")
+            || part.starts_with("lefthook.")
+            || part.starts_with(".lefthook.")
             || part.contains(".config.")
             || part.starts_with("tsconfig")
             || part.starts_with(".eslintrc")
@@ -230,17 +313,17 @@ pub fn reason(
 ) -> io::Result<Option<String>> {
     let ask = |kind: &[&str]| {
         let args = [
-            &["diff-tree", "-r", "--no-renames"][..],
+            // Without -z Git writes unusual names in its own way.
+            &["diff-tree", "-r", "-z", "--no-renames"][..],
             kind,
             &[base, head],
         ];
-        git(&project.root, &args.concat())
+        git_exact(&project.root, &args.concat())
     };
-    // `:100644 100755 OLD NEW M<tab>path`
-    for line in ask(&["--raw"])?.lines() {
-        let Some((modes, path)) = line.split_once('\t') else {
-            continue;
-        };
+    // `:100644 100755 OLD NEW M<zero>path<zero>`
+    let raw = ask(&["--raw"])?;
+    let mut parts = raw.split_terminator('\0');
+    while let (Some(modes), Some(path)) = (parts.next(), parts.next()) {
         if waits(path, own) {
             return Ok(Some(format!("it changes {path}")));
         }
@@ -254,8 +337,8 @@ pub fn reason(
             return Ok(Some(format!("{path} is a link")));
         }
     }
-    // `added<tab>removed<tab>path`, and `-` for a file that isn't text.
-    for line in ask(&["--numstat"])?.lines() {
+    // `added<tab>removed<tab>path<zero>`, and `-` for a file that isn't text.
+    for line in ask(&["--numstat"])?.split_terminator('\0') {
         let mut parts = line.splitn(3, '\t');
         let (added, removed) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
         let path = parts.next().unwrap_or("");
@@ -290,6 +373,21 @@ mod tests {
             ".env.example",
             "CLAUDE.md",
             "tsconfig.build.json",
+            ".mcp.json",
+            ".cargo/config.toml",
+            ".pnpmfile.cjs",
+            "lib/CMakeLists.txt",
+            ".travis.yml",
+            "azure-pipelines.yml",
+            ".agents/skills/x/SKILL.md",
+            ".githooks/pre-commit",
+            "rules/common.mk",
+            ".woodpecker.yaml",
+            "lefthook.toml",
+            "Dockerfile.prod",
+            "Makefile.am",
+            "gradle/libs.versions.toml",
+            "lib/BUILD.bazel",
         ] {
             assert!(waits(path, &[]), "{path}");
         }
@@ -300,6 +398,9 @@ mod tests {
             "docs/guide.md",
             "lib/key_map.c",
             "src/released.txt",
+            "src/configured.py",
+            "src/compose.py",
+            "docs/hooks.md",
         ] {
             assert!(!waits(path, &[]), "{path}");
         }

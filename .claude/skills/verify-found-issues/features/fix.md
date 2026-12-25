@@ -11,9 +11,9 @@ sources:
   - src/hook.rs
   - agents/
   - skills/fix.md
-proven: 2026-12-24
+proven: 2026-12-25
 proven-hash: b497d2ca30d1
-proven-sources: 449f23f9adcb
+proven-sources: 4b271e878286
 ---
 
 ## What it is

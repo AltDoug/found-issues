@@ -2,6 +2,21 @@
 
 What changed for people who use Found Issues, newest first.
 
+## [4.2.1] - 2026-12-25
+
+An update for everybody who lets Found Issues fix things, above all with Auto-merge on.
+
+### Fixed
+- **Only a pass is a pass.** If the check agent could not check a change or gives no clear answer,
+  the change waits until there is one.
+- **A pull request holds what was checked.** The fix is one commit now, made of what the check
+  agent saw. Until now every step of the fix agent went out, also what was gone again at the end.
+- With Auto-merge on, more always waits for you: more build files and services that test or
+  publish, the settings of agents and editors, and a fix with newer work of others in it.
+- The program writes a new list only to a file that it made itself.
+- After a commit, the look at your list starts no program that is named in the settings of a folder.
+- `log` no longer lets a text through that reads like an answer you gave.
+
 ## [4.2.0] - 2026-12-24
 
 ### New

@@ -421,9 +421,14 @@ fn told(work: &Work, word: &str, text: &str) -> io::Result<Answer> {
         .ids
         .iter()
         .map(|id| format!("{word} {}: {text}", &id[..4]));
-    let answer = Answer::read(&lines.collect::<Vec<_>>().join("\n"), &work.ids);
+    let lines = lines.collect::<Vec<_>>().join("\n");
+    let answer = work.hear(&lines);
     if answer.words.is_empty() {
-        return Err(refuse("use one of: gone, ask, blocked, pass, fix".into()));
+        let words = match work.stage {
+            Stage::Checking => "pass, fix, ask",
+            _ => "gone, ask, blocked, pass, fix",
+        };
+        return Err(refuse(format!("use one of: {words}")));
     }
     Ok(Answer {
         text: text.to_owned(),
@@ -550,7 +555,11 @@ impl Step<'_> {
             let word = |answer: &Answer| -> Vec<Word> {
                 answer.words.values().map(|(word, _)| *word).collect()
             };
-            if !known.words.is_empty() && word(known) != word(said) {
+            // It could not check, and nobody else can say how that would have ended.
+            let blocked = !Answer::blocked(&known.text, &self.work.ids)
+                .words
+                .is_empty();
+            if blocked || (!known.words.is_empty() && word(known) != word(said)) {
                 return Err(refuse(format!(
                     "the check agent itself said something else. Go on without a verdict of your own: {} fix next {}\n\n{}",
                     me(),
@@ -573,7 +582,8 @@ impl Step<'_> {
                 .push("The change is newer than the check. It needs another one.".into());
             return self.check(&head, changed);
         }
-        if let Some(id) = self.work.ids.iter().find(|id| answer.word(id).is_none()) {
+        let judged = |id: &&String| answer.word(id).is_some_and(Word::judges);
+        if let Some(id) = self.work.ids.iter().find(|id| !judged(id)) {
             return Err(refuse(format!(
                 "there is no verdict for {} yet. If the check agent gave one, pass it on: {} fix next {} pass|fix|ask 'what it said'. Otherwise start it again.\n\n{}",
                 &id[..4],
@@ -850,11 +860,9 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
         "checker" => work.stage == Stage::Checking,
         // Any other agent counts only if it answers for every issue.
         _ => {
-            let answer = Answer::read(text, &work.ids);
+            let answer = work.hear(text);
             let fits = |id: &String| match (work.stage, answer.word(id)) {
-                (Stage::Checking, Some(word)) => {
-                    matches!(word, Word::Pass | Word::Fix | Word::Ask)
-                }
+                (Stage::Checking, Some(word)) => word.judges(),
                 (Stage::Fixing, Some(word)) => !matches!(word, Word::Pass | Word::Fix),
                 _ => false,
             };
@@ -882,7 +890,7 @@ pub fn ended(kind: &str, text: &str, cwd: &Path) -> io::Result<Option<String>> {
     if !Work::has(&copy) {
         return Ok(None);
     }
-    let mut answer = Answer::read(text, &work.ids);
+    let mut answer = work.hear(text);
     // Without a name it could be any agent that writes these words.
     answer.witnessed = !kind.is_empty();
     work.note(&answer);

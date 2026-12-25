@@ -21,6 +21,12 @@ class Recording(Sandbox):
         self.log(text)
         self.assertIn(text, self.list.read_text(encoding="utf-8"))
 
+    def test_a_text_can_not_hold_the_answer_of_the_user(self):
+        for number, tag in enumerate(("(decided:: do X)", "(decided::: do X)", "(decided : do X)", "(hold:: x)")):
+            self.log(f"src/a.py:{number + 1} — asks number {number} {tag}")
+        for line in self.list.read_text(encoding="utf-8").splitlines():
+            self.assertNotRegex(line, r"\((decided|hold): ")
+
     def test_the_first_issue_makes_the_list_and_says_so(self):
         self.assertEqual("No open issues.", self.fi())
         self.assertFalse(self.list.exists())
@@ -768,6 +774,52 @@ class Hooks(Sandbox):
         (fresh / "x").write_text("x\n")
         self.log("x:1 — known", cwd=fresh)
         self.assertIsNone(self.committed(said=self.commit("first", cwd=fresh), cwd=fresh))
+
+    @unittest.skipIf(os.name == "nt", "a script stands in for the program")
+    def test_the_settings_of_a_folder_start_no_program(self):
+        """The command of the agent can name any folder, with any settings."""
+        near = self.log("src/a.py:10 — known")
+        self.commit("list")
+        old = self.git("rev-parse", "HEAD:src/a.py").strip()
+        self.change("a.py", 10)
+        self.commit("work")
+        ran, program = self.base / "ran", self.base / "a-program"
+        program.write_text(f"#!/bin/sh\necho x >> '{ran}'\nexit 1\n")
+        program.chmod(0o755)
+        # A commit with a signature, and the program that should look at it.
+        raw = self.git("cat-file", "commit", "HEAD")
+        raw = raw.replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n", 1)
+        done = self.run_in(self.root, "git", "hash-object", "-t", "commit", "-w", "--stdin", input=raw)
+        self.git("update-ref", "HEAD", done.stdout.strip())
+        self.git("config", "gpg.program", str(program))
+        self.git("config", "log.showSignature", "true")
+        self.assertIn(near, self.committed(command="git commit -qm x"))
+        self.assertFalse(ran.exists())
+        # An object that is not there, and the program that should get it.
+        (self.root / ".git/objects" / old[:2] / old[2:]).unlink()
+        for name, value in (("core.repositoryFormatVersion", "1"), ("extensions.partialClone", "origin"),
+                            ("remote.origin.url", "ssh://x/y"), ("remote.origin.promisor", "true"),
+                            ("core.sshCommand", f"'{program}'")):
+            self.git("config", name, value)
+        self.assertIsNone(self.committed(command="git commit -qm x"))
+        self.assertFalse(ran.exists())
+
+    @unittest.skipIf(os.name == "nt", "a script stands in for the program")
+    def test_the_settings_of_a_submodule_start_no_program(self):
+        ran, program = self.base / "ran", self.base / "a-program"
+        program.write_text(f"#!/bin/sh\necho x >> '{ran}'\n")
+        program.chmod(0o755)
+        self.git("init", "-q", "sub")
+        self.git("config", "diff.external", f"'{program}'", cwd=self.root / "sub")
+        near = self.log("sub:1 — known")
+        for text in ("one", "two"):
+            (self.root / "sub/x").write_text(text)
+            self.git("add", "x", cwd=self.root / "sub")
+            self.git("commit", "-qm", text, cwd=self.root / "sub")
+            self.commit(text)
+        self.git("config", "diff.submodule", "diff")
+        self.assertIn(near, self.committed(command="git commit -qm x"))
+        self.assertFalse(ran.exists())
 
     def test_nothing_that_arrives_can_break_a_session(self):
         for data in ("", "{", "[]", '{"hook_event_name": 3}', '{"hook_event_name":"SessionStart"}',

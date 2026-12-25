@@ -67,6 +67,8 @@ fn command(dir: &Path, args: &[&str]) -> Command {
         .current_dir(dir)
         .args(["--no-optional-locks", "--literal-pathspecs"])
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotePath=false"])
+        // It would start the program that the project names for signatures.
+        .args(["-c", "log.showSignature=false"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0");
     command
@@ -150,27 +152,17 @@ pub fn git_quick(dir: &Path, args: &[&str], input: &str) -> io::Result<String> {
     local(dir, args, input, Duration::from_secs(1))
 }
 
-/// Make a commit, signed if the user signs. `who` can be somebody else: name,
-/// mail address and time, line by line.
-pub fn commit(
-    dir: &Path,
-    tree: &str,
-    parents: &[&str],
-    text: &str,
-    who: &str,
-) -> io::Result<String> {
-    let mut args = vec!["commit-tree", tree, "-m", text];
+/// Make a commit, signed if the user signs.
+pub fn commit(dir: &Path, tree: &str, parents: &[&str], text: &str) -> io::Result<String> {
+    // The text can be too long for an argument.
+    let mut args = vec!["commit-tree", tree, "-F", "-"];
     args.extend(parents.iter().flat_map(|parent| ["-p", parent]));
     let signs = git(dir, &["config", "--type=bool", "commit.gpgSign"]);
     if signs.is_ok_and(|answer| answer == "true") {
         args.push("-S");
     }
-    let mut command = command(dir, &args);
-    let names = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE"];
-    command.envs(names.into_iter().zip(who.lines()));
-    Ok(said("git", &run(command, "", USUAL)?)?
-        .trim_end()
-        .to_owned())
+    let made = local(dir, &args, &format!("{text}\n"), USUAL)?;
+    Ok(made.trim_end().to_owned())
 }
 
 /// This branch with one file as it should be. Says which commit that is. No
@@ -200,7 +192,7 @@ pub fn with(
     if tree == git(dir, &["rev-parse", &format!("{head}^{{tree}}")])? {
         return Ok(head);
     }
-    commit(dir, &tree, &[&head], text, "")
+    commit(dir, &tree, &[&head], text)
 }
 
 /// The files that Git can't bring together by itself if both of these are merged.

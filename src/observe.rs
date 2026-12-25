@@ -76,7 +76,8 @@ fn without_tag_names(text: &str) -> String {
     for part in parts {
         match part.split_once(':') {
             Some((key, rest)) if parse::is_tag(key.trim()) => {
-                out += &format!("({}{rest}", key.trim());
+                // A second colon would make it a tag again.
+                out += &format!("({}{}", key.trim(), rest.trim_start_matches(':'));
             }
             _ => out += &format!("({part}"),
         }
