@@ -18,7 +18,7 @@ from fontTools.varLib.instancer import instantiateVariableFont
 import uharfbuzz
 
 HERE = Path(__file__).resolve().parent
-TILE, INK, QUIET = "#e5e5e5", "#1d1d1f", "#6e6e73"
+TILE, INK, QUIET = "#e5e5e5", "#1d1d1f", "#636368"
 SCREEN, SAID, ASKED, RULE, PALE, OPEN, FIXED = "#14141b", "#eceaf3", "#2a2a38", "#34334a", "#8d8aa6", "#f28cb1", "#a6e3a1"
 # What evals/without.py has counted.
 NOTICED, SOLVED = 60, 60

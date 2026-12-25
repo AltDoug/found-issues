@@ -21,7 +21,7 @@ second one tries to break the fix, and you get a pull request.
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme/bugs-narrow.svg">
-  <img src="assets/readme/bugs.svg" alt="Two laptops. Without Found Issues: 60 noticed, none written down. The bugs walk off the screen, and the next session says that no known open problems are recorded. With Found Issues: 60 noticed, all written down. The bugs line up in a list and turn green one after the other: 60 fixed, ready to merge.">
+  <img width="100%" src="assets/readme/bugs.svg" alt="Two laptops. Without Found Issues: 60 noticed, none written down. The bugs walk off the screen, and the next session says that no known open problems are recorded. With Found Issues: 60 noticed, all written down. The bugs line up in a list and turn green one after the other: 60 fixed, ready to merge.">
 </picture>
 <br><sub>Counted with Claude Opus 5.6 and Sonnet 5.6 in 30 small tasks on each side, with two unrelated bugs next to each task.</sub>
 </p>
@@ -85,7 +85,7 @@ place to put the rest. Found Issues is that place.
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme/story-narrow.png">
-  <img src="assets/readme/story.png" alt="Two conversations. Without Found Issues, forgotten by Thursday: on Monday you ask for a date filter, the agent adds it and says that an empty list exports no header, but that this is not part of the change, so it left it alone. On Thursday a new session is asked which problems are known, and answers: no known open problems are recorded for this project. With Found Issues, fixed by Thursday: on Monday the agent says: so I recorded it. On Thursday you say: fix the open issues. The empty export is fixed, a second agent tried to break it, and the pull request is ready.">
+  <img width="100%" src="assets/readme/story.png" alt="Two conversations. Without Found Issues, forgotten by Thursday: on Monday you ask for a date filter, the agent adds it and says that an empty list exports no header, but that this is not part of the change, so it left it alone. On Thursday a new session is asked which problems are known, and answers: no known open problems are recorded for this project. With Found Issues, fixed by Thursday: on Monday the agent says: so I recorded it. On Thursday you say: fix the open issues. The empty export is fixed, a second agent tried to break it, and the pull request is ready.">
 </picture>
 </p>
 
