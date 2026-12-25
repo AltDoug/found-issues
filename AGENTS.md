@@ -29,6 +29,8 @@ git clone --depth 1 --branch plugin https://github.com/AltDoug/found-issues.git 
 agy plugin install ~/.found-issues
 ```
 
+In Antigravity the plugin records and shows issues. It doesn't fix them yet. Tell the user so.
+
 The plugin starts with the next session. Check it there: the session knows the `found-issues`
 command, or the user can ask “what issues are open?”. If the installation is not allowed on
 this computer, say so. Don't work around it.
@@ -36,11 +38,12 @@ this computer, say so. Don't work around it.
 **Update.** Claude Code: `claude plugin marketplace update altdoug-plugins`, then
 `claude plugin update found-issues@altdoug-plugins`. Codex:
 `codex plugin marketplace upgrade altdoug-plugins`, then
-`codex plugin add found-issues@altdoug-plugins`. After an update from version 3 run
+`codex plugin add found-issues@altdoug-plugins`. Antigravity:
+`git -C ~/.found-issues pull`, then `agy plugin install ~/.found-issues`. After an update from version 3 run
 `found-issues upgrade` and show the user what it says.
 
-**Remove.** `claude plugin uninstall found-issues@altdoug-plugins` or
-`codex plugin remove found-issues@altdoug-plugins`. Leave `docs/found-issues.md` in the
+**Remove.** `claude plugin uninstall found-issues@altdoug-plugins`,
+`codex plugin remove found-issues@altdoug-plugins` or `agy plugin uninstall found-issues`. Leave `docs/found-issues.md` in the
 projects: it is the user's data. Settings are in `~/.config/found-issues`, on
 Windows in `%APPDATA%`.
 

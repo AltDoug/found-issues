@@ -7,10 +7,11 @@
 
 ### Your coding agent notices a bug, says “not related to this change”, and forgets it. Found Issues writes it down and gets it fixed.
 
-**Found Issues is a free, open-source plugin for Claude Code, Codex and Antigravity.** The
+**Found Issues is a free, open-source plugin for Claude Code and Codex.** The
 problems your agent comes across while it works on something else go into one Markdown file in
 your repository, so every later session knows them. Say “fix them”: one agent solves the issue, a
-second one tries to break the fix, and you get a pull request.
+second one tries to break the fix, and you get a pull request. In Antigravity, Google's agent, it
+keeps the list but [can't fix yet](#what-works-where).
 
 [![tests](https://github.com/AltDoug/found-issues/actions/workflows/test.yml/badge.svg)](https://github.com/AltDoug/found-issues/actions/workflows/test.yml)
 [![latest release](https://img.shields.io/github/v/release/AltDoug/found-issues?label=release&color=2b7433)](https://github.com/AltDoug/found-issues/releases/latest)
@@ -43,7 +44,7 @@ codex plugin marketplace add AltDoug/claude-plugins
 codex plugin add found-issues@altdoug-plugins
 ```
 
-**Antigravity.** It records and shows issues. It doesn't fix them yet.
+**Antigravity**, the Google agent that took over from Gemini CLI. Here it keeps the list, but doesn't fix yet.
 
 ```bash
 git clone --depth 1 --branch plugin https://github.com/AltDoug/found-issues.git ~/.found-issues
@@ -53,6 +54,17 @@ agy plugin install ~/.found-issues
 That's all, there is nothing to set up. It runs on Mac, Windows and Linux and needs Git, and for
 pull requests the [GitHub command line](https://cli.github.com). Your agent can install it for
 you: show it [AGENTS.md](AGENTS.md).
+
+### What works where
+
+| | Claude Code | Codex | Antigravity |
+| --- | :---: | :---: | :---: |
+| Writes bugs down | ✓ | ✓ | ✓ |
+| New sessions know them | ✓ | ✓ | ✓ |
+| Reminds after a commit | ✓ | ✓ | – |
+| Status line | ✓ | – | ✓ |
+| Fixes and checks | ✓ | ✓ | not yet |
+| Auto-fix, Auto-merge | ✓ | ✓ | not yet |
 
 ## Why?
 
@@ -166,7 +178,7 @@ They do different jobs, and you can use them together.
 Because it keeps to the task you gave it. Without a place for the rest, the remark ends with the
 chat. With Found Issues it becomes a line in `docs/found-issues.md`.
 
-#### How do I make Claude Code or Codex remember bugs between sessions?
+#### How do I make Claude Code, Codex or Antigravity remember bugs between sessions?
 
 Install the plugin. A new session gets the number of open issues at its start and looks into the list
 when it needs to. The list is a file in your repository, so other computers, other people and other agents have it too.
@@ -192,7 +204,12 @@ Yes. The list travels with each branch like any other file, and `found-issues me
 repository can read the list, so the agent is told to keep secrets and security holes out of it. You can also keep it
 private, or switch it off for a project.
 
-#### Does it work with Cursor, Gemini CLI or another agent?
+#### Does it work with Gemini CLI?
+
+Use it in Antigravity. In June 2026 Google [moved Gemini CLI there](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/),
+and there is no plugin for Gemini CLI itself. [What works in Antigravity](#what-works-where).
+
+#### Does it work with Cursor or another agent?
 
 There is no plugin for them yet. The list is [plain Markdown](docs/format-spec.md), and the
 program works in any terminal.
@@ -203,7 +220,7 @@ program works in any terminal.
   collects nothing. It talks to GitHub, as you, only about fixes that you asked for or
   allowed, and to see whether a pull request from your list is merged.
 - **Four hooks:** at the start of a session and of a subagent, after a `git commit`, and at
-  the end of the two helper agents. They take a few milliseconds and stay silent
+  the end of the two helper agents. Antigravity has only the first. They take a few milliseconds and stay silent
   if there is nothing to say. An error in a hook never stops your work.
 - **The two helper agents** belong to your session and use its plan or account.
 
@@ -213,10 +230,12 @@ GitHub builds the program from this source, and you can check that:
 ## Update and remove
 
 **Update.** In Claude Code `/plugin marketplace update altdoug-plugins`, or switch on automatic
-updates there. In Codex `codex plugin marketplace upgrade altdoug-plugins`.
+updates there. In Codex `codex plugin marketplace upgrade altdoug-plugins`. For Antigravity
+`git -C ~/.found-issues pull && agy plugin install ~/.found-issues`.
 
 **Remove.** In Claude Code `/plugin uninstall found-issues`. In Codex
-`codex plugin remove found-issues@altdoug-plugins`.
+`codex plugin remove found-issues@altdoug-plugins`. In Antigravity `agy plugin uninstall found-issues`, then
+delete the folder `~/.found-issues`.
 
 Your lists stay in your projects. Settings are in `~/.config/found-issues`, on Windows in
 `%APPDATA%`.

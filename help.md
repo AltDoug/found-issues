@@ -16,6 +16,8 @@ You don't have to do anything. In a session you can say:
 
 ## How a fix works
 
+This works in Claude Code and Codex. In Antigravity Found Issues keeps the list, but doesn't fix yet.
+
 Two helper agents of your session do it, each in its own copy of the project:
 
 1. The **fix agent** solves the issue and nothing else.
