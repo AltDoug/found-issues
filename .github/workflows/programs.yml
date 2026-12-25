@@ -74,12 +74,14 @@ jobs:
           merge-multiple: true
       - name: Put the plugin together and start it
         run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           python3 package.py programs plugin
           du -sh plugin
-          plugin/plugins/found-issues/bin/found-issues --version
+          # The old Bash of a Mac goes on after this without the last part.
+          [[ $(plugin/plugins/found-issues/bin/found-issues --version) == "found-issues $version" ]] || exit 1
           plugin/plugins/found-issues/bin/found-issues --help >/dev/null
           python3 directory.py programs directory-edition
-          directory-edition/skills/found-issues/bin/found-issues --version
+          [[ $(directory-edition/skills/found-issues/bin/found-issues --version) == "found-issues $version" ]] || exit 1
       - name: Start it from PowerShell
         if: runner.os == 'Windows'
         shell: pwsh

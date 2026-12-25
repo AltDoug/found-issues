@@ -336,17 +336,21 @@ pub fn reason(
         if new == "160000" || new == "120000" {
             return Ok(Some(format!("{path} is a link")));
         }
+        // One new line can switch off a whole test.
+        if is_test(path) && old != "000000" {
+            return Ok(Some(format!("it changes existing tests in {path}")));
+        }
+        // Python loads this one before the tests that are there already.
+        if is_test(path) && path.ends_with("/__init__.py") {
+            return Ok(Some(format!("the existing tests would load {path}")));
+        }
     }
     // `added<tab>removed<tab>path<zero>`, and `-` for a file that isn't text.
     for line in ask(&["--numstat"])?.split_terminator('\0') {
-        let mut parts = line.splitn(3, '\t');
-        let (added, removed) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-        let path = parts.next().unwrap_or("");
+        let (added, rest) = line.split_once('\t').unwrap_or((line, ""));
         if added == "-" {
+            let path = rest.split_once('\t').map_or("", |(_, path)| path);
             return Ok(Some(format!("{path} is not a text file")));
-        }
-        if is_test(path) && removed != "0" {
-            return Ok(Some(format!("it changes existing tests in {path}")));
         }
     }
     Ok(None)

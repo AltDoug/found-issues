@@ -24,11 +24,13 @@ host and not only from the session.
 | [`src/counter.rs`](../src/counter.rs), [`src/pulls.rs`](../src/pulls.rs) | The status line, and what became of the pull requests |
 | [`src/hook.rs`](../src/hook.rs) | What a session hears without asking |
 | [`src/kept.rs`](../src/kept.rs) | Safety copy for branches that disappear |
+| [`src/answers.rs`](../src/answers.rs) | What the user has answered in this clone |
 | [`src/settings.rs`](../src/settings.rs) | The user's choices |
 | [`src/fix.rs`](../src/fix.rs), [`src/brief.rs`](../src/brief.rs) | The order of a fix, and the texts for the agents |
 | [`src/work.rs`](../src/work.rs) | What is known about one fix: its copies, stage and verdicts |
 | [`src/upgrade.rs`](../src/upgrade.rs) | What version 3 left behind, and the message after the update |
 | [`src/ship.rs`](../src/ship.rs), [`src/careful.rs`](../src/careful.rs) | The pull request, and which changes always wait for the user |
+| [`src/calm.rs`](../src/calm.rs) | Text for GitHub that sends nobody a message and closes no issue |
 | [`agents`](../agents), [`skills`](../skills) | What the two agents and the session are told |
 | [`reader`](../reader) | Reads the line format, also what version 3 wrote. |
 | [`help.md`](../help.md), [`package.py`](../package.py), [`launcher.sh`](../launcher.sh) | The plugin around the program |

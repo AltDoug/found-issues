@@ -53,14 +53,33 @@ fn shared(root: &Path) -> io::Result<PathBuf> {
     }
 }
 
+/// Refuse a list that is somewhere else because a link leads out of this folder.
+fn stays_in(root: &Path, list: &Path) -> io::Result<()> {
+    // Somebody may be replacing the list right now. Windows would name the old
+    // file then, in a place for deleted ones. Its folder stays.
+    let there = |path: &&Path| path.symlink_metadata().is_ok();
+    let place = match list.is_symlink() {
+        true => Some(list),
+        false => list.ancestors().skip(1).find(there),
+    };
+    if real(place.unwrap_or(root))?.starts_with(root) {
+        return Ok(());
+    }
+    Err(io::Error::other(
+        "the list is behind a link that leads outside this project",
+    ))
+}
+
 impl Project {
     pub fn find(start: &Path) -> io::Result<Self> {
         let start = real(start)?;
         let Some(root) = checkout(&start) else {
             let list = ledger::in_dir(&start)?;
+            let list = list.unwrap_or_else(|| start.join(".found-issues.md"));
+            stays_in(&start, &list)?;
             return Ok(Self {
                 home: Settings::load(None)?.home(),
-                list: list.unwrap_or_else(|| start.join(".found-issues.md")),
+                list,
                 base: start.clone(),
                 root: start,
                 shared: None,
@@ -89,45 +108,31 @@ impl Project {
     pub fn project_list(start: &Path, root: &Path) -> io::Result<(PathBuf, PathBuf)> {
         for base in start.ancestors().take_while(|dir| dir.starts_with(root)) {
             if let Some(list) = ledger::in_dir(base)? {
-                // Somebody may be replacing the list right now. Windows would name
-                // the old file then, in a place for deleted ones. Its folder stays.
-                let place = if list.is_symlink() {
-                    &list
-                } else {
-                    list.parent().unwrap_or(root)
-                };
-                if !real(place)?.starts_with(root) {
-                    return Err(io::Error::other(
-                        "the list is a link to a file outside this project",
-                    ));
-                }
+                stays_in(root, &list)?;
                 return Ok((base.to_owned(), list));
             }
         }
-        let docs = root.join("docs");
-        if docs.symlink_metadata().is_ok() && !real(&docs)?.starts_with(root) {
-            return Err(io::Error::other(
-                "docs is a link to a folder outside this project",
-            ));
-        }
-        Ok((root.to_owned(), docs.join("found-issues.md")))
+        let list = root.join("docs/found-issues.md");
+        stays_in(root, &list)?;
+        Ok((root.to_owned(), list))
     }
 
     /// The same project with another of its lists, as `list_in_git` names it.
-    pub fn with_list(&self, name: &str) -> Self {
+    pub fn with_list(&self, name: &str) -> io::Result<Self> {
         let list = self.root.join(name);
+        stays_in(&self.root, &list)?;
         let folder = list.parent().unwrap_or(&self.root);
         let docs = folder
             .file_name()
             .is_some_and(|n| n.eq_ignore_ascii_case("docs"));
         let base = folder.parent().filter(|_| docs).unwrap_or(folder);
-        Self {
+        Ok(Self {
             root: self.root.clone(),
             shared: self.shared.clone(),
             base: base.to_owned(),
             list: list.clone(),
             home: self.home,
-        }
+        })
     }
 
     pub fn exists(&self) -> bool {

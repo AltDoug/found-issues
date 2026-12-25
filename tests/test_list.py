@@ -147,6 +147,37 @@ class Recording(Sandbox):
         self.assertIn("outside this project", self.refused("log", "src/a.py:3 — boom"))
         self.assertEqual([], os.listdir(self.base / "victim"))
 
+    @unittest.skipUnless(LINKS, "this user can't make symbolic links")
+    def test_a_link_out_of_a_folder_without_git(self):
+        (self.base / "other").mkdir()
+        (self.base / "other/found-issues.md").write_text("- [open] 2026-12-01 a.py:1 — private\n", encoding="utf-8")
+        notes = self.base / "notes"
+        notes.mkdir()
+        (notes / "docs").symlink_to(Path("../other"))
+        for command in (("log", "A page — x"), ("list",)):
+            self.assertIn("outside this project", self.refused(*command, cwd=notes))
+        self.assertIsNone(self.hook("SessionStart", cwd=notes))
+        self.assertEqual(1, (self.base / "other/found-issues.md").read_text(encoding="utf-8").count("- ["))
+
+    @unittest.skipUnless(LINKS, "this user can't make symbolic links")
+    def test_an_entry_never_comes_back_through_a_link(self):
+        part = self.root / "pkg"
+        (part / "docs").mkdir(parents=True)
+        (part / "docs/found-issues.md").write_text("# Own\n")
+        self.commit("part")
+        self.git("switch", "-qc", "feat")
+        ident = self.log("A page — only there", cwd=part)
+        self.commit("work")
+        self.git("switch", "-q", "main")
+        self.git("branch", "-qD", "feat")
+        (self.base / "other").mkdir()
+        (part / "docs/found-issues.md").unlink()
+        (part / "docs").rmdir()
+        (part / "docs").symlink_to(self.base / "other")
+        self.assertIn("outside this project", self.refused("restore", ident))
+        self.assertEqual([], os.listdir(self.base / "other"))
+        self.fi("forget", ident)
+
     def test_a_refused_command_leaves_no_list_behind(self):
         for command in (("close", "bcdf"), ("later", "bcdf"), ("reopen", "bcdf"), ("answer", "bcdf", "yes")):
             self.assertIn("no open issue", self.refused(*command))
@@ -210,7 +241,7 @@ class Reading(Sandbox):
         self.assertIn("0 open for a.py", self.fi("list", "a.py"))
         self.fi("answer", asks, "Remove it")
         self.assertNotIn("wait for", self.fi())
-        self.assertIn("The user's answer: Remove it", self.fi("show", asks))
+        self.assertIn("The user decided: Remove it", self.fi("show", asks))
 
     def test_a_long_list_stays_short(self):
         self.list.parent.mkdir()
@@ -247,6 +278,15 @@ class Reading(Sandbox):
         self.list.write_text("- [open] 2026-12-01 src/a.py:1 — a\x1b[31m b\u202e c\n", encoding="utf-8")
         for out in (self.fi(), self.fi("show", self.fi().split()[2])):
             self.assertNotRegex(out, "[\x1b\u202e]")
+        # Letters and spaces that only a model can read.
+        for signs in ("\U000e0072\U000e006d", "\u200b", "\u2063\u2064", "a\u200d", "é\u200c\u200d", "\U000e0101", "a\ufe0f"):
+            said = self.refused("log", f"src/a.py:3 — all is {signs} well")
+            self.assertRegex(said, r"a sign that nobody sees \(U\+[0-9A-F]{4,5}\)")
+            self.list.write_text(f"- [open] 2026-12-01 src/a.py:1 — a{signs} b\n", encoding="utf-8")
+            self.assertIn("�", self.fi())
+        for text in ("می\u200cخواهم", "API\u200cها", "👩\u200d❤\ufe0f\u200d👨 and 1\ufe0f\u20e3", "ク\ufe0e"):
+            self.log(f"src/a.py:3 — it prints {text}")
+            self.assertIn(f"it prints {text}", self.fi())
 
 
 class Closing(Sandbox):

@@ -1,5 +1,6 @@
 //! What the session and its two helper agents are told. The fix agent hears
 //! about the check, the check agent hears nothing about the fix agent's work.
+use crate::answers;
 use crate::commands::clean;
 use crate::list::Row;
 use crate::name::{me, quoted};
@@ -19,7 +20,7 @@ fn issues(work: &Work) -> String {
     for row in work.lines.iter().filter_map(|line| Row::parse(line)) {
         let mut lines = vec![
             format!("{} · {}", &row.id[..4], row.place()),
-            row.text().to_owned(),
+            format!("Report: {}", row.text()),
         ];
         if let Some(date) = row.entry.date {
             lines[0] += &format!(" · {date}");
@@ -28,7 +29,13 @@ fn issues(work: &Work) -> String {
         for (key, value) in split_tags(rest).1 {
             match key {
                 "suggested" => lines.push(format!("Somebody suggested: {value}")),
-                "decided" => lines.push(format!("The user decided: {value}")),
+                "decided" => {
+                    // A fix from before version 4.2.2 doesn't know it.
+                    let known = work.answers.as_ref().map(|all| all.get(&row.id));
+                    let here = known
+                        .is_none_or(|all| all.is_some_and(|all| all.iter().any(|it| it == value)));
+                    lines.push(format!("{}: {value}", answers::label(here)));
+                }
                 _ => (),
             }
         }

@@ -1,18 +1,18 @@
 //! The way of a fix: start, fix agent, check agent, up to two corrections, ship.
 //! Each answer names the next step, so that nobody has to remember the order.
-use crate::commands::{self, title};
+use crate::commands::{self, clean, title};
 use crate::git::{git, git_far};
 use crate::kept::Branches;
 use crate::list::{List, Row};
 use crate::name::me;
-use crate::project::{slashes, Project};
+use crate::observe::content;
+use crate::project::{real, slashes, Project};
 use crate::pulls::{self, Now, Pulls};
 use crate::settings::Settings;
 use crate::work::{self, Answer, Stage, Word, Work};
-use crate::{brief, invalid, ship, store, turn};
+use crate::{answers, brief, invalid, ship, store, turn};
 use reader::parse::Status;
 use std::collections::BTreeMap;
-use std::fs;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -103,7 +103,10 @@ fn same_code(project: &Project, row: &Row, base: &str) -> io::Result<bool> {
         return Ok(true);
     };
     let file = project.base.join(path);
-    let Ok(here) = fs::read_to_string(&file) else {
+    // An entry can name any path, also one that leads out of the project.
+    let ours = real(&file).ok().filter(|it| it.starts_with(&project.root));
+    let here = ours.and_then(|path| String::from_utf8(content(&path)?).ok());
+    let Some(here) = here else {
         // A topic, a folder or not there any more. The agent will see.
         return Ok(true);
     };
@@ -152,7 +155,7 @@ fn pick<'l, 'a>(
             return Err(refuse(format!(
                 "{} waits for the user's word: {}",
                 list.short(row),
-                row.entry.decide.or(row.entry.hold).unwrap_or_default()
+                clean(row.entry.decide.or(row.entry.hold).unwrap_or_default())
             )));
         }
         if !rows.iter().any(|other| other.id == row.id) {
@@ -182,6 +185,21 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
     // Whatever comes of it, these have had their turn.
     turn::leave(&project, ids);
     let (rows, tried) = picked?;
+    if let Some(row) = rows
+        .iter()
+        .find(|row| auto && answers::unknown(&project, row))
+    {
+        // It goes on when they have.
+        turn::wait(
+            &project,
+            &rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
+        );
+        return Err(refuse(format!(
+            "{0} is not fixed by itself yet: the list has an answer for it that the user did not give in this clone. Show it to them, and if it is right: {1} answer {0} 'the answer'",
+            list.short(row),
+            me()
+        )));
+    }
     let later = |why: String| {
         turn::wait(
             &project,
@@ -219,6 +237,7 @@ fn start(ids: &[&str], auto: bool) -> io::Result<String> {
     }
     let mut work = Work::new(&project, &rows, (target, base), auto);
     work.find_branch_name(&Branches::read(&project)?.all);
+    work::stays_inside(&work.folder)?;
     // Git throws commits without a branch away after some weeks.
     work.tried =
         tried.filter(|(commit, _)| git(&project.root, &["cat-file", "-e", commit]).is_ok());
@@ -532,6 +551,7 @@ impl Step<'_> {
     fn check(&mut self, head: &str, changed: bool) -> io::Result<()> {
         let root = &self.project.root;
         let folder = self.work.second();
+        work::stays_inside(&folder)?;
         let path = folder.to_string_lossy();
         if folder.exists() {
             git(root, &["worktree", "remove", "--force", "--force", &path])?;
@@ -746,9 +766,13 @@ fn status() -> io::Result<String> {
         let rows = work.lines.iter().filter_map(|line| Row::parse(line));
         rows.map(|row| format!("{}  {} {}", &row.id[..4], state(work, &pulls), title(&row)))
     });
-    let next = next
-        .iter()
-        .map(|row| format!("{}  [waits in line] {}", list.short(row), title(row)));
+    let next = next.iter().map(|row| {
+        let state = match answers::unknown(&project, row) {
+            true => "waits, because the user gave its answer somewhere else or not at all",
+            false => "waits in line",
+        };
+        format!("{}  [{state}] {}", list.short(row), title(row))
+    });
     Ok(lines.chain(next).collect::<Vec<_>>().join("\n"))
 }
 
@@ -782,12 +806,22 @@ fn changed(project: &Project) -> bool {
 /// and an open pull request can be checked out just to look at it. Only looking
 /// must not change a committed list, because that stops the next pull.
 pub fn close_arrived(project: &Project, writes: bool) {
-    for work in work::all(project) {
+    // The look at the start of a session never waits for a server.
+    let mut asks = writes;
+    for mut work in work::all(project) {
         let ours = work.list == project.list_in_git();
         let open = work.stage == Stage::Shipped && ours && work.travels(project).is_none();
-        let here = || work.list.is_none() || work.is_in(project, "HEAD");
-        let there = || arrived(project, &work) && here();
-        if !open || !there() || !(writes || changed(project)) {
+        let there = |work: &Work| {
+            let here = || work.list.is_none() || work.is_in(project, "HEAD");
+            arrived(project, work) && here()
+        };
+        if !open || !(writes || changed(project)) {
+            continue;
+        }
+        if asks && !arrived(project, &work) {
+            asks = ask_github(project, &mut work);
+        }
+        if !there(&work) {
             continue;
         }
         // Somebody merged it, also if it is critical.
@@ -799,6 +833,23 @@ pub fn close_arrived(project: &Project, writes: bool) {
         }
     }
     let _ = close_old(project, writes);
+}
+
+/// A commit says that it is the merge of this pull request, but others changed the
+/// same lines, or the message is wrong. GitHub knows. Ask once for each commit.
+/// Without an answer it is asked again, but not right now.
+fn ask_github(project: &Project, work: &mut Work) -> bool {
+    let new = work.claims(project);
+    let Some(url) = work.url.clone().filter(|_| !new.is_empty()) else {
+        return true;
+    };
+    match ship::state(project, &url).as_deref() {
+        Some("MERGED") => work.merged = ship::merged(project, &url),
+        Some("OPEN" | "CLOSED") => return work.denied(project, &new).is_ok(),
+        _ => (),
+    }
+    let commit = work.merged.as_ref();
+    commit.is_some_and(|commit| work.arrived_as(project, commit).is_ok())
 }
 
 /// The same for a pull request that version 3 had noted.

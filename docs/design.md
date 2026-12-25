@@ -211,7 +211,7 @@ auto and says so.
 - the switch is on and the check agent passed exactly this change,
 - GitHub requires at least one check on that branch. The program switches on GitHub's own
   auto-merge, so nothing has to wait in a session,
-- existing tests only gained lines,
+- no existing test is changed. One new line can switch off a whole test,
 - no file on the waiting list is touched (workflows, dependency files, login, payment,
   migrations and the project's own additions). The agents can also say "a person must
   look". The stricter answer wins,

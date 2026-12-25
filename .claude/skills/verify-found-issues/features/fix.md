@@ -4,7 +4,9 @@ sources:
   - src/fix.rs
   - src/turn.rs
   - src/work.rs
+  - src/answers.rs
   - src/ship.rs
+  - src/calm.rs
   - src/brief.rs
   - src/careful.rs
   - src/settings.rs
@@ -12,8 +14,8 @@ sources:
   - agents/
   - skills/fix.md
 proven: 2026-12-25
-proven-hash: 73ba073e5655
-proven-sources: 4b271e878286
+proven-hash: e6c6857869eb
+proven-sources: 1cf9bf129ef2
 ---
 
 ## What it is
@@ -105,12 +107,39 @@ $F lacks "$SB" 'Auto-fix'
 found 'settings auto-fix on'
 found "log 'src/app.sh:2 — ends too early'"
 $F has "$SB" 'Auto-fix is on'
+ID=$(sed -n 's/^Recorded \([a-z0-9]*\):.*/\1/p' "$SB/tmp/.last" | head -1)
+
+# A session hears only the ID of what waits. Its text can come from anybody.
+start() { found "hook <<<'{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\",\"cwd\":\"$SB/repo\"}'"; }
+start
+$F has "$SB" 'waits now'
+$F lacks "$SB" 'ends too early'
+
+# An answer that stands only in the list is not the user's.
+found "ask $ID 'One or two?'"
+$F run "$SB" "sed -i.old 's/(decide: One or two?)/& (decided: nine)/' docs/found-issues.md && rm docs/*.old && git add -A && git commit -qm list"
+found "fix start $ID --auto" || true
+$F rc "$SB" 2
+$F has "$SB" 'did not give in this clone'
+found "answer $ID 'two'"
+found "fix start $ID --auto"
+$F has "$SB" 'The user decided: two'
+$F lacks "$SB" 'nine'
+found "fix stop $ID"
+
+# A link that the project brings never gets the copy.
+$F run "$SB" 'rm -rf .claude/worktrees && mkdir -p ../elsewhere .claude && ln -s ../../elsewhere .claude/worktrees && git add -f .claude/worktrees && git commit -qm link'
+found "fix start $ID" || true
+$F has "$SB" 'leads out of it'
+$F run "$SB" 'ls ../elsewhere'
+$F silent "$SB"
 ~~~
 
 ## What proves it works
 
 Every check above passes. The program refuses the second start, the missing verdict and the
-changed commit, and the closed entry arrives together with the fix.
+changed commit, and the closed entry arrives together with the fix. An answer that nobody gave
+here and a link of the project get nowhere.
 
 ## Gotchas
 

@@ -28,10 +28,62 @@ fn unclear() -> io::Error {
     wrong(&format!("write it like this: {} {HOW}", me()))
 }
 
-/// These signs can change how the rest of a line is shown.
-pub fn hidden(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+/// Signs that nobody sees, or that change how the rest of a line is shown.
+fn hidden(before: char, sign: char, after: char) -> bool {
+    match sign {
+        // Persian and Indian words and joined pictures need them, also between a
+        // name like API and its ending. A row of them or one in an English word
+        // would be a message that only a model reads.
+        '\u{200c}' | '\u{200d}' => {
+            let word = !before.is_ascii() || (!after.is_ascii() && after.is_alphabetic());
+            !word || matches!(before, '\u{200c}' | '\u{200d}')
+        }
+        // The same for how a picture is drawn, which can begin with a number.
+        '\u{fe0e}' | '\u{fe0f}' => {
+            let picture = !before.is_ascii() || matches!(before, '#' | '*' | '0'..='9');
+            !picture || matches!(before, '\u{200c}' | '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')
+        }
+        sign => {
+            sign.is_control()
+                || matches!(sign,
+                    '\u{ad}'
+                    | '\u{34f}'
+                    | '\u{61c}'
+                    | '\u{115f}'
+                    | '\u{1160}'
+                    | '\u{17b4}'
+                    | '\u{17b5}'
+                    | '\u{180b}'..='\u{180f}'
+                    | '\u{200b}'..='\u{200f}'
+                    | '\u{2028}'..='\u{202e}'
+                    | '\u{2060}'..='\u{206f}'
+                    | '\u{3164}'
+                    | '\u{fe00}'..='\u{fe0d}'
+                    | '\u{feff}'
+                    | '\u{ffa0}'
+                    | '\u{fff0}'..='\u{fffb}'
+                    | '\u{1bca0}'..='\u{1bca3}'
+                    | '\u{1d173}'..='\u{1d17a}'
+                    | '\u{e0000}'..='\u{e0fff}')
+        }
+    }
+}
+
+/// Text may come from anybody. Show no hidden signs.
+pub fn clean(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut before = ' ';
+    let mut signs = text.chars().peekable();
+    while let Some(sign) = signs.next() {
+        let after = signs.peek().copied().unwrap_or(' ');
+        out.push(if hidden(before, sign, after) {
+            '�'
+        } else {
+            sign
+        });
+        before = sign;
+    }
+    out
 }
 
 /// Keys and tokens with a well-known shape. The list is part of the project.
@@ -175,8 +227,13 @@ fn inside(project: &Project, found: &Path) -> io::Result<Option<String>> {
 
 pub fn observation(project: &Project, cwd: &Path, text: &str) -> io::Result<Observation> {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.contains(hidden) {
-        return Err(wrong("the text contains invisible control signs"));
+    let shown = clean(&flat);
+    let mut signs = flat.chars().zip(shown.chars());
+    if let Some((sign, _)) = signs.find(|(sign, shown)| sign != shown) {
+        return Err(wrong(&format!(
+            "the text contains a sign that nobody sees (U+{:04X}). Leave it out",
+            u32::from(sign)
+        )));
     }
     if flat.len() > LONGEST {
         return Err(wrong("too long. Keep it under 2,000 characters"));
@@ -227,12 +284,16 @@ pub fn observation(project: &Project, cwd: &Path, text: &str) -> io::Result<Obse
     })
 }
 
-fn last_line(project: &Project, file: &str, line: &str) -> io::Result<()> {
-    let path = project.base.join(file);
-    let small = path
+/// What is in a file, unless it is too large to look into or no usual one.
+pub fn content(path: &Path) -> Option<Vec<u8>> {
+    let usual = path
         .metadata()
         .is_ok_and(|m| m.is_file() && m.len() < 8 * 1024 * 1024);
-    let Some(bytes) = small.then(|| fs::read(&path).ok()).flatten() else {
+    usual.then(|| fs::read(path).ok()).flatten()
+}
+
+fn last_line(project: &Project, file: &str, line: &str) -> io::Result<()> {
+    let Some(bytes) = content(&project.base.join(file)) else {
         return Ok(());
     };
     let count = bytes.split_inclusive(|b| *b == b'\n').count();
@@ -323,7 +384,7 @@ mod tests {
             ("something is off", "write it like this"),
             ("src/a.py:2 — ", "write it like this"),
             ("../..:1 — x", "outside"),
-            ("src/a.py:2 — use \u{202e}this", "invisible"),
+            ("src/a.py:2 — use \u{202e}this", "nobody sees (U+202E)"),
         ] {
             let error = observation(&project, &folder.0, text).unwrap_err();
             assert!(error.to_string().contains(why), "{text}: {error}");

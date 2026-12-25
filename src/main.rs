@@ -2,7 +2,9 @@
 //! a fix. It runs no model. It talks to a server only about a fix, to start or
 //! publish it and to see what became of its pull request, and only through the
 //! user's own `git` and `gh`.
+mod answers;
 mod brief;
+mod calm;
 mod careful;
 mod commands;
 mod counter;
