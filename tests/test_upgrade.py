@@ -264,6 +264,26 @@ class Upgrade(Fixing):
         self.assertFalse((file.parent / "found-issues").exists())
         self.assertEqual("Version 3 left nothing behind here.", self.fi("upgrade"))
 
+    def test_a_version_3_marker_outside_a_hook_prefix_changes_nothing(self):
+        for version, config in (
+            ("4.0.0", {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": f"echo '{OLD}'"}]}]}}),
+            ("3.17.0", {"note": OLD, "hooks": {}}),
+        ):
+            with self.subTest(version=version):
+                home = self.home / version
+                self.env["CODEX_HOME"] = str(home)
+                (home / f"plugins/cache/altdoug-plugins/found-issues/{version}").mkdir(parents=True)
+                script = self.write(home / "found-issues/hooks/stop-reminder.sh", "old")
+                file = self.write(home / "hooks.json", json.dumps(config))
+                before = file.read_bytes()
+                self.assertEqual(
+                    ["Version 3 left nothing behind here."] * 2,
+                    [self.fi("upgrade"), self.fi("upgrade", "--yes")],
+                )
+                self.assertEqual(before, file.read_bytes())
+                self.assertEqual([], list(home.glob("hooks.json.before-found-issues-4*")))
+                self.assertTrue(script.is_file())
+
     def test_one_old_codex_hook_uses_singular(self):
         home = self.home / ".codex"
         (home / "plugins/cache/altdoug-plugins/found-issues/4.0.0").mkdir(parents=True, exist_ok=True)

@@ -144,6 +144,10 @@ fn codex(home: &Path, now: bool) -> io::Result<Part> {
     if !text.contains(HOOK) {
         return Ok(None);
     }
+    let (new, count) = without_hooks(&text)?;
+    if count == 0 {
+        return Ok(None);
+    }
     if codex_is_old(home) {
         let name = tilde(home);
         let line = format!(
@@ -151,7 +155,6 @@ fn codex(home: &Path, now: bool) -> io::Result<Part> {
         );
         return Ok(Some((line, false)));
     }
-    let (new, count) = without_hooks(&text)?;
     let name = tilde(&file);
     if !now {
         let line = match count {
