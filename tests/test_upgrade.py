@@ -264,6 +264,21 @@ class Upgrade(Fixing):
         self.assertFalse((file.parent / "found-issues").exists())
         self.assertEqual("Version 3 left nothing behind here.", self.fi("upgrade"))
 
+    def test_one_old_codex_hook_uses_singular(self):
+        home = self.home / ".codex"
+        (home / "plugins/cache/altdoug-plugins/found-issues/4.0.0").mkdir(parents=True, exist_ok=True)
+        old = {"type": "command", "command": f"{OLD}'{home}/found-issues/hooks/session-start.sh'"}
+        mine = {"type": "command", "command": "/mine.sh"}
+        file = self.write(home / "hooks.json", json.dumps({"hooks": {"SessionStart": [{"hooks": [mine, old]}]}}))
+        said = self.fi("upgrade")
+        self.assertIn(
+            "1 hook of version 3 is still in ~/.codex/hooks.json. It does nothing any more, but Codex starts it.",
+            said,
+        )
+        removed = self.fi("upgrade", "--yes")
+        self.assertIn("Removed 1 old hook from ~/.codex/hooks.json.", removed)
+        self.assertEqual({"hooks": {"SessionStart": [{"hooks": [mine]}]}}, json.loads(file.read_text()))
+
     @unittest.skipUnless(LINKS, "no links here")
     def test_settings_that_live_elsewhere_and_a_second_profile(self):
         file, expected = self.codex("4.0.0")
