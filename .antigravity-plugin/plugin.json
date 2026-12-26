@@ -1,6 +1,6 @@
 {
   "name": "found-issues",
-  "version": "4.2.2",
+  "version": "4.3.0",
   "description": "Writes down the bugs that your coding agent notices but doesn't fix, brings them back in later sessions, and fixes them with a second agent that checks the work.",
   "license": "MIT",
   "author": "AltDoug",

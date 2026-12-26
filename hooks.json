@@ -3,8 +3,32 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "./bin/found-issues hook agy",
+        "command": "bin\\found-issues hook agy || ./bin/found-issues hook agy",
         "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^send_message$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bin\\found-issues hook agy || ./bin/found-issues hook agy",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(run_command|invoke_subagent)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bin\\found-issues hook agy || ./bin/found-issues hook agy",
+            "timeout": 5
+          }
+        ]
       }
     ]
   }
