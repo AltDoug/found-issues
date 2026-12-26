@@ -154,7 +154,14 @@ fn codex(home: &Path, now: bool) -> io::Result<Part> {
     let (new, count) = without_hooks(&text)?;
     let name = tilde(&file);
     if !now {
-        let line = format!("{count} hooks of version 3 are still in {name}. They do nothing any more, but Codex starts them.");
+        let line = match count {
+            1 => format!(
+                "1 hook of version 3 is still in {name}. It does nothing any more, but Codex starts it."
+            ),
+            _ => format!(
+                "{count} hooks of version 3 are still in {name}. They do nothing any more, but Codex starts them."
+            ),
+        };
         return Ok(Some((line, true)));
     }
     let name_of = |n: usize| match n {
@@ -177,8 +184,9 @@ fn codex(home: &Path, now: bool) -> io::Result<Part> {
     }
     let _ = fs::remove_dir(&scripts);
     let _ = fs::remove_dir(home.join("found-issues"));
+    let word = if count == 1 { "hook" } else { "hooks" };
     let line = format!(
-        "Removed {count} old hooks from {name}. The file as it was: {}. Codex can ask to approve other hooks in there again.",
+        "Removed {count} old {word} from {name}. The file as it was: {}. Codex can ask to approve other hooks in there again.",
         tilde(&copy)
     );
     Ok(Some((line, false)))
