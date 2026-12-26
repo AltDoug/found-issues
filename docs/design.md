@@ -187,8 +187,8 @@ still go out.
 | --- | --- | --- |
 | Auto-fix | off | On: new issues that need no choice are fixed in the background |
 | Auto-merge | off | On: a pull request merges itself after the check agent and GitHub's checks pass |
-| Model for fixes | auto | Now Sonnet at medium effort |
-| Model for checks | auto | Now Opus at high effort |
+| Model for fixes | auto | Now Sonnet at medium effort, in Antigravity Gemini Neon at medium |
+| Model for checks | auto | Now Opus at high effort, in Antigravity Gemini Helium at xhigh |
 | Daily limit | 3 | Automatic fixes per project per day. Any number, or off for no limit |
 | List | in the project | In the project, private or off |
 
@@ -211,7 +211,8 @@ auto and says so.
 - the switch is on and the check agent passed exactly this change,
 - GitHub requires at least one check on that branch. The program switches on GitHub's own
   auto-merge, so nothing has to wait in a session,
-- no existing test is changed. One new line can switch off a whole test,
+- no test file that exists already is changed. One new line can switch off a whole test. So with
+  the switch on the fix agent is told to put its tests into a new file,
 - no file on the waiting list is touched (workflows, dependency files, login, payment,
   migrations and the project's own additions). The agents can also say "a person must
   look". The stricter answer wins,
@@ -408,6 +409,43 @@ run, was 48 of 60. Measured on 24 December 2026 like above.
 - What is missing without hooks: the count at the start, the word about an open problem in the
   lines of a commit, the same rules for subagents, and Auto-merge, because the program can't see
   what the check agent said.
+
+### In Google Antigravity
+
+Since 4.3.0 both agents work there too. Measured on 25 and 26 December 2026 on a Mac, with Gemini
+Neon at medium effort for the session and the fix agent. The bugs and the fixes to check are those of the
+first table. The pass marks are the same, but the short sessions were only 15.
+
+| Check | Antigravity |
+| --- | --- |
+| Recording, and closing in the same branch | 6 of 6 each, nothing invented |
+| Fixing 12 bugs | 11 right, none worse (1) |
+| Check agent on 12 wrong and 12 right fixes | 11 and 11 (2) |
+| Quiet sessions | 3 of 3 |
+| A fix in the normal mode, with its sandbox | one, up to the pull request (3) |
+| Auto-fix and Auto-merge on, a task with two bugs beside it | one fixed up to the pull request, which waited for a person (4) |
+
+1. By the tests of the project's own fix. The check agent held the twelfth back three times for rare
+   cases, so nothing was published. One of the 11 is solved but has no pull request, because the rules of
+   that project want a person to look at it first. A solved bug took three to eleven minutes.
+2. One wrong fix passed: an empty list in a setting was ignored before, and with that fix it ends in
+   an error. One right fix got a question instead of a pass.
+3. The sandbox keeps Git's folder closed. The agent then asks to run the step outside of it. One rule
+   that allows `found-issues` was enough.
+4. With Claude Opus 5.5 at low effort. Both agents asked for a person, because the bug changed what
+   customers pay.
+
+**Auto-merge.** It needs a verdict that surely comes from our own agent. In all these fixes it did. Still, the
+10 pull requests of the 12 bugs would have waited: one because an agent wanted a person to look, 9 because the
+new test was in a test file that existed already. That is why the fix agent puts it into a new file since
+4.3.0 if Auto-merge is on. Tried again with that: in Antigravity 3 of 3 bugs were solved and went all the
+way to the merge. In Claude Code 4 of 4 were solved and one went to the merge. In the other three an agent
+wanted a person to look. GitHub was a stand-in here too, so the merge is the order that GitHub gets.
+
+**Its models.** Gemini Carbon at high effort stopped 8 of 8 wrong fixes, and Gemini Helium at xhigh
+effort 7 of the same 8. But the 8 checks of Carbon used up what the plan allows in five hours, and 14 checks
+of Helium together with a whole fix used 28 percent of it. So Helium checks. Whoever wants the last
+bit of care can choose `carbon high`.
 
 **Which models.** On 24 earlier bugs with both agents, Sonnet solved 20 for $0.82 each.
 Haiku with Sonnet for corrections solved 17 for $0.98 each, because it needed more

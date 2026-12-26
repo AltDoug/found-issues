@@ -41,7 +41,7 @@ class Directory(unittest.TestCase):
             self.assertNotRegex(text, r"/Users/|\.t3/|agent-config|COMMAND|LINES")
             if name.startswith("skills/"):
                 # Nothing that only the other edition has. A skill can reach only its own folder.
-                self.assertNotRegex(text, r"found-issues:(fixer|checker)|start of the session wrote|\.\./|status line|version 3")
+                self.assertNotRegex(text, r"found-issues:(fixer|checker)|start of the session wrote|\.\./|status line|version 3|Antigravity|Gemini")
             for link in re.findall(r"\]\((?!https:|#)([^)#]*)", text):
                 self.assertTrue((root / name).parent.joinpath(link).is_file(), f"{name} links to {link}")
         if os.name != "nt":

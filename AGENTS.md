@@ -29,8 +29,6 @@ git clone --depth 1 --branch plugin https://github.com/AltDoug/found-issues.git 
 agy plugin install ~/.found-issues
 ```
 
-In Antigravity the plugin records and shows issues. It doesn't fix them yet. Tell the user so.
-
 The plugin starts with the next session. Check it there: the session knows the `found-issues`
 command, or the user can ask “what issues are open?”. If the installation is not allowed on
 this computer, say so. Don't work around it.

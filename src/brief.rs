@@ -109,12 +109,14 @@ fn agent(name: &str, usual: &str, settings: &Settings, work: &Work, text: &str) 
             )
         }
         Host::Antigravity => {
-            let (model, usual) = match name {
-                "fixer" => ("neon", "medium"),
-                _ => ("carbon", "high"),
+            let (auto, usual) = match name {
+                "fixer" => (("neon", "medium"), "medium"),
+                _ => (("helium", "xhigh"), "high"),
             };
-            let (model, effort) = chosen.unwrap_or((model, None));
-            let model = gemini(model, effort.unwrap_or(usual));
+            // Not every model that somebody can choose has the highest effort.
+            let (model, effort) =
+                chosen.map_or(auto, |(model, effort)| (model, effort.unwrap_or(usual)));
+            let model = gemini(model, effort);
             format!("Start a subagent{when} with `invoke_subagent`, the TypeName `self`, the Model `{model}` and exactly this Prompt:\n")
         }
     };
@@ -137,12 +139,15 @@ fn agent(name: &str, usual: &str, settings: &Settings, work: &Work, text: &str) 
 /// now. Then its answer counts as that of our own agent. Only empty lines and
 /// the ends of lines may differ.
 pub fn is_order(work: &Work, prompt: &str, changed: bool) -> bool {
-    let order = match work.stage {
-        Stage::Fixing => with_guide("fixer", &fixer_text(work)),
-        Stage::Checking => with_guide("checker", &checker_text(work, changed)),
-        _ => return false,
-    };
-    written(prompt).eq(written(&order))
+    let ours = |order: String| written(prompt).eq(written(&order));
+    match work.stage {
+        // Auto-merge may have been switched since the order was printed.
+        Stage::Fixing => [true, false]
+            .into_iter()
+            .any(|merges| ours(with_guide("fixer", &fixer_text(work, merges)))),
+        Stage::Checking => ours(with_guide("checker", &checker_text(work, changed))),
+        _ => false,
+    }
 }
 
 fn written(text: &str) -> impl Iterator<Item = &str> {
@@ -152,10 +157,12 @@ fn written(text: &str) -> impl Iterator<Item = &str> {
 }
 
 pub fn fixer(work: &Work, settings: &Settings) -> String {
-    agent("fixer", "sonnet", settings, work, &fixer_text(work))
+    // In Codex every pull request waits anyway.
+    let merges = settings.on("auto-merge") && host() != Host::Codex;
+    agent("fixer", "sonnet", settings, work, &fixer_text(work, merges))
 }
 
-fn fixer_text(work: &Work) -> String {
+fn fixer_text(work: &Work, merges: bool) -> String {
     let (folder, whole) = place(work, &work.folder);
     let mut text = format!(
         "Your copy of the project: {folder}{whole}\nIt is on the branch {}, made from {} at {}.\nRead, change and run things only there. Begin each shell command with: cd {folder} &&\n\n{}",
@@ -164,6 +171,9 @@ fn fixer_text(work: &Work) -> String {
         &work.base[..7],
         issues(work)
     );
+    if merges {
+        text += "\nThe user has switched Auto-merge on, and a change to a test file that exists already has to wait for them. So put new cases into a new test file next to the one that fits, and see that the usual test command runs it.\n";
+    }
     if let (2.., Some(checker)) = (work.round, &work.checker) {
         text += &format!(
             "\nThe work so far: git diff {}..HEAD\nSomebody else checked it and objected. Correct what they name, and look for the same mistake elsewhere. Undo the change for an issue that you can't solve or that a person must decide, and answer BLOCKED or ASK for it.\n\n{}\n",

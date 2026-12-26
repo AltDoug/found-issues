@@ -7,11 +7,10 @@
 
 ### Your coding agent notices a bug, says “not related to this change”, and forgets it. Found Issues writes it down and gets it fixed.
 
-**Found Issues is a free, open-source plugin for Claude Code and Codex.** The
+**Found Issues is a free, open-source plugin for Claude Code, Codex and Google Antigravity.** The
 problems your agent comes across while it works on something else go into one Markdown file in
 your repository, so every later session knows them. Say “fix them”: one agent solves the issue, a
-second one tries to break the fix, and you get a pull request. In Antigravity, Google's agent, it
-keeps the list but [can't fix yet](#what-works-where).
+second one tries to break the fix, and you get a pull request.
 
 [![tests](https://github.com/AltDoug/found-issues/actions/workflows/test.yml/badge.svg)](https://github.com/AltDoug/found-issues/actions/workflows/test.yml)
 [![latest release](https://img.shields.io/github/v/release/AltDoug/found-issues?label=release&color=2b7433)](https://github.com/AltDoug/found-issues/releases/latest)
@@ -44,7 +43,7 @@ codex plugin marketplace add AltDoug/claude-plugins
 codex plugin add found-issues@altdoug-plugins
 ```
 
-**Antigravity**, the Google agent that took over from Gemini CLI. Here it keeps the list, but doesn't fix yet.
+**Antigravity**, the Google agent that took over from Gemini CLI. Then start a new session.
 
 ```bash
 git clone --depth 1 --branch plugin https://github.com/AltDoug/found-issues.git ~/.found-issues
@@ -61,11 +60,11 @@ you: show it [AGENTS.md](AGENTS.md).
 | --- | :---: | :---: | :---: |
 | Writes bugs down | ✓ | ✓ | ✓ |
 | New sessions know them | ✓ | ✓ | ✓ |
-| Reminds after a commit | ✓ | ✓ | – |
+| Reminds after a commit | ✓ | ✓ | ✓ |
+| Fixes and checks | ✓ | ✓ | ✓ |
+| Auto-fix | ✓ | ✓ | ✓ |
+| Auto-merge | ✓ | – | ✓ |
 | Status line | ✓ | – | ✓ |
-| Fixes and checks | ✓ | ✓ | not yet |
-| Auto-fix | ✓ | ✓ | not yet |
-| Auto-merge | ✓ | – | not yet |
 
 In Codex you merge yourself. It doesn't show the program which agent gave the verdict, and without
 that nothing merges alone.
@@ -211,7 +210,7 @@ private, or switch it off for a project.
 #### Does it work with Gemini CLI?
 
 Use it in Antigravity. In June 2026 Google [moved Gemini CLI there](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/),
-and there is no plugin for Gemini CLI itself. [What works in Antigravity](#what-works-where).
+and there is no plugin for Gemini CLI itself.
 
 #### Does it work with Cursor or another agent?
 
@@ -224,12 +223,12 @@ program works in any terminal.
   collects nothing. It talks to GitHub, as you, only about fixes that you asked for or
   allowed, and to see whether a pull request from your list is merged.
 - **Four hooks:** at the start of a session and of a subagent, after a `git commit`, and at
-  the end of the two helper agents. Antigravity has only the first. They take a few milliseconds and stay silent
+  the end of the two helper agents. They take a few milliseconds and stay silent
   if there is nothing to say. An error in a hook never stops your work.
 - **The two helper agents** belong to your session and use its plan or account.
 
 GitHub builds the program from this source, and you can check that:
-`gh attestation verify found-issues-4.2.2.zip --repo AltDoug/found-issues`.
+`gh attestation verify found-issues-4.3.0.zip --repo AltDoug/found-issues`.
 
 ## Update and remove
 

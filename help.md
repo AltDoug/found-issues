@@ -16,8 +16,6 @@ You don't have to do anything. In a session you can say:
 
 ## How a fix works
 
-This works in Claude Code and Codex. In Antigravity Found Issues keeps the list, but doesn't fix yet.
-
 Two helper agents of your session do it, each in its own copy of the project:
 
 1. The **fix agent** solves the issue and nothing else.
@@ -38,8 +36,8 @@ Say what you want, for example “turn on Auto-fix here” or “use Opus for th
 | --- | --- | --- |
 | Auto-fix | off | New issues that need no choice are fixed in the background, one at a time. The others wait in line. The old list waits until you ask |
 | Auto-merge | off | A pull request merges itself after the check agent and GitHub's own checks have passed |
-| Model for fixes | auto | auto takes Sonnet. Or a model and effort of your choice |
-| Model for checks | auto | auto takes Opus at high effort |
+| Model for fixes | auto | auto takes Sonnet, and Gemini Neon in Antigravity. Or a model and effort of your choice |
+| Model for checks | auto | auto takes Opus at high effort, and Gemini Helium in Antigravity |
 | Daily limit | 3 | Automatic fixes per project and day. Any number, or off for no limit |
 | Always wait for me | empty | Files and folders whose changes never merge by themselves |
 | List | project | project, private or off |
@@ -53,6 +51,9 @@ pull request waits: Codex doesn't show the program which agent gave the verdict.
 
 **What it costs.** The two agents use the plan or the account of your session. Without
 Auto-fix they start only when you ask.
+
+**In Antigravity** a sandbox keeps Git's folder closed, and a fix needs it. So Antigravity may ask
+before a step of a fix. Allow `found-issues` always, and it goes on without you.
 
 ## In the status line
 

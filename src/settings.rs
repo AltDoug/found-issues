@@ -224,7 +224,7 @@ impl Settings {
             ("fix-model", Host::Claude) => "auto (now Sonnet with medium effort)",
             ("check-model", Host::Claude) => "auto (now Opus with high effort)",
             ("fix-model", Host::Antigravity) => "auto (now Gemini Neon with medium effort)",
-            ("check-model", Host::Antigravity) => "auto (now Gemini Carbon with high effort)",
+            ("check-model", Host::Antigravity) => "auto (now Gemini Helium with xhigh effort)",
             ("fix-model" | "check-model", _) => "auto (the model you use for subagents)",
             ("daily-limit", _) => "3",
             ("wait-for-me", _) => "nothing more than usual",

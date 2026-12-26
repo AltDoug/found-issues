@@ -2,6 +2,27 @@
 
 What changed for people who use Found Issues, newest first.
 
+## [4.3.0] - 2026-12-26
+
+**Found Issues now fixes in Google Antigravity too.** Until now it only kept the list there.
+
+### New
+- **“Fix them” works in Antigravity:** one agent solves the issue, a second one tries to break the
+  fix, and you get a pull request. Gemini Neon fixes and Gemini Helium checks, or a model of your choice.
+- Auto-fix and Auto-merge work there as well. If you have switched one on for Claude Code, it is on in
+  Antigravity too.
+- A commit that changes the lines of an open issue gets the same reminder there as in Claude Code
+  and Codex.
+
+### Fixed
+- **Auto-merge merges fixes with tests again.** The fix agent added its tests to files that exist
+  already, and since 4.2.2 such a change waits for you. With Auto-merge on it puts them into a new file now.
+- With Auto-merge on, a change to the settings of more test programs waits for you, such as `phpunit.xml`.
+- In Antigravity on Windows the start text of a session didn't arrive.
+- If the program may not write to the Git folder, for example in a sandbox, it says so.
+- README and help now say that in Codex you merge yourself, also with Auto-merge on. Codex doesn't
+  show the program which agent gave the verdict.
+
 ## [4.2.2] - 2026-12-25
 
 Smaller holes that a review of the whole program found. Most of them need somebody who can

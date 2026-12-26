@@ -58,9 +58,9 @@ def fix():
 def guide():
     parts = dict(re.findall(r"^## (.+)\n([\s\S]*?)(?=^## |\Z)", read("help.md"), re.M))
     parts["Settings"] = re.sub(r"^\| (?:Auto-merge|Always wait for me) .*\n", "", parts["Settings"], flags=re.M)
-    parts["Settings"] = re.sub(r"\*\*Auto-merge is careful\.\*\*[\s\S]*?\n\n", "", parts["Settings"])
-    parts["Settings"] = swap(parts["Settings"], "auto takes Sonnet. Or", "auto leaves the choice to Codex. Or")
-    parts["Settings"] = swap(parts["Settings"], "auto takes Opus at high effort", "The same for the check")
+    parts["Settings"] = re.sub(r"\*\*(?:Auto-merge is careful\.|In Antigravity)\*\*[\s\S]*?(?:\n\n|\Z)", "", parts["Settings"])
+    parts["Settings"] = swap(parts["Settings"], "auto takes Sonnet, and Gemini Neon in Antigravity. Or", "auto leaves the choice to Codex. Or")
+    parts["Settings"] = swap(parts["Settings"], "auto takes Opus at high effort, and Gemini Helium in Antigravity", "The same for the check")
     parts["Settings"] = swap(parts["Settings"], "use Opus for the checks", "at most 5 fixes a day")
     text = "\n".join(f"## {name}\n{parts[name]}".rstrip() + "\n" for name in HELP)
     intro = ("# Found Issues\n\nYour agent notices problems while it does something else. Found Issues writes them down once, and "
