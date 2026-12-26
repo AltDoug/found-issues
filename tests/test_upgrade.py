@@ -264,6 +264,26 @@ class Upgrade(Fixing):
         self.assertFalse((file.parent / "found-issues").exists())
         self.assertEqual("Version 3 left nothing behind here.", self.fi("upgrade"))
 
+    def test_a_version_3_marker_outside_a_hook_prefix_changes_nothing(self):
+        for version, config in (
+            ("4.0.0", {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": f"echo '{OLD}'"}]}]}}),
+            ("3.17.0", {"note": OLD, "hooks": {}}),
+        ):
+            with self.subTest(version=version):
+                home = self.home / version
+                self.env["CODEX_HOME"] = str(home)
+                (home / f"plugins/cache/altdoug-plugins/found-issues/{version}").mkdir(parents=True)
+                script = self.write(home / "found-issues/hooks/stop-reminder.sh", "old")
+                file = self.write(home / "hooks.json", json.dumps(config))
+                before = file.read_bytes()
+                self.assertEqual(
+                    ["Version 3 left nothing behind here."] * 2,
+                    [self.fi("upgrade"), self.fi("upgrade", "--yes")],
+                )
+                self.assertEqual(before, file.read_bytes())
+                self.assertEqual([], list(home.glob("hooks.json.before-found-issues-4*")))
+                self.assertTrue(script.is_file())
+
     def test_one_old_codex_hook_uses_singular(self):
         home = self.home / ".codex"
         (home / "plugins/cache/altdoug-plugins/found-issues/4.0.0").mkdir(parents=True, exist_ok=True)
@@ -307,13 +327,35 @@ class Upgrade(Fixing):
         self.assertEqual(before, file.read_text())
         self.assertTrue((file.parent / "found-issues/hooks/stop-reminder.sh").exists())
 
+    def test_a_truncated_codex_hooks_file_reports_what_to_do(self):
+        for version, expected in (
+            ("3.17.0", "Codex still has version 3 and its hooks in ~/3.17.0. Update the plugin there first."),
+            ("4.0.0", "Not done: EOF while parsing an object"),
+        ):
+            with self.subTest(version=version):
+                home = self.home / version
+                self.env["CODEX_HOME"] = str(home)
+                (home / f"plugins/cache/altdoug-plugins/found-issues/{version}").mkdir(parents=True)
+                script = self.write(home / "found-issues/hooks/stop-reminder.sh", "old")
+                old = {"type": "command", "command": OLD + "old.sh"}
+                hooks = {"hooks": {"Stop": [{"hooks": [old]}]}}
+                file = self.write(home / "hooks.json", json.dumps(hooks)[:-1])
+                before = file.read_bytes()
+                for flags in ((), ("--yes",)):
+                    said = self.fi("upgrade", *flags)
+                    self.assertTrue(said.startswith(expected), said)
+                    self.assertNotIn("After a yes", said)
+                    self.assertEqual(before, file.read_bytes())
+                    self.assertEqual([], list(home.glob("hooks.json.before-found-issues-4*")))
+                    self.assertTrue(script.is_file())
+
     def test_the_short_command_and_the_old_notes(self):
         short = self.write(self.home / ".claude/commands/fi.md", "---\n---\n\nRun /found-issues:$ARGUMENTS\n")
         self.write(self.home / ".claude/found-issues/autofix/a__b/queue/1.json", "{}")
         said = self.fi("upgrade")
         self.assertIn("/fi still calls commands of version 3", said)
         self.assertIn("in ~/.claude/found-issues. They", said)
-        self.assertIn("1 automatic fixes were still waiting", said)
+        self.assertIn("1 automatic fix was still waiting", said)
         self.assertIn("/fi works with version 4 now", self.fi("upgrade", "--yes"))
         self.assertIn("found-issues:fix to solve something, for this: $ARGUMENTS", short.read_text())
         self.assertTrue((self.home / ".claude/found-issues/autofix").exists())
@@ -321,6 +363,22 @@ class Upgrade(Fixing):
         short.write_text("My own /fi")
         self.fi("upgrade", "--yes")
         self.assertEqual("My own /fi", short.read_text())
+
+    def test_upgrade_reports_queued_automatic_fixes(self):
+        queue = self.home / ".claude/found-issues/autofix/a__b/queue"
+        queue.mkdir(parents=True)
+        notes = ("Version 3 kept its own notes in ~/.claude/found-issues. "
+                 "They are only needed to go back to it, so the user can delete them at any time.")
+        for count, waiting in enumerate((
+            "",
+            " 1 automatic fix was still waiting there. Its issue is open in the list.",
+            " 2 automatic fixes were still waiting there. Their issues are open in the lists.",
+        )):
+            if count:
+                self.write(queue / f"{count}.json", "{}")
+            for flags in ((), ("--yes",)):
+                with self.subTest(count=count, flags=flags):
+                    self.assertEqual(notes + waiting, self.fi("upgrade", *flags))
 
     def test_the_old_format_check_no_longer_stops_a_commit(self):
         hook = self.write(self.root / ".git/hooks/pre-commit", "#!/usr/bin/env bash\n"

@@ -144,6 +144,10 @@ fn codex(home: &Path, now: bool) -> io::Result<Part> {
     if !text.contains(HOOK) {
         return Ok(None);
     }
+    let cleaned = without_hooks(&text);
+    if matches!(cleaned, Ok((_, 0))) {
+        return Ok(None);
+    }
     if codex_is_old(home) {
         let name = tilde(home);
         let line = format!(
@@ -151,7 +155,8 @@ fn codex(home: &Path, now: bool) -> io::Result<Part> {
         );
         return Ok(Some((line, false)));
     }
-    let (new, count) = without_hooks(&text)?;
+    // An old plugin needs updating first, even if its settings cannot be parsed.
+    let (new, count) = cleaned?;
     let name = tilde(&file);
     if !now {
         let line = match count {
@@ -348,6 +353,7 @@ fn rest() -> Option<String> {
         .sum();
     let waiting = match jobs {
         0 => String::new(),
+        1 => " 1 automatic fix was still waiting there. Its issue is open in the list.".into(),
         n => format!(
             " {n} automatic fixes were still waiting there. Their issues are open in the lists."
         ),
