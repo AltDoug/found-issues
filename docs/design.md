@@ -438,8 +438,9 @@ first table. The pass marks are the same, but the short sessions were only 15.
 **Auto-merge.** It needs a verdict that surely comes from our own agent. In all these fixes it did. Still, the
 10 pull requests of the 12 bugs would have waited: one because an agent wanted a person to look, 9 because the
 new test was in a test file that existed already. That is why the fix agent puts it into a new file since
-4.3.0 if Auto-merge is on. With 4 of these bugs in Claude Code that gave 4 right fixes and 4 new files. One
-went all the way to the merge. In the other three an agent wanted a person to look.
+4.3.0 if Auto-merge is on. Tried again with that: in Antigravity 3 of 3 bugs were solved and went all the
+way to the merge. In Claude Code 4 of 4 were solved and one went to the merge. In the other three an agent
+wanted a person to look. GitHub was a stand-in here too, so the merge is the order that GitHub gets.
 
 **Its models.** Gemini Carbon at high effort stopped 8 of 8 wrong fixes, and Gemini Helium at xhigh
 effort 7 of the same 8. But the 8 checks of Carbon used up what the plan allows in five hours, and 14 checks
