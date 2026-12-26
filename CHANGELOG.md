@@ -17,6 +17,7 @@ What changed for people who use Found Issues, newest first.
 ### Fixed
 - **Auto-merge merges fixes with tests again.** The fix agent added its tests to files that exist
   already, and since 4.2.2 such a change waits for you. With Auto-merge on it puts them into a new file now.
+- With Auto-merge on, a change to the settings of more test programs waits for you, such as `phpunit.xml`.
 - In Antigravity on Windows the start text of a session didn't arrive.
 - If the program may not write to the Git folder, for example in a sandbox, it says so.
 - README and help now say that in Codex you merge yourself, also with Auto-merge on. Codex doesn't

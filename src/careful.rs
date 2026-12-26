@@ -294,6 +294,11 @@ fn waits(path: &str, own: &[String]) -> bool {
             || part.starts_with("lefthook.")
             || part.starts_with(".lefthook.")
             || part.contains(".config.")
+            // Which tests run, and how.
+            || part.contains(".conf.")
+            || ["phpunit", "jest.", "vitest.", ".mocharc", ".rspec"]
+                .iter()
+                .any(|begin| part.starts_with(begin))
             || part.starts_with("tsconfig")
             || part.starts_with(".eslintrc")
     }) || ENDS.iter().any(|end| low.ends_with(end))
@@ -392,6 +397,11 @@ mod tests {
             "Makefile.am",
             "gradle/libs.versions.toml",
             "lib/BUILD.bazel",
+            "phpunit.xml.dist",
+            "karma.conf.js",
+            "web/jest.setup.ts",
+            ".mocharc.yml",
+            ".rspec",
         ] {
             assert!(waits(path, &[]), "{path}");
         }
