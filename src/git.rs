@@ -134,6 +134,8 @@ pub fn said(name: &str, out: &Output) -> io::Result<String> {
 fn local(dir: &Path, args: &[&str], input: &str, limit: Duration) -> io::Result<String> {
     let mut command = command(dir, args);
     command.env("GIT_NO_LAZY_FETCH", "1");
+    // Git gives this variable precedence over the context in patch arguments.
+    command.env_remove("GIT_DIFF_OPTS");
     said("git", &run(command, input, limit)?)
 }
 

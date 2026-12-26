@@ -213,6 +213,10 @@ auto and says so.
   auto-merge, so nothing has to wait in a session,
 - no test file that exists already is changed. One new line can switch off a whole test. So with
   the switch on the fix agent is told to put its tests into a new file,
+- no test inside an existing source file is changed. A changed line counts as one if it has a word
+  that tests use, like `assert`, `expect(` or `#[test`, or if it stands below `#[cfg(test)]`. This
+  is a plain search on purpose: a first try with a parser for Rust needed several times the code
+  and still missed cases. What the search misses is left to the check agent,
 - no file on the waiting list is touched (workflows, dependency files, login, payment,
   migrations and the project's own additions). The agents can also say "a person must
   look". The stricter answer wins,

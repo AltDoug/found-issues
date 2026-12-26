@@ -172,7 +172,7 @@ fn fixer_text(work: &Work, merges: bool) -> String {
         issues(work)
     );
     if merges {
-        text += "\nThe user has switched Auto-merge on, and a change to a test file that exists already has to wait for them. So put new cases into a new test file next to the one that fits, and see that the usual test command runs it.\n";
+        text += "\nThe user has switched Auto-merge on, and a change to an existing test file or an inline test has to wait for them. So put new cases into a new test file next to the one that fits, and see that the usual test command runs it.\n";
     }
     if let (2.., Some(checker)) = (work.round, &work.checker) {
         text += &format!(
