@@ -327,6 +327,28 @@ class Upgrade(Fixing):
         self.assertEqual(before, file.read_text())
         self.assertTrue((file.parent / "found-issues/hooks/stop-reminder.sh").exists())
 
+    def test_a_truncated_codex_hooks_file_reports_what_to_do(self):
+        for version, expected in (
+            ("3.17.0", "Codex still has version 3 and its hooks in ~/3.17.0. Update the plugin there first."),
+            ("4.0.0", "Not done: EOF while parsing an object"),
+        ):
+            with self.subTest(version=version):
+                home = self.home / version
+                self.env["CODEX_HOME"] = str(home)
+                (home / f"plugins/cache/altdoug-plugins/found-issues/{version}").mkdir(parents=True)
+                script = self.write(home / "found-issues/hooks/stop-reminder.sh", "old")
+                old = {"type": "command", "command": OLD + "old.sh"}
+                hooks = {"hooks": {"Stop": [{"hooks": [old]}]}}
+                file = self.write(home / "hooks.json", json.dumps(hooks)[:-1])
+                before = file.read_bytes()
+                for flags in ((), ("--yes",)):
+                    said = self.fi("upgrade", *flags)
+                    self.assertTrue(said.startswith(expected), said)
+                    self.assertNotIn("After a yes", said)
+                    self.assertEqual(before, file.read_bytes())
+                    self.assertEqual([], list(home.glob("hooks.json.before-found-issues-4*")))
+                    self.assertTrue(script.is_file())
+
     def test_the_short_command_and_the_old_notes(self):
         short = self.write(self.home / ".claude/commands/fi.md", "---\n---\n\nRun /found-issues:$ARGUMENTS\n")
         self.write(self.home / ".claude/found-issues/autofix/a__b/queue/1.json", "{}")
