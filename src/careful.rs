@@ -309,6 +309,32 @@ fn waits(path: &str, own: &[String]) -> bool {
         || own.iter().any(mentioned)
 }
 
+fn changes_inline_tests(patch: &str) -> bool {
+    let Some((_, hunks)) = patch.split_once("\n@@ ") else {
+        return false;
+    };
+    let mut below_cfg_test = false;
+    for line in hunks.lines().skip(1) {
+        let (kind, line) = match line.as_bytes().first() {
+            Some(kind @ (b' ' | b'+' | b'-')) => (*kind, &line[1..]),
+            _ => continue,
+        };
+        below_cfg_test |= line.trim_start().starts_with("#[cfg(test)]");
+        if kind != b' '
+            && (below_cfg_test
+                || ["expect(", "#[test", "#[ignore", "should_panic", ">>>"]
+                    .iter()
+                    .any(|marker| line.contains(marker))
+                || line
+                    .split(|ch: char| !ch.is_alphanumeric())
+                    .any(|word| word == "assert"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// The first thing in this change that a person has to see.
 pub fn reason(
     project: &Project,
@@ -316,17 +342,18 @@ pub fn reason(
     head: &str,
     own: &[String],
 ) -> io::Result<Option<String>> {
-    let ask = |kind: &[&str]| {
+    let ask = |kind: &[&str], path: &[&str]| {
         let args = [
             // Without -z Git writes unusual names in its own way.
             &["diff-tree", "-r", "-z", "--no-renames"][..],
             kind,
             &[base, head],
+            path,
         ];
         git_exact(&project.root, &args.concat())
     };
     // `:100644 100755 OLD NEW M<zero>path<zero>`
-    let raw = ask(&["--raw"])?;
+    let raw = ask(&["--raw"], &[])?;
     let mut parts = raw.split_terminator('\0');
     while let (Some(modes), Some(path)) = (parts.next(), parts.next()) {
         if waits(path, own) {
@@ -349,9 +376,25 @@ pub fn reason(
         if is_test(path) && path.ends_with("/__init__.py") {
             return Ok(Some(format!("the existing tests would load {path}")));
         }
+        if old != "000000" {
+            let patch = ask(
+                &[
+                    "--patch",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--no-color",
+                    // Keep an unchanged #[cfg(test)] even far above the edit.
+                    "--unified=1000000000",
+                ],
+                &["--", path],
+            )?;
+            if changes_inline_tests(&patch) {
+                return Ok(Some(format!("it changes existing tests in {path}")));
+            }
+        }
     }
     // `added<tab>removed<tab>path<zero>`, and `-` for a file that isn't text.
-    for line in ask(&["--numstat"])?.split_terminator('\0') {
+    for line in ask(&["--numstat"], &[])?.split_terminator('\0') {
         let (added, rest) = line.split_once('\t').unwrap_or((line, ""));
         if added == "-" {
             let path = rest.split_once('\t').map_or("", |(_, path)| path);
@@ -364,6 +407,26 @@ pub fn reason(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changed_test_markers_wait() {
+        for line in [
+            "assert a()",
+            "assert_eq!(a(), 1)",
+            "let price = value.expect(\"price\");",
+            "#[test]",
+            "#[ignore]",
+            "#[should_panic]",
+            "/// >>> price()",
+        ] {
+            assert!(changes_inline_tests(&format!(
+                "patch\n@@ -1 +1 @@\n-{line}\n+changed"
+            )));
+        }
+        assert!(!changes_inline_tests(
+            "patch\n@@ -1 +1 @@\n+let assertion = 1;"
+        ));
+    }
 
     #[test]
     fn sensitive_places_wait_and_others_do_not() {

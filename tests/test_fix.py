@@ -1531,6 +1531,37 @@ class Shipping(Fixing):
             self.check(ident)
             self.assertIn(why, self.fi("fix", "ship", ident))
 
+    def test_changes_to_inline_tests_wait(self):
+        self.github(**{"repos/o/r/branches/main": self.CHECKS})
+        self.fi("settings", "auto-merge", "on")
+        before = ("fn price() -> u32 { 5 }\n"
+                  "#[cfg(test)]\nmod tests {\n    fn sample() -> u32 { 5 }\n}\n")
+        (self.root / "src/price.rs").write_text(before)
+        self.commit("A price and its inline test")
+        (self.bin / "calls").touch()
+        cases = (
+            ("inline section", "src/price.rs", before.replace("sample() -> u32 { 5", "sample() -> u32 { 6"), True),
+            ("assertion", "src/a.py", "assert price() == 5\n", True),
+            ("unchanged inline section", "src/price.rs", before.replace("price() -> u32 { 5", "price() -> u32 { 6"), False),
+            ("new file", "src/new.rs", before, False),
+        )
+        for label, path, after, waits in cases:
+            with self.subTest(label=label):
+                ident = self.log(f"src/price.rs:3 — {label}")
+                self.commit("list")
+                self.push()
+                self.fi("fix", "start", ident)
+                (self.copy(ident) / path).write_text(after)
+                self.commit("Change the price", cwd=self.copy(ident))
+                self.check(ident)
+                merges = len(self.calls("pr merge"))
+                said = self.fi("fix", "ship", ident)
+                if waits:
+                    self.assertIn(f"it changes existing tests in {path}", said)
+                else:
+                    self.assertIn("GitHub merges it", said)
+                self.assertEqual(merges + (not waits), len(self.calls("pr merge")))
+
     def test_a_verdict_that_nobody_saw_never_merges(self):
         self.github(**{"repos/o/r/branches/main": self.CHECKS})
         self.fi("settings", "auto-merge", "on")
