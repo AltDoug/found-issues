@@ -5,7 +5,7 @@ sources:
   - src/show.rs
   - src/main.rs
   - src/hook.rs
-proven: 2026-12-25
+proven: 2026-12-26
 proven-hash: a26fe42f88a0
 proven-sources: 1655335e28c0
 ---

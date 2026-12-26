@@ -17,9 +17,9 @@ sources:
   - package.py
   - skills/found-issues.md
   - Cargo.toml
-proven: 2026-12-25
+proven: 2026-12-26
 proven-hash: 1330e338763a
-proven-sources: 83f694f7161b
+proven-sources: b53fbab8eb79
 ---
 
 ## What it is

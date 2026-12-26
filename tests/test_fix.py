@@ -629,7 +629,10 @@ class Starting(Fixing):
         self.env["CODEX_THREAD_ID"] = "x"
         ident = self.log("src/a.py:3 — x")
         self.commit("list")
+        self.fi("settings", "auto-merge", "on")
         said = self.fi("fix", "start", ident)
+        # Every pull request waits there, also one that leaves the old tests alone.
+        self.assertNotIn("new test file", said)
         self.assertIn("Start a new subagent, without the history of this conversation, and give it exactly", said)
         self.assertRegex(said, r"Read \S*agents/fixer.md\S* and follow it")
         self.fi("fix", "stop", ident)
@@ -664,8 +667,8 @@ class OnAntigravity(Fixing):
         self.assertIn((said or {}).get("decision"), (None, "deny"))
         return said and said["reason"]
 
-    def begun(self):
-        ident = self.log("src/a.py:3 — prints nothing")
+    def begun(self, text="src/a.py:3 — prints nothing"):
+        ident = self.log(text)
         self.commit("list")
         return ident, self.fi("fix", "start", ident)
 
@@ -675,14 +678,21 @@ class OnAntigravity(Fixing):
         self.assertEqual("Gemini Neon (Medium)", model)
         self.assertRegex(prompt, r"^Read \S*agents/fixer.md\S* and follow it\.\nYour copy of the project: ")
         self.fi("fix", "stop", ident)
-        self.assertIn("Gemini Carbon with high effort", self.fi("settings"))
-        for value, model in (("helium xhigh", "Gemini Helium (XHigh)"), ("Carbon", "Gemini Carbon (Medium)"),
+        self.assertIn("Gemini Helium with xhigh effort", self.fi("settings"))
+        for value, model in (("carbon high", "Gemini Carbon (High)"), ("Helium", "Gemini Helium (Medium)"),
                              ("inherit", "inherit")):
             self.fi("settings", "fix-model", value)
             self.assertEqual(model, self.order(self.fi("fix", "start", ident))[0])
             self.fi("fix", "stop", ident)
         for value in ("gpt-6.2-sol", "neon max", "neon 3", "inherit high", "auto high", "", "high"):
             self.refused("settings", "fix-model", value)
+        # Carbon has no higher effort than this one.
+        self.fi("settings", "check-model", "carbon")
+        self.start(self.order(self.fi("fix", "start", ident))[1], "one")
+        self.work(ident)
+        self.assertIsNone(self.report("one", f"DONE {ident}: it prints"))
+        self.assertEqual("Gemini Carbon (High)", self.order(self.fi("fix", "next", ident))[0])
+        self.fi("fix", "stop", ident)
         # Each host keeps its own.
         del self.env["ANTIGRAVITY_AGENT"]
         self.env["CLAUDECODE"] = "1"
@@ -700,7 +710,7 @@ class OnAntigravity(Fixing):
         (self.copy(ident) / "left.txt").unlink()
         self.assertIsNone(self.report("one", f"DONE {ident}: it prints"))
         model, prompt = self.order(self.fi("fix", "next", ident))
-        self.assertEqual("Gemini Carbon (High)", model)
+        self.assertEqual("Gemini Helium (XHigh)", model)
         # What the session says is no report.
         self.report("main", f"PASS {ident}: fine")
         self.assertIn("no verdict", self.refused("fix", "next", ident))
@@ -778,6 +788,24 @@ class OnAntigravity(Fixing):
         self.assertEqual([], self.calls("pr merge"))
         ident = self.checked(twice("BLOCKED {}: the rest needs a database"))
         self.assertIn("no verdict", self.refused("fix", "next", ident))
+
+    def test_a_switch_after_the_order_makes_nobody_a_stranger(self):
+        self.github(**{"repos/o/r/branches/main": self.CHECKS})
+        for before, after in (("off", "on"), ("on", "off")):
+            with self.subTest(after):
+                self.fi("settings", "auto-merge", before)
+                ident, said = self.begun(f"src/a.py:3 — prints nothing, {after}")
+                self.fi("settings", "auto-merge", after)
+                self.start(self.order(said)[1], ident)
+                self.work(ident, text=f"line {after}")
+                self.assertIsNone(self.report(ident, f"DONE {ident}: it prints"))
+                self.assertIsNone(self.report(ident, "PERSON: this changes how customers are billed"))
+                self.start(self.order(self.fi("fix", "next", ident))[1], f"checks {ident}")
+                self.assertIsNone(self.report(f"checks {ident}", f"PASS {ident}: ran 9 inputs"))
+                self.fi("fix", "next", ident)
+                said = self.fi("fix", "ship", ident)
+                self.assertEqual(after == "on", "how customers are billed" in said, said)
+        self.assertEqual([], self.calls("pr merge"))
 
     def test_nobody_else_speaks_for_our_agents(self):
         def verdict(ident, helper):
@@ -1434,7 +1462,13 @@ class Shipping(Fixing):
 
     def test_auto_merge_only_if_everything_holds(self):
         self.github(**{"repos/o/r/branches/main": self.CHECKS})
+        ident = self.log("src/a.py:9 — an order")
+        self.assertNotIn("new test file", self.fi("fix", "start", ident))
+        self.fi("fix", "stop", ident)
         self.fi("settings", "auto-merge", "on")
+        # A change to an old test file would wait for the user.
+        self.assertIn("put new cases into a new test file", self.fi("fix", "start", ident))
+        self.fi("fix", "stop", ident)
         ident = self.passed()
         self.assertIn("GitHub merges it when its checks have passed", self.fi("fix", "ship", ident))
         (args, _), = self.calls("pr merge")
