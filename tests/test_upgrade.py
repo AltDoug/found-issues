@@ -333,7 +333,7 @@ class Upgrade(Fixing):
         said = self.fi("upgrade")
         self.assertIn("/fi still calls commands of version 3", said)
         self.assertIn("in ~/.claude/found-issues. They", said)
-        self.assertIn("1 automatic fixes were still waiting", said)
+        self.assertIn("1 automatic fix was still waiting", said)
         self.assertIn("/fi works with version 4 now", self.fi("upgrade", "--yes"))
         self.assertIn("found-issues:fix to solve something, for this: $ARGUMENTS", short.read_text())
         self.assertTrue((self.home / ".claude/found-issues/autofix").exists())
@@ -341,6 +341,22 @@ class Upgrade(Fixing):
         short.write_text("My own /fi")
         self.fi("upgrade", "--yes")
         self.assertEqual("My own /fi", short.read_text())
+
+    def test_upgrade_reports_queued_automatic_fixes(self):
+        queue = self.home / ".claude/found-issues/autofix/a__b/queue"
+        queue.mkdir(parents=True)
+        notes = ("Version 3 kept its own notes in ~/.claude/found-issues. "
+                 "They are only needed to go back to it, so the user can delete them at any time.")
+        for count, waiting in enumerate((
+            "",
+            " 1 automatic fix was still waiting there. Its issue is open in the list.",
+            " 2 automatic fixes were still waiting there. Their issues are open in the lists.",
+        )):
+            if count:
+                self.write(queue / f"{count}.json", "{}")
+            for flags in ((), ("--yes",)):
+                with self.subTest(count=count, flags=flags):
+                    self.assertEqual(notes + waiting, self.fi("upgrade", *flags))
 
     def test_the_old_format_check_no_longer_stops_a_commit(self):
         hook = self.write(self.root / ".git/hooks/pre-commit", "#!/usr/bin/env bash\n"

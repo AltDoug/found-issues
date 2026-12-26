@@ -351,6 +351,7 @@ fn rest() -> Option<String> {
         .sum();
     let waiting = match jobs {
         0 => String::new(),
+        1 => " 1 automatic fix was still waiting there. Its issue is open in the list.".into(),
         n => format!(
             " {n} automatic fixes were still waiting there. Their issues are open in the lists."
         ),
