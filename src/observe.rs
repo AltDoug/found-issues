@@ -303,7 +303,10 @@ fn last_line(project: &Project, file: &str, line: &str) -> io::Result<()> {
         .and_then(|n| n.parse::<usize>().ok());
     match last {
         Some(n) if n > 0 && n <= count.max(1) => Ok(()),
-        _ => Err(wrong(&format!("{file} has {count} lines, not {line}"))),
+        _ => {
+            let word = if count == 1 { "line" } else { "lines" };
+            Err(wrong(&format!("{file} has {count} {word}, not {line}")))
+        }
     }
 }
 
@@ -388,6 +391,39 @@ mod tests {
         ] {
             let error = observation(&project, &folder.0, text).unwrap_err();
             assert!(error.to_string().contains(why), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn line_count_uses_singular_for_one_line() {
+        let folder = Folder::new();
+        let project = project(&folder);
+        fs::write(folder.0.join("src/one.py"), "only").unwrap();
+        fs::write(folder.0.join("src/one_nl.py"), "only\n").unwrap();
+        fs::write(folder.0.join("src/empty.py"), "").unwrap();
+
+        assert_eq!(
+            observation(&project, &folder.0, "src/one.py:1 — x")
+                .unwrap()
+                .place,
+            "src/one.py:1"
+        );
+        assert_eq!(
+            observation(&project, &folder.0, "src/empty.py:1 — x")
+                .unwrap()
+                .place,
+            "src/empty.py:1"
+        );
+        for (text, expected) in [
+            ("src/one.py:99 — x", "src/one.py has 1 line, not 99"),
+            ("src/one.py:1-2 — x", "src/one.py has 1 line, not 1-2"),
+            ("src/one.py:0 — x", "src/one.py has 1 line, not 0"),
+            ("src/one_nl.py:99 — x", "src/one_nl.py has 1 line, not 99"),
+            ("src/empty.py:2 — x", "src/empty.py has 0 lines, not 2"),
+            ("src/a.py:4 — x", "src/a.py has 3 lines, not 4"),
+        ] {
+            let error = observation(&project, &folder.0, text).unwrap_err();
+            assert_eq!(error.to_string(), expected, "{text}");
         }
     }
 
