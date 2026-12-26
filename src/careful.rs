@@ -319,7 +319,13 @@ fn changes_inline_tests(patch: &str) -> bool {
             Some(kind @ (b' ' | b'+' | b'-')) => (*kind, &line[1..]),
             _ => continue,
         };
-        below_cfg_test |= line.trim_start().starts_with("#[cfg(test)]");
+        let source = line.trim_start_matches('\u{feff}').trim_start();
+        below_cfg_test |= source.match_indices("#[cfg(test)]").any(|(index, _)| {
+            let prefix = source[..index].trim_end();
+            prefix.is_empty()
+                || ((prefix.starts_with("#[") || prefix.starts_with("#!["))
+                    && prefix.ends_with(']'))
+        });
         if kind != b' '
             && (below_cfg_test
                 || ["expect(", "#[test", "#[ignore", "should_panic", ">>>"]
@@ -425,6 +431,16 @@ mod tests {
         }
         assert!(!changes_inline_tests(
             "patch\n@@ -1 +1 @@\n+let assertion = 1;"
+        ));
+    }
+
+    #[test]
+    fn cfg_test_text_only_waits_in_an_attribute() {
+        assert!(!changes_inline_tests(
+            "patch\n@@ -1,2 +1,2 @@\n let text = \"#[cfg(test)]\";\n-previous\n+changed"
+        ));
+        assert!(changes_inline_tests(
+            "patch\n@@ -1,2 +1,2 @@\n #[doc = \"#[cfg(test)]\"] #[cfg(test)]\n-previous\n+changed"
         ));
     }
 

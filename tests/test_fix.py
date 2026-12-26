@@ -1537,10 +1537,16 @@ class Shipping(Fixing):
         before = ("fn price() -> u32 { 5 }\n"
                   "#[cfg(test)]\nmod tests {\n    fn sample() -> u32 { 5 }\n}\n")
         (self.root / "src/price.rs").write_text(before)
+        attributes = before.replace("#[cfg(test)]", "#[allow(dead_code)] #[cfg(test)]")
+        (self.root / "src/attributes.rs").write_text(attributes)
+        bom = "\ufeff" + before.split("\n", 1)[1]
+        (self.root / "src/bom.rs").write_text(bom, encoding="utf-8")
         self.commit("A price and its inline test")
         (self.bin / "calls").touch()
         cases = (
             ("inline section", "src/price.rs", before.replace("sample() -> u32 { 5", "sample() -> u32 { 6"), True),
+            ("consecutive attributes", "src/attributes.rs", attributes.replace("{ 5 }\n}", "{ 6 }\n}"), True),
+            ("UTF-8 BOM", "src/bom.rs", bom.replace("{ 5 }\n}", "{ 6 }\n}"), True),
             ("assertion", "src/a.py", "assert price() == 5\n", True),
             ("unchanged inline section", "src/price.rs", before.replace("price() -> u32 { 5", "price() -> u32 { 6"), False),
             ("new file", "src/new.rs", before, False),
@@ -1551,7 +1557,7 @@ class Shipping(Fixing):
                 self.commit("list")
                 self.push()
                 self.fi("fix", "start", ident)
-                (self.copy(ident) / path).write_text(after)
+                (self.copy(ident) / path).write_text(after, encoding="utf-8")
                 self.commit("Change the price", cwd=self.copy(ident))
                 self.check(ident)
                 merges = len(self.calls("pr merge"))
