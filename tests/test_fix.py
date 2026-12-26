@@ -1532,6 +1532,8 @@ class Shipping(Fixing):
             self.assertIn(why, self.fi("fix", "ship", ident))
 
     def test_changes_to_inline_tests_wait(self):
+        # Git gives this variable precedence over the requested patch context.
+        self.env["GIT_DIFF_OPTS"] = "-u0"
         self.github(**{"repos/o/r/branches/main": self.CHECKS})
         self.fi("settings", "auto-merge", "on")
         before = ("fn price() -> u32 { 5 }\n"
