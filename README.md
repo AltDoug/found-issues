@@ -5,18 +5,22 @@
   </picture>
 </h1>
 
-### Your coding agent notices a bug, says “not related to this change”, and forgets it. Found Issues writes it down and gets it fixed.
+### A to-do list for the bugs your coding agent finds.
 
-**Found Issues is a free, open-source plugin for Claude Code, Codex and Google Antigravity.** The
-problems your agent comes across while it works on something else go into one Markdown file in
-your repository, so every later session knows them. Say “fix them”: one agent solves the issue, a
-second one tries to break the fix, and you get a pull request.
+You ask for a date filter. Your agent spots a broken CSV export on the way. With
+**Found Issues**, it finishes the filter and leaves a note about the export in
+`docs/found-issues.md` for the next session.
+
+The plugin shares one Markdown list across **Claude Code, Codex and Google Antigravity**.
+Say “fix the export” and one agent writes a fix. A second agent checks it before you
+get a pull request. Auto-fix and Auto-merge are off by default.
+[See a real fix in this repo](https://github.com/AltDoug/found-issues/pull/358).
 
 [![tests](https://github.com/AltDoug/found-issues/actions/workflows/test.yml/badge.svg)](https://github.com/AltDoug/found-issues/actions/workflows/test.yml)
 [![latest release](https://img.shields.io/github/v/release/AltDoug/found-issues?label=release&color=2b7433)](https://github.com/AltDoug/found-issues/releases/latest)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Install](#install) · [Why?](#why) · [What it does](#what-it-does) · [Every day](#every-day) · [Compared with](#compared-with-issue-trackers-and-memory-plugins) · [Questions](#questions)
+[Install](#install) · [Try the list offline](#try-the-list-offline) · [Why?](#why) · [What it does](#what-it-does) · [Codex trial](evals/codex.md) · [Questions](#questions)
 
 <p>
 <picture>
@@ -68,6 +72,31 @@ you: show it [AGENTS.md](AGENTS.md).
 
 In Codex you merge yourself. It doesn't show the program which agent gave the verdict, and without
 that nothing merges alone.
+
+### Try the list offline
+
+You can try the list without installing hooks or using a model. Download the regular
+`found-issues-VERSION.zip` from the [latest release](https://github.com/AltDoug/found-issues/releases/latest).
+Unzip it into a fresh folder **outside any Git repository**. Open a terminal there.
+In Windows PowerShell use `./bin/found-issues.exe` for each command.
+
+Suppose a two-night stay costs €15 in child fees when it should cost €30. Add a note.
+
+```sh
+./bin/found-issues log "Fee — €15 vs €30"
+./bin/found-issues list
+```
+
+Run both again. You'll see `Already recorded` and still have **1 open**. Open
+`.found-issues.md` in that folder to see the note. To mark it fixed, replace `ID` with
+the short code next to the issue.
+
+```sh
+./bin/found-issues close ID
+./bin/found-issues list --closed
+```
+
+Closing the note leaves the code alone. [See the original booking example](evals/codex.md).
 
 ## Why?
 
@@ -121,7 +150,9 @@ place to put the rest. Found Issues is that place.
 | New sessions that knew about them when asked | 0 of 30 | **30 of 30** |
 | Solved and ready to merge after “fix the open issues” | not tried | **60 of 60** |
 
-In Codex with GPT-6.2 Sol it wrote down 58 of 60. Without it, Codex mentioned none of them.
+In the same small projects, Codex with GPT-6.2 Sol recorded **58 of 60** with the plugin
+and **0 of 60** without it. Both misses were the same pricing bug.
+[See the prompts, the notes and what the next session knew](evals/codex.md).
 
 Those were small bugs in small projects of our own, and a pair of them took about a minute. Real bugs are harder:
 of 12 from public projects that it had never seen, it solved 12 on Claude Code and 12 on Codex, in three
@@ -158,8 +189,10 @@ Both start switched off, and count for one project or for all of them.
 | **Auto-fix** | Issues wait until you ask | New issues that need no choice get fixed in the background, up to three a day, or as many as you allow |
 | **Auto-merge** | You merge | A pull request merges itself after the check agent and GitHub's own checks have passed |
 
-Even then, changes to existing tests, logins, payments, dependencies, database migrations
-and build files always wait for you.
+Found Issues holds a pull request for review when it recognizes changes to existing test
+files, logins, payments, dependencies, database migrations or build files. These checks
+can miss changes, including tests inside source files. Leave Auto-merge off if you want
+to review every fix.
 
 ## Compared with issue trackers and memory plugins
 
