@@ -14,7 +14,8 @@ You ask for a date filter. Your agent spots a broken CSV export on the way. With
 The plugin shares one Markdown list across **Claude Code, Codex and Google Antigravity**.
 Say “fix the export” and one agent writes a fix. A second agent checks it before you
 get a pull request. Auto-fix and Auto-merge are off by default.
-[See a real fix in this repo](https://github.com/AltDoug/found-issues/pull/358).
+
+[See a real fix in this repo](https://github.com/AltDoug/found-issues/pull/358)
 
 [![tests](https://github.com/AltDoug/found-issues/actions/workflows/test.yml/badge.svg)](https://github.com/AltDoug/found-issues/actions/workflows/test.yml)
 [![latest release](https://img.shields.io/github/v/release/AltDoug/found-issues?label=release&color=2b7433)](https://github.com/AltDoug/found-issues/releases/latest)
